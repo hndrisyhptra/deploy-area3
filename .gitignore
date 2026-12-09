@@ -45,3 +45,11 @@ __pycache__/
 # Backup env & file database lokal — jangan di-commit
 .env.bak
 /dompis_cons
+
+# Dokumen proposal/RAB pengadaan (berisi estimasi harga) — jangan di-commit
+/docs/*.xlsx
+/docs/build_rab_proposal.py
+
+# Dokumen internal (RAB proposal) — tidak masuk repo
+/docs/RAB_Proposal_Deployment_Dompis.xlsx
+/docs/build_rab_proposal.py

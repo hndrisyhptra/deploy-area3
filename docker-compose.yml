@@ -66,7 +66,7 @@ services:
     container_name: dompis-queue
     environment:
       CONTAINER_ROLE: queue
-    command: ["php", "artisan", "queue:work", "--sleep=3", "--tries=3", "--timeout=1100", "--max-time=3600"]
+    command: ["php", "artisan", "queue:work", "--queue=imports,gis-cad,webhooks,default", "--sleep=3", "--tries=3", "--timeout=1100", "--max-time=3600"]
     depends_on:
       app:
         condition: service_healthy
