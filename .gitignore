@@ -41,3 +41,7 @@ __pycache__/
 /docs/*.sql
 /docs/*.sql.gz
 *.sql.gz
+
+# Backup env & file database lokal — jangan di-commit
+.env.bak
+/dompis_cons

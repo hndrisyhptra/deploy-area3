@@ -61,6 +61,7 @@ RUN COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --optimize --clas
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views \
                storage/app/public storage/logs bootstrap/cache \
     && ln -sfn ../storage/app/public public/storage \
+    && mkdir -p /var/www/.config && chown www-data:www-data /var/www/.config \
     && chown -R www-data:www-data storage bootstrap/cache \
     && chmod +x docker/entrypoint.sh
 
