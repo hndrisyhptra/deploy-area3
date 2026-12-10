@@ -72,7 +72,8 @@ class Pt3PreparationWorkflow
         DB::transaction(function () use ($preparation, $actor, $approved, $note): void {
             $preparation = $this->lock($preparation, $actor);
             $this->requireStatus($preparation, ['pending']);
-            $this->requireLopStatus($this->lockLop($preparation), ['drm']);
+            $lop = $this->lockLop($preparation);
+            $this->requireLopStatus($lop, ['drm']);
 
             $preparation->update([
                 'review_status' => $approved ? 'verified' : 'returned',
@@ -84,6 +85,10 @@ class Pt3PreparationWorkflow
 
             $this->log($preparation, $actor, $approved ? 'pt3_go_deploy_verified' : 'pt3_go_deploy_returned',
                 $approved ? 'Go Deploy Disetujui' : 'Go Deploy Dikembalikan', $note);
+
+            if ($approved && $preparation->mitra_id) {
+                $this->openFieldWork($preparation, $lop, $preparation->mitra()->firstOrFail(), $actor);
+            }
         }, 3);
     }
 
@@ -91,9 +96,11 @@ class Pt3PreparationWorkflow
     {
         DB::transaction(function () use ($preparation, $actor, $mitraId): void {
             $preparation = $this->lock($preparation, $actor);
-            $this->requireStatus($preparation, ['verified']);
+            if (! $preparation->canAssignMitra()) {
+                throw ValidationException::withMessages(['preparation' => 'LOP ini sudah memiliki penugasan Mitra atau statusnya sudah berubah.']);
+            }
             $lop = $this->lockLop($preparation);
-            $this->requireLopStatus($lop, ['drm']);
+            $this->requireLopStatus($lop, ['inisiasi', 'drm']);
 
             $mitra = User::whereKey($mitraId)->roleCode('waspang')->where('status', 'active')->lockForUpdate()->first();
             if (! $mitra) {
@@ -102,38 +109,45 @@ class Pt3PreparationWorkflow
 
             $this->assertSingleLopProject($preparation);
 
-            // Tetap gunakan relasi assignment mobile existing. Sumber keputusan
-            // dan jejak penugasan flow ini disimpan pada LOP di Preparation.
-            ProjectAssignment::updateOrCreate(
-                ['project_id' => $preparation->project_id],
-                ['waspang_id' => $mitraId, 'assigned_by' => $actor->getKey()],
-            );
             $preparation->update([
-                'review_status' => 'assigned',
                 'assigned_by' => $actor->getKey(),
                 'mitra_id' => $mitraId,
                 'assigned_at' => now(),
             ]);
-            $lop->advanceStage('material_delivery', $actor->getKey());
             $this->log($preparation, $actor, 'pt3_mitra_assigned', 'Mitra Ditugaskan', null, ['mitra_id' => $mitraId]);
 
-            Notification::create([
-                'user_id' => $mitraId,
-                'project_id' => $preparation->project_id,
-                'type' => 'assigned',
-                'title' => 'LOP Baru Ditugaskan',
-                'message' => "Anda ditugaskan untuk {$lop->lop_name}.",
-                'redirect_url' => route('waspang.projects.show', $preparation->project_id),
-            ]);
-
-            TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', 'LOP Baru Ditugaskan',
-                "Anda ditugaskan untuk {$lop->lop_name}.", [
-                    'project_name' => $lop->lop_name,
-                    'id_ihld' => $lop->id_ihld,
-                    'role_assigned_as' => 'waspang',
-                    'is_reassign' => false,
-                ], ['project_id' => $preparation->project_id, 'lop_id' => $lop->getKey()]);
+            if ($preparation->review_status === 'verified') {
+                $this->openFieldWork($preparation, $lop, $mitra, $actor);
+            }
         }, 3);
+    }
+
+    private function openFieldWork(Pt3Preparation $preparation, Lop $lop, User $mitra, User $actor): void
+    {
+        $this->assertSingleLopProject($preparation);
+        ProjectAssignment::updateOrCreate(
+            ['project_id' => $preparation->project_id],
+            ['waspang_id' => $mitra->getKey(), 'assigned_by' => $preparation->assigned_by],
+        );
+        $preparation->update(['review_status' => 'assigned']);
+        $lop->advanceStage('material_delivery', $actor->getKey());
+
+        Notification::create([
+            'user_id' => $mitra->getKey(),
+            'project_id' => $preparation->project_id,
+            'type' => 'new_order',
+            'title' => 'LOP Baru Ditugaskan',
+            'message' => "Anda ditugaskan untuk {$lop->lop_name}.",
+            'redirect_url' => route('waspang.projects.show', $preparation->project_id),
+        ]);
+
+        TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', 'LOP Baru Ditugaskan',
+            "Anda ditugaskan untuk {$lop->lop_name}.", [
+                'project_name' => $lop->lop_name,
+                'id_ihld' => $lop->id_ihld,
+                'role_assigned_as' => 'waspang',
+                'is_reassign' => false,
+            ], ['project_id' => $preparation->project_id, 'lop_id' => $lop->getKey()]);
     }
 
     public function assertSingleLopProject(Pt3Preparation $preparation): void

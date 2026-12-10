@@ -165,6 +165,17 @@ class UserManagementController extends Controller
             'region' => 'required_if:role,waspang_tif|nullable|string|max:100',
         ]);
 
+        if ($request->input('role') === 'waspang_tif' && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('ihld_locations')) {
+            $data['branch'] = \App\Models\IhldLocation::branchKey($data['branch']);
+            $data['region'] = \App\Models\IhldLocation::regionKey($data['region']);
+            if (! \App\Models\IhldLocation::where([
+                'area_id' => $data['area_id'], 'region' => $data['region'], 'branch' => $data['branch'],
+            ])->exists()) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'branch' => 'Kombinasi Area, Region dan Branch tidak ditemukan di master wilayah IHLD.',
+                ]);
+            }
+        }
         foreach (['branch', 'region'] as $field) {
             if (isset($data[$field])) {
                 $data[$field] = Pt3Preparation::districtKey($data[$field]);

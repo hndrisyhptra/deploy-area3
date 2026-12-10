@@ -331,7 +331,7 @@
                         </fieldset>
 
                         <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                            Kolom wajib bernama id_ihld, nama_lop, dan branch. Gunakan format teks untuk ID IHLD dengan nol di depan.
+                            Pilih kategori dan sisakan baris yang sesuai sebelum unggah. Gunakan header pada template IHLD. Isi Nama Proyek, iHLD LoP ID, Telkomsel Area, Telkomsel Regional, dan Telkomsel Branch. Simpan ID yang diawali nol sebagai teks.
                         </div>
 
                         <button id="uploadButton"

@@ -47,9 +47,7 @@ class AppServiceProvider extends ServiceProvider
                 ? app(ApprovalCenterService::class)->pendingCountForAdmin((int) $user->id_user)
                 : 0;
 
-            $pt3IhldEnabled = in_array($user?->role, ['admin', 'superadmin'], true)
-                && app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
-            $view->with(['adminApprovalInboxCount' => $count, 'pt3IhldEnabled' => $pt3IhldEnabled]);
+            $view->with('adminApprovalInboxCount', $count);
         });
     }
 }

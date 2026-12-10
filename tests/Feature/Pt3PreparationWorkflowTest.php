@@ -3,13 +3,19 @@
 namespace Tests\Feature;
 
 use App\Models\ImportProcess;
+use App\Models\Lop;
+use App\Models\Pt2Lop;
 use App\Models\Pt3Preparation;
 use App\Models\User;
 use App\Services\Imports\PidImportService;
+use App\Services\Imports\IhldWorkbook;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Facades\Storage;
+use PhpOffice\PhpSpreadsheet\IOFactory;
+use PhpOffice\PhpSpreadsheet\Spreadsheet;
+use PhpOffice\PhpSpreadsheet\Writer\Xlsx;
 use Tests\TestCase;
 
 class Pt3PreparationWorkflowTest extends TestCase
@@ -28,15 +34,24 @@ class Pt3PreparationWorkflowTest extends TestCase
                 pid TEXT, pid_sap TEXT, program TEXT, branch TEXT, sto TEXT, mitra_name TEXT, execution_type TEXT,
                 kml_file TEXT, kml_lat REAL, kml_lng REAL, created_at TEXT, updated_at TEXT);
             CREATE TABLE lops (id_lop INTEGER PRIMARY KEY, project_id INTEGER, id_ihld TEXT COLLATE NOCASE, lop_name TEXT,
-                program_sap TEXT, branch TEXT, sto TEXT, package_id INTEGER, start_tgl TEXT, mapping_status TEXT,
-                status_progress TEXT, is_golive BOOL DEFAULT 0, created_at TEXT, updated_at TEXT);
+                program_sap TEXT, branch TEXT, sto TEXT, batch TEXT, package_id INTEGER, start_tgl TEXT, mapping_status TEXT,
+                status_progress TEXT, sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_projects (id_pt2_project INTEGER PRIMARY KEY, customer_id INTEGER, project_name TEXT,
                 pid TEXT, pid_sap TEXT, program TEXT, branch TEXT, sto TEXT, mitra_name TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_lops (id_pt2_lop INTEGER PRIMARY KEY, pt2_project_id INTEGER,
                 id_ihld TEXT COLLATE NOCASE, lop_name TEXT, pid_sap TEXT, branch TEXT, sto TEXT, tematik TEXT,
                 batch TEXT, mitra_name TEXT, no_sp TEXT, tgl_sp TEXT, tgl_toc TEXT, status_progress TEXT,
+                sdi_approval_status TEXT, is_golive BOOL DEFAULT 0,
                 created_at TEXT, updated_at TEXT);
-            CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER, quantity_plan INTEGER);
+            CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
+                designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
+            CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
+                pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
+            CREATE TABLE pt2_boq_items (pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
+            CREATE TABLE pt2_evidences (pt2_lop_id INTEGER, stage TEXT);
+            CREATE TABLE surveys_pt2 (pt2_lop_id INTEGER);
+            CREATE TABLE mancores_pt2 (pt2_lop_id INTEGER);
+            CREATE TABLE dismantles_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE packages (id_package INTEGER PRIMARY KEY, package_name TEXT, package_code TEXT, customer_id INTEGER);
             CREATE TABLE evidences (id_evidence INTEGER PRIMARY KEY, project_id INTEGER, status TEXT);
             CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, assigned_by INTEGER,
@@ -68,6 +83,7 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         (require database_path('migrations/2026_12_10_100000_create_pt3_preparation_workflow.php'))->up();
         (require database_path('migrations/2026_12_10_110000_index_pt2_lops_for_ihld_import.php'))->up();
+        (require database_path('migrations/2026_12_10_120000_create_project_ihld_import_metadata.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
@@ -99,7 +115,8 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertRedirect($show)->assertSessionHasErrors('preparation');
         DB::table('lops')->where('id_lop', $id)->update(['package_id' => 1]);
         DB::table('boq_items')->insert(['lop_id' => $id, 'project_id' => $lop->project_id, 'quantity_plan' => 10]);
-        $this->actingAs($admin)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang');
+        $this->actingAs($admin)->get(route('pt3.preparation.index'))->assertRedirect(route('admin.data-ihld', ['category' => 'pt3']));
+        $this->get(route('admin.data-ihld'))->assertOk()->assertSee('LOP Kupang');
         $this->get($show)->assertOk()->assertSee('Package PT3');
         $this->get(route('pt3.preparation.osp'))->assertOk()->assertSee('Upload KML');
         $this->post(route('pt3.preparation.kml', $id), [
@@ -124,7 +141,9 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->post($review, ['decision' => 'approve'])->assertNotFound();
         $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')->assertSee('3/3');
         $this->get($show)->assertOk()->assertSee('Setujui Go Deploy');
-        $this->from($show)->post($assign, ['mitra_id' => $mitra->getKey()])->assertSessionHasErrors('preparation');
+        $this->from($show)->post($assign, ['mitra_id' => $mitra->getKey()])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame($mitra->getKey(), (int) $preparation->fresh()->mitra_id);
+        $this->assertDatabaseCount('pro_assign', 0);
         $this->post($review, ['decision' => 'return', 'note' => 'Perbaiki berkas Survey'])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->actingAs($admin)->from($show)->post($submit)->assertSessionHasErrors('preparation');
@@ -134,11 +153,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertSame(4, $preparation->documents()->count());
 
         $this->actingAs($reviewer)->post($review, ['decision' => 'approve'])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('drm', $lop->fresh()->status_progress);
-        $this->get(route('pt3.preparation.index', ['status' => 'verified']))->assertOk()->assertSee('LOP Kupang');
-        $this->assertDatabaseCount('pro_assign', 0);
-        $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('material_delivery', $lop->fresh()->status_progress);
+        $this->get(route('pt3.preparation.index', ['status' => 'assigned']))->assertOk()->assertSee('LOP Kupang');
         $this->assertDatabaseHas('pro_assign', [
             'project_id' => $lop->project_id, 'waspang_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
         ]);
@@ -167,6 +183,177 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseHas('import_processes_errors', ['error_code' => 'duplicate_data']);
         $this->assertSame('LOP Asli', $first->lop->fresh()->lop_name);
         $this->assertSame('KUPANG', $first->fresh()->district);
+    }
+
+    public function test_workbook_metadata_and_regional_inbox_for_all_three_categories(): void
+    {
+        $admin = $this->account('superadmin');
+        $reviewer = $this->account('waspang_tif', 'SURAKARTA');
+        $reviewer->update(['area_id' => 3, 'region' => 'JATENG DIY']);
+        $wrongArea = $this->account('waspang_tif', 'SURAKARTA');
+        $wrongArea->update(['area_id' => 2, 'region' => 'JATENG DIY']);
+        $wrongRegion = $this->account('waspang_tif', 'SURAKARTA');
+        $wrongRegion->update(['area_id' => 3, 'region' => 'JATIM']);
+        $mitra = $this->account('waspang');
+        $otherMitra = $this->account('waspang');
+
+        $row = [
+            'Go Deploy', 'PT3-AERIAL', 'Proyek dari Template PT3', '00120', 'TIF', 'JPP Existing', 'Batch 1',
+            'REGIONAL III', 'SOLO JATENG TIMUR', 'SOLO', 'SLO', '15250.75', 16,
+            'AREA 3', 'JATENG-DIY', 'SURAKARTA', 'golive', 'ignored-pid',
+        ];
+        $badLocation = array_replace($row, [2 => 'Lokasi Salah', 3 => 'BAD-LOC', 14 => 'JATIM']);
+        $badCategory = array_replace($row, [1 => 'PT2-AERIAL', 2 => 'Kategori Salah', 3 => 'BAD-CATEGORY']);
+        $import = $this->importWorkbook($admin, 'internal', [$row, $badLocation, $badCategory]);
+        $this->assertSame(1, $import->valid_rows);
+        $this->assertSame(2, $import->invalid_rows);
+        $lop = Lop::with('ihldMetadata.location')->where('id_ihld', '00120')->firstOrFail();
+        $metadata = $lop->ihldMetadata;
+        $this->assertSame('inisiasi', $lop->status_progress);
+        $this->assertNull($lop->pid_sap);
+        $this->assertSame('Batch 1', $lop->batch);
+        $this->assertSame('Go Deploy', $metadata->status_order);
+        $this->assertSame('TIF', $metadata->nama_cfu);
+        $this->assertSame('SOLO', $metadata->witel_lama);
+        $this->assertSame('15250.75', $metadata->capex_per_port);
+        $this->assertSame(16, $metadata->port_plan);
+        $this->assertSame('JATENG DIY', $metadata->location->region);
+        $this->assertSame('SURAKARTA', $lop->branch);
+
+        foreach (['pt2' => 'PT2-110', 'pt2_untsel' => 'PT2-120'] as $category => $id) {
+            $pt2Row = array_replace($row, [1 => 'PT2-AERIAL', 2 => "Proyek {$id}", 3 => $id, 11 => '-', 12 => 0]);
+            $this->importWorkbook($admin, $category, [$pt2Row]);
+        }
+        $pt2 = Pt2Lop::where('id_ihld', 'PT2-110')->firstOrFail();
+        $untsel = Pt2Lop::where('id_ihld', 'PT2-120')->firstOrFail();
+        $this->assertSame(0, $untsel->ihldMetadata->port_plan);
+        $this->assertNull($untsel->ihldMetadata->capex_per_port);
+
+        $this->actingAs($admin)->get(route('admin.data-ihld', [
+            'category' => 'pt3', 'search' => '00120', 'region' => 'JATENG DIY', 'review_status' => 'draft',
+        ]))->assertOk()->assertSee('Proyek dari Template PT3')
+            ->assertViewHas('stats', ['total' => 1, 'boq_ready' => 0, 'active_count' => 1, 'drop_count' => 0]);
+        $this->get(route('admin.data-ihld', ['category' => 'pt2']))->assertOk()
+            ->assertSee('PT2-110')->assertDontSee('PT2-120');
+        $this->get(route('admin.data-ihld', ['category' => 'pt2_untsel']))->assertOk()
+            ->assertSee('PT2-120')->assertDontSee('PT2-110');
+        $this->get(route('admin.data-ihld.show', ['pt2_untsel', $pt2->getKey()]))->assertNotFound();
+        $this->get(route('admin.data-ihld.show', ['pt2_untsel', $untsel->getKey()]))->assertOk()->assertSee('Capex per Port');
+        $this->get(route('admin.data-ihld.show', ['pt3', $lop->getKey()]))->assertOk()->assertSee('Buka Preparation');
+        $this->get(route('admin.data-pid', ['type' => 'pt2']))->assertRedirect(route('admin.data-ihld', ['category' => 'pt2']));
+        $export = $this->get(route('admin.data-ihld.export', ['category' => 'pt3', 'search' => '00120']))
+            ->assertDownload('data-id-ihld-pt3.xlsx')->baseResponse->getFile()->getPathname();
+        try {
+            $sheet = IOFactory::load($export)->getActiveSheet();
+            $this->assertSame('00120', (string) $sheet->getCell('A2')->getValue());
+            $this->assertSame('Data ID IHLD', $sheet->getTitle());
+            $this->assertSame(2, $sheet->getHighestDataRow());
+        } finally {
+            unlink($export);
+        }
+        $this->actingAs($this->account('admin_tif'))->get(route('admin.data-ihld', ['category' => 'pt2_untsel']))
+            ->assertOk()->assertSee('PT2-120')->assertDontSee('Download Excel');
+        $this->get(route('admin.data-ihld.export'))->assertForbidden();
+        $this->actingAs($reviewer)->get(route('admin.data-ihld'))->assertForbidden();
+
+        $inbox = route('pt3.preparation.index');
+        $untselInbox = route('pt3.preparation.index', ['category' => 'pt2_untsel']);
+        foreach ([$wrongArea, $wrongRegion] as $outside) {
+            $this->actingAs($outside)->get($inbox)->assertOk()->assertDontSee('Proyek dari Template PT3');
+            $this->get($untselInbox)->assertOk()->assertDontSee('PT2-120');
+            $this->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])->assertNotFound();
+            $this->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])->assertNotFound();
+        }
+        $this->actingAs($reviewer)->get($inbox)->assertOk()->assertSee('Proyek dari Template PT3')->assertSee('Assign Mitra');
+        $this->from($inbox)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
+            ->assertRedirect($inbox)->assertSessionHasNoErrors();
+        $this->assertSame('inisiasi', $lop->fresh()->status_progress);
+        $this->assertDatabaseCount('pro_assign', 0);
+
+        $this->get(route('pt3.preparation.index', ['category' => 'pt2']))->assertOk()->assertSee('PT2-110')->assertDontSee('PT2-120');
+        $this->get($untselInbox)->assertOk()->assertSee('PT2-120')->assertDontSee('PT2-110');
+        $this->from($untselInbox)->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])
+            ->assertRedirect($untselInbox)->assertSessionHasNoErrors();
+        $this->assertSame('survey', $untsel->fresh()->status_progress);
+        $this->assertSame('inisiasi', $pt2->fresh()->status_progress);
+        $this->assertDatabaseHas('pt2_assignments', [
+            'pt2_lop_id' => $untsel->getKey(), 'teknisi_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
+        ]);
+        $this->actingAs($otherMitra)->get(route('teknisi.pt2.step5', $untsel))->assertForbidden();
+        $this->actingAs($mitra)->get(route('teknisi.pt2.inbox'))->assertOk()->assertSee('Proyek PT2-120')->assertDontSee('Proyek PT2-110');
+        $this->get(route('teknisi.pt2.step5', $untsel))->assertOk();
+    }
+
+    public function test_admin_tif_can_open_each_project_category_and_dashboard_drill_down(): void
+    {
+        $admin = $this->account('admin_tif');
+        $waspangTif = $this->account('waspang_tif', 'KUPANG');
+        $managed = $this->importIhld($admin, "DASH-01,LOP Waiting Verification,KUPANG\n");
+        $managed->update(['review_status' => 'pending']);
+        DB::table('lops')->where('id_lop', $managed->lop_id)->update(['status_progress' => 'drm']);
+
+        $legacy = DB::table('projects')->insertGetId(['project_name' => 'Legacy HEM', 'program' => 'HEM']);
+        $legacyLop = DB::table('lops')->insertGetId([
+            'project_id' => $legacy, 'lop_name' => 'LOP Legacy HEM', 'branch' => 'KUPANG', 'status_progress' => 'instalasi',
+        ]);
+        $siblingLop = DB::table('lops')->insertGetId([
+            'project_id' => $legacy, 'lop_name' => 'LOP Legacy Sibling', 'branch' => 'KUPANG', 'status_progress' => 'finishing',
+        ]);
+        DB::table('boq_items')->insert([
+            ['project_id' => $legacy, 'lop_id' => $legacyLop, 'designator' => 'BOQ-DASH-01', 'quantity_plan' => 10],
+            ['project_id' => $legacy, 'lop_id' => $siblingLop, 'designator' => 'BOQ-SIBLING', 'quantity_plan' => 20],
+        ]);
+        $regular = DB::table('pt2_projects')->insertGetId(['project_name' => 'Regular PT2', 'branch' => 'KUPANG']);
+        $untsel = DB::table('pt2_projects')->insertGetId([
+            'program' => 'PT 2 UNTSEL', 'project_name' => 'UNTSEL Test Project', 'branch' => 'KUPANG',
+        ]);
+        $regularLop = DB::table('pt2_lops')->insertGetId([
+            'pt2_project_id' => $regular, 'lop_name' => 'LOP from Regular PT2', 'status_progress' => 'instalasi',
+        ]);
+        $untselLop = DB::table('pt2_lops')->insertGetId([
+            'pt2_project_id' => $untsel, 'lop_name' => 'LOP from UNTSEL', 'status_progress' => 'fi_ogp_golive',
+            'sdi_approval_status' => 'pending',
+        ]);
+        DB::table('pt2_assignments')->insert(['pt2_lop_id' => $untselLop, 'teknisi_id' => $waspangTif->getKey()]);
+        DB::table('pt2_boq_items')->insert(['pt2_lop_id' => $untselLop, 'quantity_plan' => 5]);
+
+        $this->actingAs($admin)->get(route('program.pt3'))->assertOk()
+            ->assertSee('LOP Legacy HEM')->assertSee('Upload KML')->assertSee('LOP Waiting Verification')
+            ->assertSee(route('program.pt2'))->assertSee(route('program.pt2-untsel'));
+        $this->get(route('program.pt3', ['lop_id' => $legacyLop]))->assertOk()
+            ->assertSee('BOQ-DASH-01')->assertDontSee('BOQ-SIBLING')->assertDontSee('LOP Legacy Sibling');
+        $this->get(route('program.pt2'))->assertOk()->assertSee('LOP from Regular PT2')
+            ->assertDontSee('LOP from UNTSEL')->assertDontSee(route('pt2.timeline', $regularLop));
+        $this->get(route('program.pt2-untsel'))->assertOk()->assertSee('LOP from UNTSEL')->assertDontSee('LOP from Regular PT2');
+        $this->get(route('admin.pt2.review', $untselLop))->assertForbidden();
+        $this->get(route('pt2.timeline', $untselLop))->assertForbidden();
+
+        $this->get(route('dashboard'))->assertOk()->assertSee('Dashboard Monitoring')
+            ->assertViewIs('admin.dashboard')->assertSee('BOQ Ready')->assertSee('Sudah Assign')
+            ->assertSee('Matriks Progress Project PT 2 UNTSEL')
+            ->assertViewHas('categoryTotals', ['PT 3' => 3, 'PT 2' => 1, 'PT 2 UNTSEL' => 1])
+            ->assertViewHas('totals', fn ($totals) => $totals['go_deploy'] === 1 && $totals['golive'] === 0);
+        $this->get(route('dashboard', ['category' => 'PT 2 UNTSEL', 'branch' => 'KUPANG', 'status' => 'fi_ogp_golive']))
+            ->assertOk()->assertViewHas('categoryTotals', ['PT 3' => 0, 'PT 2' => 0, 'PT 2 UNTSEL' => 1])
+            ->assertViewHas('boqReady', 1)->assertViewHas('assignedLop', 1);
+        $this->getJson(route('dashboard', ['category' => 'PT 3', 'detail' => 'go_deploy']))->assertOk()
+            ->assertJsonPath('count', 1)->assertJsonPath('rows.0.lop_name', 'LOP Waiting Verification');
+        foreach (['fi_ogp_golive', 'finish_phase', 'assigned', 'boq_ready'] as $detail) {
+            $this->getJson(route('dashboard', [
+                'category' => 'PT 2 UNTSEL', 'region' => 'BALNUS', 'branch' => 'KUPANG', 'detail' => $detail,
+            ]))->assertOk()->assertJsonPath('count', 1)->assertJsonPath('rows.0.lop_id', $untselLop)
+                ->assertJsonPath('rows.0.status_label', 'Menunggu Verifikasi SDI');
+        }
+
+        $this->actingAs($waspangTif)->get(route('dashboard'))->assertRedirect(route('pt3.preparation.index'));
+        $this->get(route('program.pt2-untsel'))->assertForbidden();
+
+        DB::table('roles')->insert(['code' => 'pm', 'name' => 'PM']);
+        $this->actingAs($this->account('pm'))->get(route('pm.dashboard'))->assertOk()
+            ->assertViewIs('pm.dashboard')->assertSee('Report Deployment PT 2 UNTSEL')
+            ->assertViewHas('categoryTotals', ['PT 3' => 3, 'PT 2' => 1, 'PT 2 UNTSEL' => 1])
+            ->assertViewHas('stageCube', fn ($rows) => $rows->firstWhere('program', 'PT 2 UNTSEL')['fi_ogp_golive'] === 1)
+            ->assertSee(route('program.pt2-untsel.export'));
     }
 
     public function test_admin_tif_can_use_shared_import_page_only_for_pt3(): void
@@ -198,13 +385,13 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertDontSee('name="project_type" value="external"', false)
             ->assertDontSee('Background Queue');
         $this->get(route('pt3.preparation.import.index'))->assertRedirect($importPage);
-        $this->get(route('pt3.preparation.index'))->assertOk()->assertSee('Master ID IHLD');
+        $this->get(route('admin.data-ihld'))->assertOk()->assertSee('Data ID IHLD');
         $this->get($importPage)->assertOk()->assertSee('Unduh Template PT3');
         $this->get(route('admin.import.pid', ['project_type' => 'pt2']))->assertOk()->assertSee('Unduh Template PT2');
         $this->get(route('admin.import.pid', ['project_type' => 'pt2_untsel']))->assertOk()->assertSee('Unduh Template PT2 UNTSEL');
-        $this->get(route('pt3.preparation.template'))->assertDownload('template-id-ihld-pt3.csv');
-        $this->get(route('admin.import.pid.template'))->assertDownload('template-id-ihld-pt2.csv');
-        $this->get(route('admin.import.pid.template', ['project_type' => 'pt2_untsel']))->assertDownload('template-id-ihld-pt2-untsel.csv');
+        $this->get(route('pt3.preparation.template'))->assertDownload('template-id-ihld-pt3.xlsx');
+        $this->get(route('admin.import.pid.template'))->assertDownload('template-id-ihld-pt2.xlsx');
+        $this->get(route('admin.import.pid.template', ['project_type' => 'pt2_untsel']))->assertDownload('template-id-ihld-pt2-untsel.xlsx');
 
         $upload = UploadedFile::fake()->createWithContent('ihld.csv', "id_ihld,nama_lop,branch\nIHLD-1,LOP,KUPANG\n");
         $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => 'internal'])->assertSessionHasNoErrors();
@@ -297,6 +484,29 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertSame('ihld', data_get($import->fresh()->summary, 'options.identity'));
 
         return Pt3Preparation::with('lop')->firstOrFail();
+    }
+
+    private function importWorkbook(User $account, string $category, array $rows): ImportProcess
+    {
+        $path = 'imports/'.uniqid().'.xlsx';
+        $disk = Storage::disk('local');
+        $disk->makeDirectory('imports');
+        $workbook = new Spreadsheet;
+        $workbook->getActiveSheet()->fromArray([
+            [...array_keys(IhldWorkbook::HEADERS), 'status_progress', 'pid_sap'],
+            ...$rows,
+        ], null, 'A1', true);
+        (new Xlsx($workbook))->save($disk->path($path));
+        $workbook->disconnectWorksheets();
+        $import = ImportProcess::create([
+            'uuid' => uniqid(), 'import_type' => 'pid', 'project_type' => $category, 'customer_id' => 1,
+            'original_file_name' => basename($path), 'stored_file_path' => $path, 'disk' => 'local', 'status' => 'queued',
+            'uploaded_by' => $account->getKey(), 'summary' => ['options' => ['identity' => 'ihld']],
+        ]);
+        app(PidImportService::class)->process($import);
+        $this->assertSame('completed', $import->fresh()->status, $import->fresh()->error_message ?? '');
+
+        return $import->fresh();
     }
 
     private function account(string $role, ?string $district = null): User

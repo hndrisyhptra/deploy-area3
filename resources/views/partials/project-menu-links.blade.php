@@ -1,9 +1,9 @@
 @php
-    $projectLinks = [['PT 3', 'program.pt3']];
-    if (! ($pt3Only ?? false)) {
-        $projectLinks[] = ['PT 2', 'program.pt2'];
-        $projectLinks[] = ['PT 2 UNTSEL', 'program.pt2-untsel'];
-    }
+    $projectLinks = [
+        ['PT 3', 'program.pt3'],
+        ['PT 2', 'program.pt2'],
+        ['PT 2 UNTSEL', 'program.pt2-untsel'],
+    ];
 @endphp
 
 @foreach($projectLinks as [$label, $routeName])

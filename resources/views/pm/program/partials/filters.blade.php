@@ -9,7 +9,7 @@
     ProgramController::getProgramData().
 --}}
 @php
-    $hasActiveFilter = request('search') || request('region') || request('branch') || request('status_progress');
+    $hasActiveFilter = request('search') || request('region') || request('branch') || request('status_progress') || request('lop_id');
 @endphp
 
 <div class="bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-4 mb-6 shadow-sm">
@@ -18,7 +18,7 @@
             <input type="text"
                    name="search"
                    value="{{ request('search') }}"
-                   placeholder="Cari nama project, PID, LOP, STO, branch, mitra..."
+                   placeholder="Cari nama project, ID IHLD, LOP, STO, branch, atau mitra"
                    class="flex-1 h-11 rounded-2xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white text-sm focus:ring-blue-500 focus:border-blue-500 px-4">
             <button class="h-11 px-6 rounded-2xl bg-blue-700 hover:bg-blue-800 text-white text-sm font-bold">Cari</button>
             @if($hasActiveFilter)
@@ -74,6 +74,7 @@
             </div>
         </div>
 
+        @if($exportRouteName)
         <div class="flex flex-col sm:flex-row sm:justify-end gap-3">
             <a href="{{ route($exportRouteName) }}"
                class="h-11 px-5 rounded-2xl bg-gray-100 dark:bg-gray-800 dark:text-white text-gray-700 text-sm font-black inline-flex items-center justify-center gap-2 hover:bg-gray-200 dark:hover:bg-gray-700">
@@ -97,5 +98,6 @@
                 </a>
             @endif
         </div>
+        @endif
     </form>
 </div>

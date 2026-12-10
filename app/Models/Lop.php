@@ -98,6 +98,15 @@ class Lop extends Model
         return $this->belongsTo(Project::class, 'project_id', 'id_project');
     }
 
+    public function preparation()
+    {
+        return $this->hasOne(Pt3Preparation::class, 'lop_id', 'id_lop');
+    }
+
+    public function ihldMetadata()
+    {
+        return $this->hasOne(LopIhldMetadata::class, 'lop_id', 'id_lop');
+    }
 
     public function package()
     {

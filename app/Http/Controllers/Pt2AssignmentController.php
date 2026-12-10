@@ -2,14 +2,108 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\IhldLocation;
+use App\Models\Notification;
 use Illuminate\Http\Request;
 use App\Models\Pt2Assignment;
 use App\Models\Pt2Lop;
 use App\Models\User;
 use App\Services\ProjectActivityService;
+use App\Services\DatabaseSchemaInspector;
+use App\Services\TelegramWebhookEventService;
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class Pt2AssignmentController extends Controller
 {
+    public function inbox(Request $request, bool $untsel)
+    {
+        abort_unless($request->user()->role === 'waspang_tif', 403);
+        $filters = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'assignment' => ['nullable', Rule::in(['assigned', 'unassigned'])],
+        ]);
+        $search = trim($filters['search'] ?? '');
+        $assignment = $filters['assignment'] ?? '';
+        $category = $untsel ? 'pt2_untsel' : 'pt2';
+        $metadataAvailable = app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata');
+
+        $lops = $this->regionalLops($request->user())
+            ->whereHas('project', fn (Builder $project) => $project->forUntsel($untsel))
+            ->with(['project:id_pt2_project,project_name,program', 'assignment.teknisi:id_user,name'])
+            ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata.location'))
+            ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $match) => $match
+                ->where('id_ihld', 'like', "{$search}%")->orWhere('lop_name', 'like', "%{$search}%")))
+            ->when($assignment === 'assigned', fn (Builder $query) => $query->whereHas('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
+            ->when($assignment === 'unassigned', fn (Builder $query) => $query->whereDoesntHave('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
+            ->orderByDesc('id_pt2_lop')->simplePaginate(20)->withQueryString();
+        $mitraOptions = $lops->getCollection()->contains(fn (Pt2Lop $lop) => $lop->canAssignImportedMitra())
+            ? User::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch'])
+            : collect();
+
+        return view('admin.preparation.pt2-inbox', compact('lops', 'category', 'assignment', 'search', 'mitraOptions'));
+    }
+
+    public function assignMitra(Request $request, int $lop)
+    {
+        $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
+        $actor = $request->user();
+        DB::transaction(function () use ($actor, $lop, $data): void {
+            $item = $this->regionalLops($actor)->with(['project', 'assignment'])->lockForUpdate()->findOrFail($lop);
+            if (! $item->canAssignImportedMitra()) {
+                throw ValidationException::withMessages(['mitra_id' => 'LOP sudah ditugaskan atau sudah melewati tahap penugasan awal.']);
+            }
+            $mitra = User::roleCode('waspang')->where('status', 'active')->lockForUpdate()->find($data['mitra_id']);
+            if (! $mitra) {
+                throw ValidationException::withMessages(['mitra_id' => 'Pilih akun Mitra yang aktif.']);
+            }
+
+            $item->assignment()->updateOrCreate(
+                ['pt2_lop_id' => $item->getKey()],
+                ['pt2_project_id' => $item->pt2_project_id, 'teknisi_id' => $mitra->getKey(), 'assigned_by' => $actor->getKey()],
+            );
+            $item->advanceStatusProgress('survey');
+
+            $category = $item->project?->program === \App\Models\Pt2Project::PROGRAM_UNTSEL ? 'PT2 UNTSEL' : 'PT2';
+            $message = "Anda ditugaskan untuk {$item->lop_name} ({$category}).";
+            ProjectActivityService::log([
+                'project_id' => $item->pt2_project_id,
+                'lop_id' => $item->getKey(),
+                'user_id' => $actor->getKey(),
+                'target_user_id' => $mitra->getKey(),
+                'activity_type' => 'assign_waspang_pt2',
+                'title' => "Assign Mitra ({$category})",
+                'description' => $message,
+                'meta' => ['is_pt2' => true, 'id_ihld' => $item->id_ihld],
+            ]);
+            Notification::create([
+                'user_id' => $mitra->getKey(),
+                'type' => 'new_order',
+                'title' => "LOP {$category} Baru Ditugaskan",
+                'message' => $message,
+                'redirect_url' => route('teknisi.pt2.step1', $item),
+            ]);
+            TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', "LOP {$category} Baru Ditugaskan", $message, [
+                'project_name' => $item->project?->project_name, 'lop_name' => $item->lop_name,
+                'id_ihld' => $item->id_ihld, 'role_assigned_as' => 'waspang', 'is_reassign' => false, 'is_pt2' => true,
+            ], ['project_id' => $item->pt2_project_id, 'lop_id' => $item->getKey()]);
+        }, 3);
+
+        return back()->with('success', 'Mitra sudah ditugaskan dan dapat membuka Survey PT2.');
+    }
+
+    private function regionalLops(User $user): Builder
+    {
+        $query = Pt2Lop::query();
+        if (! app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata')) {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->whereHas('ihldMetadata.location', fn (Builder $location) => $location->forUser($user));
+    }
+
     // FUNGSI UNTUK ASSIGN TEKNISI PER LOP
     public function assignTeknisi(Request $request)
     {
@@ -19,6 +113,13 @@ class Pt2AssignmentController extends Controller
             'assigned_user_id' => 'required|exists:users,id_user',
         ]);
 
+        return DB::transaction(fn () => $this->storeTeknisiAssignment($request), 3);
+    }
+
+    private function storeTeknisiAssignment(Request $request)
+    {
+        $pt2Lop = Pt2Lop::where('pt2_project_id', $request->pt2_project_id)
+            ->with('project')->lockForUpdate()->findOrFail($request->pt2_lop_id);
         $oldAssignment = Pt2Assignment::where('pt2_lop_id', $request->pt2_lop_id)->first();
         $targetUser = User::where('id_user', $request->assigned_user_id)->first();
 
@@ -66,12 +167,10 @@ class Pt2AssignmentController extends Controller
         // Assignment pertama kali (atau reassign) -> status_progress minimal
         // "survey" (kalau masih di bawahnya, mis. baru diimport = "inisiasi").
         // Lihat Pt2Lop::advanceStatusProgress() & ANALISA_REFACTOR_PERSIAPAN.md Section BM.
-        $pt2LopForStage = \App\Models\Pt2Lop::find($request->pt2_lop_id);
-        $pt2LopForStage?->advanceStatusProgress('survey');
+        $pt2Lop->advanceStatusProgress('survey');
 
         // WEBHOOK EVENT: project PT2 baru di-assign -- event pribadi utk teknisi.
-        $pt2Project = \App\Models\Pt2Project::find($request->pt2_project_id);
-        $pt2Lop = \App\Models\Pt2Lop::find($request->pt2_lop_id);
+        $pt2Project = $pt2Lop->project;
         \App\Services\TelegramWebhookEventService::publishToUser(
             $targetUser,
             'project_assigned',

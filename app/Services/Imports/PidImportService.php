@@ -6,11 +6,13 @@ use App\Models\ImportLog;
 use App\Models\ImportProcess;
 use App\Models\ImportProcessError;
 use App\Models\Lop;
+use App\Models\LopIhldMetadata;
 use App\Models\Package;
 use App\Models\Project;
 use App\Models\Pt2Lop;
 use App\Models\Pt2Project;
 use App\Models\Pt3Preparation;
+use App\Services\DatabaseSchemaInspector;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -103,6 +105,7 @@ class PidImportService
                     'Spreadsheet tidak memiliki worksheet yang dapat dibaca.'
                 );
             }
+            $reader->setLoadSheetsOnly($activeInfo['worksheetName']);
 
             $highestRow = (int) ($activeInfo['totalRows'] ?? 0);
             $highestColumn = (string) ($activeInfo['lastColumnLetter'] ?? 'A');
@@ -126,6 +129,8 @@ class PidImportService
                 $filePath,
                 $highestColumn
             );
+            $profileColumns = $byIhld ? IhldWorkbook::projectColumns($headers) : null;
+            $workbook = null;
 
             // id_ihld wajib untuk PT2 (kunci dedup 1 PID = banyak LOP per IHLD).
             // PT3/internal: minimal 2 dari 3 kolom (pid_sap, id_ihld, nama_lop) wajib
@@ -134,7 +139,20 @@ class PidImportService
             // (dikonfirmasi pemilik project, lihat ANALISA_REFACTOR_PERSIAPAN.md J.1 & BK).
             $trioHeaders = ['pid_sap', 'id_ihld', 'nama_lop'];
 
-            if ($byIhld) {
+            if ($profileColumns !== null) {
+                $headers = $profileColumns;
+                $missingColumns = array_diff(array_values(IhldWorkbook::HEADERS), $headers);
+                $missingHeaders = array_keys(array_intersect(IhldWorkbook::HEADERS, $missingColumns));
+                if (count(array_unique($headers)) !== count($headers)) {
+                    return $this->failValidation($import, 'Ada nama kolom IHLD yang muncul lebih dari sekali.');
+                }
+                if ($missingHeaders === []) {
+                    if (! app(DatabaseSchemaInspector::class)->hasTables(['ihld_locations', 'lop_ihld_metadata'])) {
+                        return $this->failValidation($import, 'Master wilayah dan tabel metadata untuk template IHLD belum tersedia.');
+                    }
+                    $workbook = new IhldWorkbook;
+                }
+            } elseif ($byIhld) {
                 $missingHeaders = array_values(array_diff(['id_ihld', 'nama_lop', 'branch'], array_values($headers)));
             } elseif ($isPt2) {
                 $missingHeaders = array_values(
@@ -170,6 +188,9 @@ class PidImportService
             }
 
             $filter = new PidChunkReadFilter();
+            if ($workbook) {
+                $filter->setColumns(array_keys($headers));
+            }
             $reader->setReadFilter($filter);
 
             for ($startRow = 2; $startRow <= $highestRow; $startRow += self::CHUNK_SIZE) {
@@ -200,14 +221,17 @@ class PidImportService
                         continue;
                     }
 
-                    $parsed = $this->parseRow(
-                        $rawRow,
-                        $rowNumber,
-                        $isPt2,
-                        $relaxedRequiredFields,
-                        $seenKeys,
-                        $byIhld
-                    );
+                    if ($workbook) {
+                        [$mapped, $metadata, $mappingErrors] = $workbook->decode($rawRow, $isPt2);
+                    } else {
+                        $mapped = $rawRow;
+                        $metadata = null;
+                        $mappingErrors = [];
+                    }
+                    $parsed = $mappingErrors === []
+                        ? $this->parseRow($mapped, $rowNumber, $isPt2, $relaxedRequiredFields, $seenKeys, $byIhld)
+                        : ['row' => $mapped, 'errors' => $mappingErrors, 'error_code' => 'invalid_ihld_data'];
+                    $parsed['row']['ihld_metadata'] = $metadata;
 
                     if (!empty($parsed['errors'])) {
                         $counters['invalid_rows']++;
@@ -379,6 +403,7 @@ class PidImportService
                 ->map(fn ($id) => Pt3Preparation::districtKey($id))->flip();
             $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
             $registrations = [];
+            $metadataRows = [];
             $errors = [];
             $now = now();
 
@@ -432,12 +457,18 @@ class PidImportService
                     'created_at' => $now,
                     'updated_at' => $now,
                 ];
+                if ($row['ihld_metadata']) {
+                    $metadataRows[] = ['lop_id' => $lop->getKey()] + $row['ihld_metadata'];
+                }
                 $counters['project_created']++;
                 $counters['lop_created']++;
             }
 
             foreach (array_chunk($registrations, 100) as $chunk) {
                 Pt3Preparation::insert($chunk);
+            }
+            foreach (array_chunk($metadataRows, 100) as $chunk) {
+                LopIhldMetadata::insert($chunk);
             }
             foreach (array_chunk($errors, 100) as $chunk) {
                 ImportProcessError::insert($chunk);
@@ -461,6 +492,7 @@ class PidImportService
                 ->groupBy(fn ($row) => $this->key($row->id_ihld));
             $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
             $newLops = [];
+            $metadataByProject = [];
             $errors = [];
             $now = now();
 
@@ -513,12 +545,23 @@ class PidImportService
                     'created_at' => $now,
                     'updated_at' => $now,
                 ];
+                if ($row['ihld_metadata']) {
+                    $metadataByProject[$project->getKey()] = $row['ihld_metadata'];
+                }
                 $counters['project_created']++;
                 $counters['lop_created']++;
             }
 
             foreach (array_chunk($newLops, 100) as $chunk) {
                 Pt2Lop::insert($chunk);
+            }
+            if ($metadataByProject !== []) {
+                $metadata = Pt2Lop::whereIn('pt2_project_id', array_keys($metadataByProject))
+                    ->pluck('id_pt2_lop', 'pt2_project_id')
+                    ->map(fn ($id, $project) => ['pt2_lop_id' => $id] + $metadataByProject[$project]);
+                foreach ($metadata->chunk(100) as $chunk) {
+                    LopIhldMetadata::insert($chunk->values()->all());
+                }
             }
             foreach (array_chunk($errors, 100) as $chunk) {
                 ImportProcessError::insert($chunk);
@@ -911,7 +954,7 @@ class PidImportService
             }
         }
 
-        if ($byIhld || $pidSap) {
+        if ($byIhld ? $errors === [] : (bool) $pidSap) {
             // Regular: 1 PID = 1 LOP. PT2: 1 PID boleh banyak LOP, unik per IHLD.
             $trackerKey = match (true) {
                 $byIhld => $idIhld,
@@ -1063,9 +1106,11 @@ class PidImportService
 
         for ($columnIndex = 1; $columnIndex <= $highestColumnIndex; $columnIndex++) {
             $columnLetter = Coordinate::stringFromColumnIndex($columnIndex);
-            $header = strtolower(
-                trim((string) $sheet->getCell($columnLetter . '1')->getValue())
-            );
+            $value = (string) $sheet->getCell($columnLetter . '1')->getValue();
+            if (str_starts_with($value, "\xEF\xBB\xBF")) {
+                $value = substr($value, 3);
+            }
+            $header = mb_strtolower(trim(preg_replace('/\s+/u', ' ', $value) ?? ''));
 
             if ($header !== '') {
                 $headers[$columnLetter] = $header;

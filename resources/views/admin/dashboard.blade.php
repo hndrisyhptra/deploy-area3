@@ -3,22 +3,6 @@
 @section('content')
 
 @php
-    $completionRate = $completionRate ?? 0;
- 
-    $regularPrograms = collect([
-        'OSP',
-        'OLO',
-        'HEM',
-        'NODE B',
-        'EKSBIS',
-    ]);
-
-    // Satu mapping untuk filter Branch sekaligus fallback tampilan Matrix PT 2.
-    $regionMapping = [
-        'JATIM' => ['SIDOARJO', 'SURABAYA', 'MADIUN', 'JEMBER', 'LAMONGAN', 'MALANG'],
-        'JATENG DIY' => ['YOGYAKARTA', 'SEMARANG', 'PURWOKERTO', 'PEKALONGAN', 'SURAKARTA', 'MAGELANG'],
-        'BALNUS' => ['DENPASAR', 'KUPANG', 'MATARAM', 'FLORES'],
-    ]; 
     $totalForPercent = $totalLop ?? 0;
     $pctOf = fn ($value) => $totalForPercent > 0 ? round(($value / $totalForPercent) * 100) : 0;
 
@@ -55,7 +39,7 @@
         ],
         [
             'metric' => 'completed',
-            'label' => 'Completed',
+            'label' => 'GoLive',
             'value' => $completedApproval ?? 0,
             'icon' => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5 lucide lucide-circle-check-big"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>',
             'icon_bg' => 'bg-emerald-50 dark:bg-emerald-500/10',
@@ -69,13 +53,13 @@
 
 <div class="min-h-screen bg-slate-50 dark:bg-slate-950 -m-4 md:-m-6 p-4 md:p-6" x-data="matrixDetailModal()">
 
-    <div class="max-w-7xl mx-auto space-y-6"> 
+    <div class="max-w-7xl mx-auto space-y-6">
         {{-- HEADER --}}
         <div class="rounded-[0.5rem] bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
             <div>
                 <p class="text-xs font-black text-blue-700 uppercase tracking-widest">Analytics Dashboard</p>
                 <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Dashboard Monitoring</h1>
-            </div> 
+            </div>
             <div class="rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 min-w-[220px]">
                 <p class="text-xs text-slate-500 font-bold uppercase">Completion Rate</p>
                 <div class="flex items-end justify-between gap-3 mt-2">
@@ -86,208 +70,15 @@
                     <div class="h-full rounded-lg bg-emerald-500" style="width: {{ min($completionRate, 100) }}%"></div>
                 </div>
             </div>
-        </div> 
-        {{-- ============================================================= --}}
-        {{-- FILTER PANEL --}}
-        {{-- ============================================================= --}}
-        <div
-            class="bg-white dark:bg-slate-900
-                   rounded-lg
-                   border border-slate-200 dark:border-slate-800
-                   p-5
-                   shadow-sm" > 
-            <form
-                method="GET"
-                action="{{ route('dashboard') }}"
-                id="filterForm" >
-
-                <div
-                    class="grid grid-cols-1
-                           sm:grid-cols-2
-                           lg:grid-cols-5
-                           gap-4
-                           items-end" >
-
-                    {{-- REGION --}}
-                    <div class="space-y-1.5">
-
-                        <label
-                            for="regionSelect"
-                            class="block text-[11px]
-                                   font-bold uppercase
-                                   text-slate-500 dark:text-slate-400" >
-                            Region
-                        </label>
-
-                        <select
-                            name="region"
-                            id="regionSelect"
-                            onchange="handleRegionChange()"
-                            class="w-full h-10 px-3
-                                   rounded-lg
-                                   bg-slate-50 dark:bg-slate-950
-                                   border border-slate-200 dark:border-slate-700
-                                   text-sm font-medium
-                                   text-slate-800 dark:text-slate-200
-                                   outline-none
-                                   focus:ring-2
-                                   focus:ring-blue-100 dark:focus:ring-blue-500/20
-                                   focus:border-blue-500 dark:focus:border-blue-500
-                                   transition" >
-
-                            <option value="">
-                                Semua Region
-                            </option>
-
-                            @foreach(array_keys($regionMapping) as $region)
-
-                                <option
-                                    value="{{ $region }}"
-                                    {{ strtoupper(request('region', '')) === $region ? 'selected' : '' }}>
-                                    {{ $region }}
-                                </option> 
-                            @endforeach 
-                        </select> 
-                    </div> 
-                    {{-- BRANCH --}}
-                    <div class="space-y-1.5"> 
-                        <label
-                            for="branchSelect"
-                            class="block text-[11px]
-                                   font-bold uppercase
-                                   text-slate-500 dark:text-slate-400" >
-                            Branch
-                        </label>
-
-                        <select
-                            name="branch"
-                            id="branchSelect"
-                            onchange="document.getElementById('filterForm').submit()"
-                            class="w-full h-10 px-3
-                                   rounded-lg
-                                   bg-slate-50 dark:bg-slate-950
-                                   border border-slate-200 dark:border-slate-700
-                                   text-sm font-medium
-                                   text-slate-800 dark:text-slate-200
-                                   outline-none
-                                   focus:ring-2
-                                   focus:ring-blue-100 dark:focus:ring-blue-500/20
-                                   focus:border-blue-500
-                                   transition" >
-                            <option value="">
-                                Semua Branch
-                            </option>
-                        </select> 
-                    </div> 
-                    {{-- PROGRAM --}}
-                    <div class="space-y-1.5"> 
-                        <label
-                            class="block text-[11px]
-                                   font-bold uppercase
-                                   text-slate-500 dark:text-slate-400" >
-                            Program PT 3
-                        </label>
-
-                        <select
-                            name="program"
-                            onchange="document.getElementById('filterForm').submit()"
-                            class="w-full h-10 px-3
-                                   rounded-lg
-                                   bg-slate-50 dark:bg-slate-950
-                                   border border-slate-200 dark:border-slate-700
-                                   text-sm font-medium
-                                   text-slate-800 dark:text-slate-200
-                                   outline-none
-                                   focus:ring-2
-                                   focus:ring-blue-100 dark:focus:ring-blue-500/20
-                                   focus:border-blue-500
-                                   transition" > 
-                            <option value="">
-                                Semua Program
-                            </option> 
-                            @foreach($regularPrograms as $program) 
-                                <option
-                                    value="{{ $program }}"
-                                    {{ request('program') == $program ? 'selected' : '' }}>
-                                    {{ $program }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-                    {{-- STATUS --}}
-                    <div class="space-y-1.5">
-                        <label
-                            class="block text-[11px]
-                                   font-bold uppercase
-                                   text-slate-500 dark:text-slate-400">
-                            Status LOP
-                        </label>
-
-                        <select
-                            name="status"
-                            onchange="document.getElementById('filterForm').submit()"
-                            class="w-full h-10 px-3
-                                   rounded-lg
-                                   bg-slate-50 dark:bg-slate-950
-                                   border border-slate-200 dark:border-slate-700
-                                   text-sm font-medium
-                                   text-slate-800 dark:text-slate-200
-                                   outline-none
-                                   focus:ring-2
-                                   focus:ring-blue-100 dark:focus:ring-blue-500/20
-                                   focus:border-blue-500
-                                   transition">
-
-                            <option value="">
-                                Semua Status
-                            </option> 
-                            @foreach($statusOptions as $statusCode => $statusLabel)
-
-                                <option
-                                    value="{{ $statusCode }}"
-                                    @selected(request('status') === $statusCode)>
-                                    {{ $statusLabel }}
-                                </option>
-
-                            @endforeach
-                        </select>
-                    </div>
-                    {{-- RESET --}}
-                    @if(
-                        request('program') ||
-                        request('branch') ||
-                        request('region') ||
-                        request('status')
-                    )
-
-                        <div>
-                            <a
-                                href="{{ route('dashboard') }}"
-                                class="flex items-center justify-center
-                                       h-10 px-4
-                                       rounded-lg
-                                       border border-dashed
-                                       border-red-300 dark:border-red-500/40
-                                       text-xs font-bold
-                                       text-red-600 dark:text-red-400
-                                       hover:bg-red-50 dark:hover:bg-red-500/10
-                                       transition w-full">
-                                Reset Filter
-                            </a>
-                        </div>
-
-                    @endif
-
-                </div>
-            </form>
         </div>
+        @include('partials.dashboard-project-filters')
 
         {{-- RINGKASAN & ALUR PROGRESS PT 3 (1 widget ringkas, klik angka = modal daftar LOP) --}}
         <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 md:p-6 shadow-sm">
 
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
                 <div>
-                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Ringkasan &amp; Alur Progress PT 3</h2>
+                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Ringkasan &amp; Alur Progress Project</h2>
                     <p class="text-xs text-slate-500 mt-1">Klik angka untuk lihat daftar LOP-nya. Mengikuti filter yang aktif.</p>
                 </div>
 
@@ -348,7 +139,7 @@
                 <div class="flex items-center justify-between gap-4">
                     <div>
                         <h2 class="text-sm font-black uppercase tracking-wider text-slate-800 dark:text-slate-100">
-                            Rekap Assignment & Status Project PT 3
+                            Rekap Assignment &amp; Status Project
                         </h2>
                     </div>
                     <span class="hidden sm:inline-flex items-center px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 text-[10px] font-black uppercase tracking-wider">
@@ -411,30 +202,30 @@
                                             <svg id="icon-{{ $i }}" xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" class="transition-transform duration-200" >
                                                 <path d="m9 18 6-6-6-6"/>
                                             </svg>
-                                        </div> 
+                                        </div>
                                         <div>
                                             <p class="font-black text-sm text-slate-800 dark:text-slate-100">
                                                 {{ $reg['region'] }}
                                             </p>
-                                        </div> 
+                                        </div>
                                     </div>
                                 </td>
 
                                 <td class="px-3 py-4 text-center">
-                                    <button type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black hover:bg-slate-200 dark:hover:bg-slate-700 transition" @click.stop="show({ type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'total' })" >
+                                    <button type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 font-black hover:bg-slate-200 dark:hover:bg-slate-700 transition" @click.stop="show({ type:'assignment', region:@js($reg['region']), branch:'', metric:'total' })" >
                                         {{ $reg['total'] }}
                                     </button>
                                 </td>
 
                                 <td class="px-3 py-4 text-center">
-                                    <button type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 font-black hover:bg-blue-100 dark:hover:bg-blue-500/20 transition" @click.stop="show({ type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'assigned' })" >
+                                    <button type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-blue-50 dark:bg-blue-500/10 text-blue-700 dark:text-blue-400 font-black hover:bg-blue-100 dark:hover:bg-blue-500/20 transition" @click.stop="show({ type:'assignment', region:@js($reg['region']), branch:'', metric:'assigned' })" >
                                         {{ $reg['assigned'] }}
                                     </button>
                                 </td>
 
                                 <td class="px-3 py-4 text-center">
                                     <button type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-rose-50 dark:bg-rose-500/10 text-rose-700 dark:text-rose-400
-                                            font-black hover:bg-rose-100 dark:hover:bg-rose-500/20 transition" @click.stop="show({ type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'unassigned' })" >
+                                            font-black hover:bg-rose-100 dark:hover:bg-rose-500/20 transition" @click.stop="show({ type:'assignment', region:@js($reg['region']), branch:'', metric:'unassigned' })" >
                                         {{ $reg['total'] - $reg['assigned'] }}
                                     </button>
                                 </td>
@@ -442,14 +233,14 @@
                                 <td class="px-3 py-4 text-center">
                                     <button
                                         type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-amber-50 dark:bg-amber-500/10 text-amber-700 dark:text-amber-400
-                                            font-black hover:bg-amber-100 dark:hover:bg-amber-500/20 transition" @click.stop="show({ type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'waiting' })" >
+                                            font-black hover:bg-amber-100 dark:hover:bg-amber-500/20 transition" @click.stop="show({ type:'assignment', region:@js($reg['region']), branch:'', metric:'waiting' })" >
                                         {{ $reg['waiting'] }}
                                     </button>
                                 </td>
 
                                 <td class="px-3 py-4 text-center">
                                     <button
-                                        type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-black hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition" @click.stop="show({ type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'completed' })" >
+                                        type="button" class="min-w-[44px] px-3 py-1.5 rounded-lg bg-emerald-50 dark:bg-emerald-500/10 text-emerald-700 dark:text-emerald-400 font-black hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition" @click.stop="show({ type:'assignment', region:@js($reg['region']), branch:'', metric:'completed' })" >
                                         {{ $reg['completed'] }}
                                     </button>
                                 </td>
@@ -496,8 +287,8 @@
                                             class="font-black text-slate-600 dark:text-slate-300 hover:underline"
                                             @click.stop="show({
                                                 type:'assignment',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $br['name'] }}',
+                                                region:@js($reg['region']),
+                                                branch:@js($br['name']),
                                                 metric:'total'
                                             })">
                                             {{ $br['total'] }}
@@ -510,8 +301,8 @@
                                             class="font-black text-blue-600 dark:text-blue-400 hover:underline"
                                             @click.stop="show({
                                                 type:'assignment',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $br['name'] }}',
+                                                region:@js($reg['region']),
+                                                branch:@js($br['name']),
                                                 metric:'assigned'
                                             })" >
                                             {{ $br['assigned'] }}
@@ -524,8 +315,8 @@
                                             class="font-black text-rose-600 dark:text-rose-400 hover:underline"
                                             @click.stop="show({
                                                 type:'assignment',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $br['name'] }}',
+                                                region:@js($reg['region']),
+                                                branch:@js($br['name']),
                                                 metric:'unassigned'
                                             })" >
                                             {{ $br['total'] - $br['assigned'] }}
@@ -538,8 +329,8 @@
                                             class="font-black text-amber-600 dark:text-amber-400 hover:underline"
                                             @click.stop="show({
                                                 type:'assignment',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $br['name'] }}',
+                                                region:@js($reg['region']),
+                                                branch:@js($br['name']),
                                                 metric:'waiting'
                                             })" >
                                             {{ $br['waiting'] }}
@@ -552,8 +343,8 @@
                                             class="font-black text-emerald-600 dark:text-emerald-400 hover:underline"
                                             @click.stop="show({
                                                 type:'assignment',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $br['name'] }}',
+                                                region:@js($reg['region']),
+                                                branch:@js($br['name']),
                                                 metric:'completed'
                                             })" >
                                             {{ $br['completed'] }}
@@ -597,11 +388,11 @@
                     <div>
                         <h2 class="text-sm font-black uppercase tracking-wider
                                 text-slate-800 dark:text-slate-100">
-                            Matriks Progress Project PT 3
+                            Matriks Progress per Kategori Project
                         </h2>
 
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Program PT 3: OSP, OLO, HEM, NODE B, EKSBIS.
+                            Progres PT 3, PT 2, dan PT 2 UNTSEL per Region dan Branch.
                         </p>
                     </div>
 
@@ -641,7 +432,7 @@
                                         whitespace-nowrap
                                         text-[10px] font-black uppercase tracking-wider
                                         text-slate-700 dark:text-slate-200" >
-                                    {{ strtoupper(trim($prog)) === 'EKSBIS' ? 'Eksbis' : $prog }}
+                                    {{ $prog }}
                                 </th>
                             @endforeach
                         </tr>
@@ -757,10 +548,10 @@
                                                 hover:bg-blue-100 dark:hover:bg-blue-500/20 transition"
                                             @click.stop="show({
                                                 type:'regular',
-                                                region:'{{ $reg['region'] }}',
+                                                region:@js($reg['region']),
                                                 branch:'',
-                                                program:'{{ $prog }}',
-                                                metric:'preparation'
+                                                program:@js($prog),
+                                                metric:'preparation_phase'
                                             })" >
                                             {{ $stats['preparation'] ?: '-' }}
                                         </button>
@@ -776,10 +567,10 @@
                                                 hover:bg-amber-100 dark:hover:bg-amber-500/20 transition"
                                             @click.stop="show({
                                                 type:'regular',
-                                                region:'{{ $reg['region'] }}',
+                                                region:@js($reg['region']),
                                                 branch:'',
-                                                program:'{{ $prog }}',
-                                                metric:'instalasi'
+                                                program:@js($prog),
+                                                metric:'installation_phase'
                                             })" >
                                             {{ $stats['instalasi'] ?: '-' }}
                                         </button>
@@ -795,10 +586,10 @@
                                                 hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition"
                                             @click.stop="show({
                                                 type:'regular',
-                                                region:'{{ $reg['region'] }}',
+                                                region:@js($reg['region']),
                                                 branch:'',
-                                                program:'{{ $prog }}',
-                                                metric:'finishing'
+                                                program:@js($prog),
+                                                metric:'finish_phase'
                                             })" >
                                             {{ $stats['finishing'] ?: '-' }}
                                         </button>
@@ -872,10 +663,10 @@
                                                     font-black hover:underline"
                                                 @click.stop="show({
                                                     type:'regular',
-                                                    region:'{{ $reg['region'] }}',
-                                                    branch:'{{ $br['name'] }}',
-                                                    program:'{{ $prog }}',
-                                                    metric:'preparation'
+                                                    region:@js($reg['region']),
+                                                    branch:@js($br['name']),
+                                                    program:@js($prog),
+                                                    metric:'preparation_phase'
                                                 })" >
                                                 {{ $stats['preparation'] ?: '-' }}
                                             </button>
@@ -888,10 +679,10 @@
                                                     font-black hover:underline"
                                                 @click.stop="show({
                                                     type:'regular',
-                                                    region:'{{ $reg['region'] }}',
-                                                    branch:'{{ $br['name'] }}',
-                                                    program:'{{ $prog }}',
-                                                    metric:'instalasi'
+                                                    region:@js($reg['region']),
+                                                    branch:@js($br['name']),
+                                                    program:@js($prog),
+                                                    metric:'installation_phase'
                                                 })" >
                                                 {{ $stats['instalasi'] ?: '-' }}
                                             </button>
@@ -904,10 +695,10 @@
                                                     font-black hover:underline"
                                                 @click.stop="show({
                                                     type:'regular',
-                                                    region:'{{ $reg['region'] }}',
-                                                    branch:'{{ $br['name'] }}',
-                                                    program:'{{ $prog }}',
-                                                    metric:'finishing'
+                                                    region:@js($reg['region']),
+                                                    branch:@js($br['name']),
+                                                    program:@js($prog),
+                                                    metric:'finish_phase'
                                                 })" >
                                                 {{ $stats['finishing'] ?: '-' }}
                                             </button>
@@ -948,9 +739,7 @@
                 </table>
             </div>
         </div>
-        {{-- ============================================================= --}}
-        {{-- MATRIX PROJECT PT 2 --}}
-        {{-- ============================================================= --}}
+        @foreach($regularPrograms->reject(fn ($program) => $program === 'PT 3') as $matrixCategory)
 
         <div class="mt-5 bg-white dark:bg-slate-900 rounded-lg
                     border border-slate-200 dark:border-slate-800
@@ -965,20 +754,18 @@
                     <div>
                         <h2 class="text-sm font-black uppercase tracking-wider
                                 text-slate-800 dark:text-slate-100">
-                            Matriks Progress Project PT 2
+                            Matriks Progress Project {{ $matrixCategory }}
                         </h2>
 
                         <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Sumber khusus PT 2. Tidak terfilter Program PT 3.
+                            Rekap progres LOP {{ $matrixCategory }} per wilayah.
                         </p>
                     </div>
 
                     <span class="px-3 py-1.5 rounded-lg
                                 bg-indigo-50 dark:bg-indigo-500/10
                                 text-indigo-700 dark:text-indigo-400
-                                text-[10px] font-black uppercase tracking-wider shrink-0">
-                        PT 2
-                    </span>
+                                text-[10px] font-black uppercase tracking-wider shrink-0">{{ $matrixCategory }}</span>
 
                 </div>
             </div>
@@ -1031,7 +818,7 @@
 
                     <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
 
-                        @forelse($matrixPt2Data ?? [] as $i => $reg)
+                        @forelse($matrixPt2ByCategory[$matrixCategory] ?? [] as $i => $reg)
 
                             @php
                                 $regionStats = $reg['stats'] ?? [
@@ -1042,7 +829,7 @@
                                     'percent' => 0,
                                 ];
 
-                                $regionSlug = \Illuminate\Support\Str::slug($reg['region']);
+                                $regionSlug = \Illuminate\Support\Str::slug($matrixCategory.' '.$reg['region']);
                             @endphp
 
                             <tr
@@ -1101,10 +888,10 @@
                                             font-black
                                             hover:bg-blue-100 dark:hover:bg-blue-500/20 transition"
                                         @click.stop="show({
-                                            type:'pt2',
-                                            region:'{{ $reg['region'] }}',
+                                            type:'pt2', category: @js($matrixCategory),
+                                            region:@js($reg['region']),
                                             branch:'',
-                                            metric:'preparation'
+                                            metric:'preparation_phase'
                                         })"
                                     >
                                         {{ $regionStats['preparation'] ?? 0 }}
@@ -1120,10 +907,10 @@
                                             font-black
                                             hover:bg-amber-100 dark:hover:bg-amber-500/20 transition"
                                         @click.stop="show({
-                                            type:'pt2',
-                                            region:'{{ $reg['region'] }}',
+                                            type:'pt2', category: @js($matrixCategory),
+                                            region:@js($reg['region']),
                                             branch:'',
-                                            metric:'instalasi'
+                                            metric:'installation_phase'
                                         })"
                                     >
                                         {{ $regionStats['instalasi'] ?? 0 }}
@@ -1139,10 +926,10 @@
                                             font-black
                                             hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition"
                                         @click.stop="show({
-                                            type:'pt2',
-                                            region:'{{ $reg['region'] }}',
+                                            type:'pt2', category: @js($matrixCategory),
+                                            region:@js($reg['region']),
                                             branch:'',
-                                            metric:'finishing'
+                                            metric:'finish_phase'
                                         })"
                                     >
                                         {{ $regionStats['finishing'] ?? 0 }}
@@ -1158,8 +945,8 @@
                                             font-black
                                             hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition"
                                         @click.stop="show({
-                                            type:'pt2',
-                                            region:'{{ $reg['region'] }}',
+                                            type:'pt2', category: @js($matrixCategory),
+                                            region:@js($reg['region']),
                                             branch:'',
                                             metric:'total'
                                         })"
@@ -1229,10 +1016,10 @@
                                             type="button"
                                             class="font-black text-blue-600 dark:text-blue-400 hover:underline"
                                             @click.stop="show({
-                                                type:'pt2',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $branch['name'] }}',
-                                                metric:'preparation'
+                                                type:'pt2', category: @js($matrixCategory),
+                                                region:@js($reg['region']),
+                                                branch:@js($branch['name']),
+                                                metric:'preparation_phase'
                                             })"
                                         >
                                             {{ $branchStats['preparation'] ?? 0 }}
@@ -1244,10 +1031,10 @@
                                             type="button"
                                             class="font-black text-amber-600 dark:text-amber-400 hover:underline"
                                             @click.stop="show({
-                                                type:'pt2',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $branch['name'] }}',
-                                                metric:'instalasi'
+                                                type:'pt2', category: @js($matrixCategory),
+                                                region:@js($reg['region']),
+                                                branch:@js($branch['name']),
+                                                metric:'installation_phase'
                                             })"
                                         >
                                             {{ $branchStats['instalasi'] ?? 0 }}
@@ -1259,10 +1046,10 @@
                                             type="button"
                                             class="font-black text-emerald-600 dark:text-emerald-400 hover:underline"
                                             @click.stop="show({
-                                                type:'pt2',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $branch['name'] }}',
-                                                metric:'finishing'
+                                                type:'pt2', category: @js($matrixCategory),
+                                                region:@js($reg['region']),
+                                                branch:@js($branch['name']),
+                                                metric:'finish_phase'
                                             })"
                                         >
                                             {{ $branchStats['finishing'] ?? 0 }}
@@ -1274,9 +1061,9 @@
                                             type="button"
                                             class="font-black text-indigo-600 dark:text-indigo-400 hover:underline"
                                             @click.stop="show({
-                                                type:'pt2',
-                                                region:'{{ $reg['region'] }}',
-                                                branch:'{{ $branch['name'] }}',
+                                                type:'pt2', category: @js($matrixCategory),
+                                                region:@js($reg['region']),
+                                                branch:@js($branch['name']),
                                                 metric:'total'
                                             })"
                                         >
@@ -1304,7 +1091,7 @@
                                 <td colspan="6"
                                     class="px-6 py-12 text-center
                                         text-slate-400 dark:text-slate-500 font-medium">
-                                    Tidak ada data PT 2 berdasarkan filter.
+                                    Tidak ada data {{ $matrixCategory }} berdasarkan filter.
                                 </td>
                             </tr>
 
@@ -1314,8 +1101,9 @@
                 </table>
             </div>
         </div>
-
+        @endforeach
     </div>
+
 
     {{-- MODAL DETAIL LOP (KLIK ANGKA PADA TABEL MATRIX) --}}
     <div x-show="open" x-cloak
@@ -1360,10 +1148,10 @@
                         <thead class="bg-slate-100/60 text-slate-500 font-bold uppercase tracking-wider text-[10px] sticky top-0">
                             <tr>
                                 <th class="px-4 py-3 text-left">No</th>
-                                <th class="px-4 py-3 text-left">PID</th>
+                                <th class="px-4 py-3 text-left">ID IHLD / PID</th>
                                 <th class="px-4 py-3 text-left">Project / LOP</th>
                                 <th class="px-4 py-3 text-left">Branch / STO</th>
-                                <th class="px-4 py-3 text-left">Program</th>
+                                <th class="px-4 py-3 text-left">Kategori</th>
                                 <th class="px-4 py-3 text-left">Status</th>
                                 <th class="px-4 py-3 text-right">Aksi</th>
                             </tr>
@@ -1397,141 +1185,12 @@
                     </table>
                 </template>
             </div>
+            @include('partials.dashboard-project-pagination')
         </div>
     </div>
 </div>
 
 {{-- SCRIPT FILTER & COLLAPSIBLE --}}
-<script>
-    const regionMapping = @json($regionMapping);
-    const currentBranch = @json(strtoupper(request('branch', '')));
-
-    // Filter global yang sedang aktif di halaman Dashboard (dipakai sebagai
-    // konteks tambahan saat fetch detail LOP untuk modal klik angka matrix).
-    const activeDashboardFilters = {
-        program: @json(request('program', '')),
-        region: @json(request('region', '')),
-        branch: @json(request('branch', '')),
-        status: @json(request('status', '')),
-    };
-
-    function matrixDetailModal() {
-        return {
-            open: false,
-            loading: false,
-            error: '',
-            title: '',
-            rows: [],
-            count: 0,
-
-            async show(params) {
-                this.open = true;
-                this.loading = true;
-                this.error = '';
-                this.rows = [];
-                this.title = '';
-                this.count = 0;
-
-                const query = new URLSearchParams({
-                    type: params.type || '',
-                    region: params.region || '',
-                    branch: params.branch || '',
-                    program: params.program || '',
-                    metric: params.metric || '',
-                    f_program: activeDashboardFilters.program,
-                    f_region: activeDashboardFilters.region,
-                    f_branch: activeDashboardFilters.branch,
-                    f_status: activeDashboardFilters.status,
-                }).toString();
-
-                try {
-                    const res = await fetch(`{{ route('admin.dashboard.matrix-detail') }}?${query}`, {
-                        headers: { 'Accept': 'application/json' },
-                    });
-
-                    const data = await res.json();
-
-                    if (!res.ok) {
-                        this.error = data.message || 'Gagal memuat data LOP.';
-                    } else {
-                        this.title = data.title;
-                        this.rows = data.rows || [];
-                        this.count = data.count || 0;
-                    }
-                } catch (e) {
-                    this.error = 'Terjadi kesalahan saat memuat data LOP.';
-                } finally {
-                    this.loading = false;
-                }
-            },
-
-            close() {
-                this.open = false;
-            },
-        };
-    }
-
-    function toggleRegion(regionClass, iconId) {
-        const rows = document.querySelectorAll('.' + regionClass);
-        let opened = false;
-
-        rows.forEach(row => {
-            if (row.classList.contains('hidden')) {
-                row.classList.remove('hidden');
-                opened = true;
-            } else {
-                row.classList.add('hidden');
-            }
-        });
-
-        const icon = document.getElementById(iconId);
-        if (icon) {
-            icon.style.transform = opened ? 'rotate(90deg)' : 'rotate(0deg)';
-        }
-    }
-
-    function populateBranchDropdown(preserveCurrent = true) {
-        const regionSelect = document.getElementById('regionSelect');
-        const branchSelect = document.getElementById('branchSelect');
-
-        if (!regionSelect || !branchSelect) {
-            return;
-        }
-
-        const selectedRegion = (regionSelect.value || '').toUpperCase();
-        const selectedBranch = preserveCurrent ? currentBranch : '';
-
-        branchSelect.innerHTML = '<option value="">Semua Branch</option>';
-
-        let branches = [];
-
-        if (selectedRegion && regionMapping[selectedRegion]) {
-            branches = regionMapping[selectedRegion];
-        } else {
-            branches = Object.values(regionMapping).flat();
-        }
-
-        [...new Set(branches)].forEach(branch => {
-            const option = document.createElement('option');
-            option.value = branch;
-            option.textContent = branch;
-
-            if (branch.toUpperCase() === selectedBranch) {
-                option.selected = true;
-            }
-
-            branchSelect.appendChild(option);
-        });
-    }
-
-    function handleRegionChange() {
-        populateBranchDropdown(false);
-        document.getElementById('filterForm').submit();
-    }
-
-    document.addEventListener('DOMContentLoaded', function () {
-        populateBranchDropdown(true);
-    });
-</script>
+@include('partials.dashboard-project-script')
 
 @endsection

@@ -9,6 +9,7 @@ use App\Http\Controllers\DesignatorController;
 use App\Http\Controllers\WaspangController;
 use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\ImportController;
+use App\Http\Controllers\IhldDataController;
 use App\Http\Controllers\PackageController;
 use App\Http\Controllers\DesignatorPriceController;
 use App\Http\Controllers\AssignWaspangController;
@@ -667,11 +668,6 @@ Route::prefix('admin/import')
     Route::post('/admin/import/lop/mapping/{id}/reset', [ImportController::class, 'resetMapping'])
         ->name('admin.import.lop.mapping.reset');
 
-    Route::put('/admin/import/pid/{project}/update', [ImportController::class, 'updatePid'])
-        ->name('admin.import.pid.update');
-
-    Route::delete('/admin/import/pid/{project}/delete', [ImportController::class, 'destroyPid'])
-        ->name('admin.import.pid.delete');
 });
 
 Route::prefix('admin/import')
@@ -735,12 +731,23 @@ Route::prefix('admin/import')
     ->middleware(['auth', 'role:admin,superadmin,super_tif,officer'])
     ->group(function () {
 
-    Route::get('/admin/data-pid', [ImportController::class, 'dataPid'])
+    Route::get('/admin/data-pid', [IhldDataController::class, 'legacy'])
         ->name('admin.data-pid');
 
     Route::get('/admin/data-pid/export', [ImportController::class, 'exportPid'])
         ->name('admin.data-pid.export');
 });
+
+Route::prefix('admin/data-ihld')
+    ->middleware(['auth', 'role:admin,superadmin,super_tif,officer,admin_tif'])
+    ->group(function () {
+        Route::get('/', [IhldDataController::class, 'index'])->name('admin.data-ihld');
+        Route::get('/{category}/{lop}', [IhldDataController::class, 'show'])
+            ->whereIn('category', ['pt3', 'pt2', 'pt2_untsel'])->whereNumber('lop')->name('admin.data-ihld.show');
+    });
+
+Route::get('/admin/data-ihld/export', [IhldDataController::class, 'export'])
+    ->middleware(['auth', 'role:admin,superadmin,super_tif,officer'])->name('admin.data-ihld.export');
 
 Route::prefix('admin/import')
     ->middleware(['auth', 'role:admin,superadmin,super_tif,officer,admin_tif'])
@@ -777,6 +784,9 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
         Route::post('/lop/{lop}/assign', [Pt3PreparationController::class, 'assign'])->whereNumber('lop')->name('assign');
     });
 });
+
+Route::post('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'assignMitra'])
+    ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.assign');
 
 /*
 |--------------------------------------------------------------------------
@@ -852,7 +862,8 @@ Route::middleware(['auth', 'role:pm,tif'])->prefix('pm')->name('pm.')->group(fun
 | ROLE TEKNISI (PT2)
 |--------------------------------------------------------------------------
 */
-Route::middleware(['auth', 'role:teknisi'])->prefix('teknisi/pt2')->name('teknisi.pt2.')->group(function () {
+Route::middleware(['auth', 'role:teknisi,waspang', \App\Http\Middleware\CheckPt2FieldAssignment::class])
+    ->prefix('teknisi/pt2')->name('teknisi.pt2.')->group(function () {
 
     // Dashboard & Inbox
     Route::get('/dashboard', [\App\Http\Controllers\TeknisiPt2Controller::class, 'index'])->name('index');
@@ -888,7 +899,7 @@ Route::middleware(['auth', 'role:teknisi'])->prefix('teknisi/pt2')->name('teknis
 });
 
 // PROFILE TEKNISI
-Route::middleware(['auth', 'role:teknisi'])->group(function () {
+Route::middleware(['auth', 'role:teknisi,waspang'])->group(function () {
     Route::get('/teknisi/profil', function () {
         return view('teknisi.profile');
     })->name('teknisi.profil');
@@ -1126,9 +1137,11 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif,officer'])->group(fu
 | Eksternal) bisa diakses publik tanpa login. Sekarang digembok auth+role.
 |--------------------------------------------------------------------------
 */
-Route::get('/program/pt3', [ProgramController::class, 'pt3'])
-    ->middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer,admin_tif'])
-    ->name('program.pt3');
+Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer,admin_tif'])->prefix('program')->name('program.')->group(function () {
+    Route::get('/pt3', [ProgramController::class, 'pt3'])->name('pt3');
+    Route::get('/pt2', [ProgramController::class, 'pt2'])->name('pt2');
+    Route::get('/pt2-untsel', [ProgramController::class, 'pt2Untsel'])->name('pt2-untsel');
+});
 
 Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer'])->prefix('program')->name('program.')->group(function () {
     Route::get('/osp', [ProgramController::class, 'osp'])->name('osp');
@@ -1147,11 +1160,6 @@ Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer'])->p
     Route::get('/olo/export', [ProgramController::class, 'exportOlo'])->name('olo.export');
     Route::get('/konstruksi-eksternal/export', [ProgramController::class, 'exportKonstruk'])->name('konstruk.export');
 
-    // Menu BARU "Project ID > PT 2" (permintaan user 2026-09-17) -- daftar
-    // read-only LOP PT2 utk role pm/tif (role lain di grup ini dialihkan ke
-    // admin.pt2.index oleh ProgramController::pt2(), lihat catatan di sana).
-    Route::get('/pt2', [ProgramController::class, 'pt2'])->name('pt2');
-    Route::get('/pt2-untsel', [ProgramController::class, 'pt2Untsel'])->name('pt2-untsel');
     Route::get('/pt2/export', [ProgramController::class, 'exportPt2'])->name('pt2.export');
     Route::get('/pt2-untsel/export', [ProgramController::class, 'exportPt2'])->name('pt2-untsel.export');
 

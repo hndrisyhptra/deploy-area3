@@ -6,16 +6,14 @@ use Tests\TestCase;
 
 class MasterDataUiTest extends TestCase
 {
-    public function test_pid_and_boq_pages_use_icon_actions_and_consistent_rounded_ui(): void
+    public function test_ihld_and_boq_pages_use_icon_actions_and_consistent_rounded_ui(): void
     {
-        $pid = file_get_contents(resource_path('views/admin/import/data-pid.blade.php'));
-        $pidModals = file_get_contents(resource_path('views/admin/import/partials/pid-modals.blade.php'));
+        $ihld = file_get_contents(resource_path('views/admin/import/data-ihld.blade.php'));
+        $ihldDetail = file_get_contents(resource_path('views/admin/import/ihld-detail.blade.php'));
         $boq = file_get_contents(resource_path('views/admin/import/data-boq.blade.php'));
-        $views = $pid.$pidModals.$boq;
+        $views = $ihld.$ihldDetail.$boq;
 
-        $this->assertStringContainsString('data-tooltip="Lihat detail"', $pid);
-        $this->assertStringContainsString('data-tooltip="Edit data"', $pid);
-        $this->assertStringContainsString('data-tooltip="Hapus data"', $pid);
+        $this->assertStringContainsString('title="Lihat detail"', $ihld);
         $this->assertStringContainsString('data-tooltip="Lihat detail BOQ"', $boq);
         $this->assertStringContainsString('data-tooltip="Hapus designator"', $boq);
 
@@ -23,8 +21,8 @@ class MasterDataUiTest extends TestCase
             '/rounded-(?:full|xl|2xl|3xl|\[[^\]]+\])/',
             $views
         );
-        $this->assertStringNotContainsString('bg-gradient', $pidModals.$boq);
-        $this->assertStringContainsString('dark:bg-slate-900', $pidModals);
+        $this->assertStringNotContainsString('bg-gradient', $views);
+        $this->assertStringContainsString('dark:bg-slate-900', $ihldDetail);
         $this->assertStringContainsString('dark:bg-slate-900', $boq);
     }
 

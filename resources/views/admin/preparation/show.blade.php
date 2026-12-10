@@ -12,7 +12,7 @@
 @endphp
 <div class="mx-auto max-w-5xl space-y-5 text-slate-900 dark:text-slate-100">
     <header>
-        <a class="text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.index') }}">Kembali ke {{ $editor ? 'Master ID IHLD' : 'Inbox Go Deploy' }}</a>
+        <a class="text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ route($editor ? 'admin.data-ihld' : 'pt3.preparation.index') }}">Kembali ke {{ $editor ? 'Data ID IHLD' : 'Inbox Waspang TIF' }}</a>
         <h1 class="mt-1 text-2xl font-black">{{ $preparation->lop->lop_name }}</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400">{{ $preparation->ihld_key }} · {{ $preparation->district }}</p>
     </header>
@@ -82,6 +82,13 @@
         @endif
     </section>
 
+    @if($ihldMetadata)
+        <section class="{{ $card }}">
+            <h2 class="mb-3 font-bold">Rincian IHLD</h2>
+            @include('admin.preparation.ihld-metadata', ['metadata' => $ihldMetadata, 'batch' => $preparation->lop->batch, 'sto' => $preparation->lop->sto])
+        </section>
+    @endif
+
     @if(! $editor && $preparation->review_status === 'pending')
         <section class="{{ $card }}">
             <h2 class="mb-3 font-bold">Verifikasi Go Deploy</h2>
@@ -94,9 +101,14 @@
                 <button class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold dark:border-slate-700" name="decision" value="return">Kembalikan untuk Perbaikan</button>
             </form>
         </section>
-    @elseif(! $editor && $preparation->review_status === 'verified')
-        <section class="{{ $card }}">
+    @endif
+
+    @if($canAssign)
+        <section id="assign-mitra" class="{{ $card }}">
             <h2 class="mb-3 font-bold">Assign Mitra</h2>
+            @if($preparation->review_status !== 'verified')
+                <p class="mb-3 text-sm text-slate-500 dark:text-slate-400">Penugasan dapat disimpan sekarang. Mitra mulai bekerja setelah Go Deploy disetujui.</p>
+            @endif
             <form method="post" action="{{ route('pt3.preparation.assign', $lopId) }}" class="flex flex-wrap items-end gap-3">
                 @csrf
                 <label class="flex-1 text-sm font-semibold">PIC Mitra
@@ -107,7 +119,7 @@
                         @endforeach
                     </select>
                 </label>
-                <button class="{{ $button }}" @disabled($mitraOptions->isEmpty())>Assign dan Buka Material Delivery</button>
+                <button class="{{ $button }}" @disabled($mitraOptions->isEmpty())>Assign Mitra</button>
             </form>
         </section>
     @endif

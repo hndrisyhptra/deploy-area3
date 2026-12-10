@@ -7,6 +7,8 @@ use Illuminate\Support\Collection;
 
 class Project extends Model
 {
+    public const PT3_INTERNAL_PROGRAMS = ['OSP', 'NODE B', 'HEM', 'OLO'];
+
     protected $table = 'projects';
 
     protected $primaryKey = 'id_project';

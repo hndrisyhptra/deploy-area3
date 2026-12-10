@@ -3,36 +3,6 @@
 @section('content')
 
 @php
-    $completionRate = $completionRate ?? 0;
-
-    // Program PT 3 yang SELALU ditampilkan di filter dan Matrix PT 3.
-    // Tetap muncul walaupun count pada database = 0.
-    // PT 2 sengaja tidak dimasukkan ke filter Program.
-    // Dashboard khusus role super_tif: EKSBIS / Konstruksi Eksternal sengaja
-    // TIDAK dimasukkan ke daftar ini sama sekali, supaya kolomnya tidak
-    // pernah muncul di tabel matrix maupun filter program.
-    $regularPrograms = collect([
-        'OSP',
-        'OLO',
-        'HEM',
-        'NODE B',
-    ]);
-
-    // Satu mapping untuk filter Branch sekaligus fallback tampilan Matrix PT 2.
-    $regionMapping = [
-        'JATIM' => ['SIDOARJO', 'SURABAYA', 'MADIUN', 'JEMBER', 'LAMONGAN', 'MALANG'],
-        'JATENG DIY' => ['YOGYAKARTA', 'SEMARANG', 'PURWOKERTO', 'PEKALONGAN', 'SURAKARTA', 'MAGELANG'],
-        'BALNUS' => ['DENPASAR', 'KUPANG', 'MATARAM', 'FLORES'],
-    ];
-
-    // Widget "Ringkasan & Alur Progress PT 3": BOQ Ready/Belum BOQ dan Sudah
-    // Assign/Belum Assign ditampilkan berpasangan dalam 1 card, ditambah On
-    // Progress dan Completed - total cuma 4 card ringkas (dari sebelumnya 9).
-    // Total LOP jadi angka acuan di header widget. SEMUA angka bisa diklik
-    // untuk membuka modal daftar LOP-nya (lihat matrixDetailModal() & metric
-    // yang dikirim harus sinkron dengan DashboardController::matrixDetail()).
-    // Semua otomatis ikut berubah saat filter region/branch/program/status
-    // diterapkan di halaman ini.
     $totalForPercent = $totalLop ?? 0;
     $pctOf = fn ($value) => $totalForPercent > 0 ? round(($value / $totalForPercent) * 100) : 0;
 
@@ -69,7 +39,7 @@
         ],
         [
             'metric' => 'completed',
-            'label' => 'Completed',
+            'label' => 'GoLive',
             'value' => $completedApproval ?? 0,
             'icon' => '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5 lucide lucide-circle-check-big"><path d="M21.801 10A10 10 0 1 1 17 3.335"/><path d="m9 11 3 3L22 4"/></svg>',
             'icon_bg' => 'bg-emerald-50 dark:bg-emerald-500/10',
@@ -104,78 +74,14 @@
             </div>
         </div>
 
-        {{-- FILTER PANEL --}}
-        <div class="bg-white dark:bg-slate-900 rounded-[2rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-            <form method="GET" action="{{ route('dashboard') }}" id="filterForm">
-                <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4 items-end">
-                    
-                    {{-- Region Filter --}}
-                    <div class="space-y-1.5">
-                        <label class="block text-[11px] font-bold uppercase text-slate-500">Region</label>
-                        <select name="region" id="regionSelect" onchange="handleRegionChange()"
-                                class="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 transition">
-                            <option value="">Semua Region</option>
-                            @foreach(array_keys($regionMapping) as $region)
-                                <option value="{{ $region }}" {{ strtoupper(request('region', '')) === $region ? 'selected' : '' }}>
-                                    {{ $region }}
-                                </option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    {{-- Branch Filter --}}
-                    <div class="space-y-1.5">
-                        <label class="block text-[11px] font-bold uppercase text-slate-500">Branch</label>
-                        <select name="branch" id="branchSelect" onchange="document.getElementById('filterForm').submit()"
-                                class="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 transition">
-                            <option value="">Semua Branch</option>
-                            {{-- Diisi via JS --}}
-                        </select>
-                    </div>
-
-                    {{-- Program PT 3 Filter --}}
-                    <div class="space-y-1.5">
-                        <label class="block text-[11px] font-bold uppercase text-slate-500">Program PT 3</label>
-                        <select name="program" onchange="document.getElementById('filterForm').submit()"
-                                class="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 transition">
-                            <option value="">Semua Program</option>
-                            @foreach($regularPrograms as $program)
-                                <option value="{{ $program }}" {{ request('program') == $program ? 'selected' : '' }}>{{ $program }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    {{-- Status Filter --}}
-                    <div class="space-y-1.5">
-                        <label class="block text-[11px] font-bold uppercase text-slate-500">Status LOP</label>
-                        <select name="status" onchange="document.getElementById('filterForm').submit()"
-                                class="w-full h-10 px-3 rounded-xl bg-slate-50 border border-slate-200 text-sm font-medium text-slate-800 outline-none focus:ring-2 focus:ring-blue-100 focus:border-blue-500 transition">
-                            <option value="">Semua Status</option>
-                            @foreach($statusOptions as $statusCode => $statusLabel)
-                                <option value="{{ $statusCode }}" @selected(request('status') === $statusCode)>{{ $statusLabel }}</option>
-                            @endforeach
-                        </select>
-                    </div>
-
-                    {{-- Reset Button --}}
-                    @if(request('program') || request('branch') || request('region') || request('status'))
-                        <div>
-                            <a href="{{ route('dashboard') }}" 
-                               class="flex items-center justify-center h-10 px-4 rounded-xl border border-dashed border-red-300 text-xs font-bold text-red-600 hover:bg-red-50 transition w-full">
-                                Reset Filter
-                            </a>
-                        </div>
-                    @endif
-                </div>
-            </form>
-        </div>
+        @include('partials.dashboard-project-filters')
 
         {{-- RINGKASAN & ALUR PROGRESS PT 3 (1 widget ringkas, klik angka = modal daftar LOP) --}}
         <div class="bg-white dark:bg-slate-900 rounded-[2rem] border border-slate-200 dark:border-slate-800 p-5 md:p-6 shadow-sm">
 
             <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 mb-5">
                 <div>
-                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Ringkasan &amp; Alur Progress PT 3</h2>
+                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Ringkasan &amp; Alur Progress Project</h2>
                     <p class="text-xs text-slate-500 mt-1">Klik angka untuk lihat daftar LOP-nya. Mengikuti filter yang aktif.</p>
                 </div>
 
@@ -234,7 +140,7 @@
         <div class="bg-white dark:bg-slate-900 rounded-[2rem] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
             <div class="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50/50">
                 <div>
-                    <h2 class="text-sm font-black uppercase tracking-wider text-slate-800">Rekap Assignment & Status Project PT 3</h2>
+                    <h2 class="text-sm font-black uppercase tracking-wider text-slate-800">Rekap Assignment &amp; Status Project</h2>
                     <p class="text-xs text-slate-500 mt-1">Klik pada nama Region untuk melihat detail per Branch.</p>
                 </div>
             </div>
@@ -264,12 +170,12 @@
                                     </div>
                                 </td>
                                 <td class="px-3 py-4 text-center font-black text-slate-700 text-sm">
-                                    <span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'total'})">{{ $reg['total'] }}</span>
+                                    <span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:'', metric:'total'})">{{ $reg['total'] }}</span>
                                 </td>
-                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-black hover:bg-blue-100" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'assigned'})">{{ $reg['assigned'] }}</span></td>
-                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-rose-50 text-rose-700 font-black hover:bg-rose-100" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'unassigned'})">{{ $reg['total'] - $reg['assigned'] }}</span></td>
-                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-amber-50 text-amber-700 font-black hover:bg-amber-100" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'waiting'})">{{ $reg['waiting'] }}</span></td>
-                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-black hover:bg-emerald-100" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'', metric:'completed'})">{{ $reg['completed'] }}</span></td>
+                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-blue-50 text-blue-700 font-black hover:bg-blue-100" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:'', metric:'assigned'})">{{ $reg['assigned'] }}</span></td>
+                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-rose-50 text-rose-700 font-black hover:bg-rose-100" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:'', metric:'unassigned'})">{{ $reg['total'] - $reg['assigned'] }}</span></td>
+                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-amber-50 text-amber-700 font-black hover:bg-amber-100" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:'', metric:'waiting'})">{{ $reg['waiting'] }}</span></td>
+                                <td class="px-3 py-4 text-center"><span class="cursor-pointer px-3 py-1 rounded-lg bg-emerald-50 text-emerald-700 font-black hover:bg-emerald-100" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:'', metric:'completed'})">{{ $reg['completed'] }}</span></td>
                                 <td class="px-6 py-4 text-right">
                                     <div class="flex items-center justify-end gap-3">
                                         <div class="w-24 h-2 bg-slate-100 rounded-full overflow-hidden">
@@ -279,19 +185,19 @@
                                     </div>
                                 </td>
                             </tr>
-                            
+
                             @foreach($reg['branches'] as $br)
                                 <tr class="hidden bg-slate-50/50 hover:bg-slate-100/50 transition region-{{ $i }}">
                                     <td class="px-6 py-3 pl-[3.25rem]">
                                         <span class="font-bold text-slate-600"> • {{ $br['name'] }}</span>
                                     </td>
                                     <td class="px-3 py-3 text-center font-bold text-slate-600">
-                                        <span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', metric:'total'})">{{ $br['total'] }}</span>
+                                        <span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:@js($br['name']), metric:'total'})">{{ $br['total'] }}</span>
                                     </td>
-                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-blue-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', metric:'assigned'})">{{ $br['assigned'] }}</span></td>
-                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-rose-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', metric:'unassigned'})">{{ $br['total'] - $br['assigned'] }}</span></td>
-                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-amber-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', metric:'waiting'})">{{ $br['waiting'] }}</span></td>
-                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-emerald-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', metric:'completed'})">{{ $br['completed'] }}</span></td>
+                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-blue-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:@js($br['name']), metric:'assigned'})">{{ $br['assigned'] }}</span></td>
+                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-rose-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:@js($br['name']), metric:'unassigned'})">{{ $br['total'] - $br['assigned'] }}</span></td>
+                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-amber-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:@js($br['name']), metric:'waiting'})">{{ $br['waiting'] }}</span></td>
+                                    <td class="px-3 py-3 text-center"><span class="cursor-pointer text-emerald-600 font-bold hover:underline" @click.stop="show({type:'assignment', region:@js($reg['region']), branch:@js($br['name']), metric:'completed'})">{{ $br['completed'] }}</span></td>
                                     <td class="px-6 py-3 text-right font-black text-slate-500">{{ $br['percent'] }}%</td>
                                 </tr>
                             @endforeach
@@ -309,8 +215,8 @@
         <div class="mt-5 bg-white dark:bg-slate-900 rounded-[2rem] border border-slate-200 dark:border-slate-800 overflow-hidden shadow-sm">
             <div class="px-6 py-5 border-b border-slate-200 dark:border-slate-800 flex justify-between items-center bg-slate-50/50">
                 <div>
-                    <h2 class="text-sm font-black uppercase tracking-wider text-slate-800">Matriks Progress Project PT 3</h2>
-                    <p class="text-xs text-slate-500 mt-1">Program PT 3: OSP, OLO, HEM, NODE B.</p>
+                    <h2 class="text-sm font-black uppercase tracking-wider text-slate-800">Matriks Progress per Kategori Project</h2>
+                    <p class="text-xs text-slate-500 mt-1">Progres PT 3, PT 2, dan PT 2 UNTSEL per Region dan Branch.</p>
                 </div>
             </div>
 
@@ -345,43 +251,43 @@
                                         <span class="font-black text-slate-800 text-sm whitespace-nowrap">{{ $reg['region'] }}</span>
                                     </div>
                                 </td>
-                                
+
                                 @foreach($regularPrograms as $prog)
-                                    @php 
+                                    @php
                                         $stats = $reg['programs'][$prog] ?? [
                                             'preparation' => 0,
                                             'instalasi' => 0,
                                             'finishing' => 0,
-                                        ]; 
+                                        ];
                                         $totalProyek = $stats['preparation'] + $stats['instalasi'] + $stats['finishing'];
                                         $persentase = $totalProyek > 0 ? round(($stats['finishing'] / $totalProyek) * 100) : 0;
                                     @endphp
-                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-blue-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'', program:'{{ $prog }}', metric:'preparation'})">{{ $stats['preparation'] ?: '-' }}</span></td>
-                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-amber-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'', program:'{{ $prog }}', metric:'instalasi'})">{{ $stats['instalasi'] ?: '-' }}</span></td>
-                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-emerald-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'', program:'{{ $prog }}', metric:'finishing'})">{{ $stats['finishing'] ?: '-' }}</span></td>
+                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-blue-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:@js($reg['region']), branch:'', program:@js($prog), metric:'preparation_phase'})">{{ $stats['preparation'] ?: '-' }}</span></td>
+                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-amber-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:@js($reg['region']), branch:'', program:@js($prog), metric:'installation_phase'})">{{ $stats['instalasi'] ?: '-' }}</span></td>
+                                    <td class="px-3 py-4 text-center font-bold text-slate-700 bg-emerald-50/20"><span class="cursor-pointer hover:underline decoration-2 underline-offset-2" @click.stop="show({type:'regular', region:@js($reg['region']), branch:'', program:@js($prog), metric:'finish_phase'})">{{ $stats['finishing'] ?: '-' }}</span></td>
                                     <td class="px-3 py-4 text-center font-black text-indigo-700 bg-indigo-50/20 border-r border-slate-200/60">{{ $persentase }}%</td>
                                 @endforeach
                             </tr>
-                            
+
                             @foreach($reg['branches'] as $br)
                                 <tr class="hidden bg-slate-50/50 hover:bg-slate-100/50 transition matrix-reg-{{ $i }} group-branch">
                                     <td class="px-6 py-3 pl-[3.25rem] border-r border-slate-200/60 sticky left-0 bg-slate-50/90 z-10">
                                         <span class="font-bold text-slate-600 whitespace-nowrap">• {{ $br['name'] }}</span>
                                     </td>
-                                    
+
                                     @foreach($regularPrograms as $prog)
-                                        @php 
+                                        @php
                                             $stats = $br['programs'][$prog] ?? [
                                                 'preparation' => 0,
                                                 'instalasi' => 0,
                                                 'finishing' => 0,
-                                            ]; 
+                                            ];
                                             $totalProyek = $stats['preparation'] + $stats['instalasi'] + $stats['finishing'];
                                             $persentase = $totalProyek > 0 ? round(($stats['finishing'] / $totalProyek) * 100) : 0;
                                         @endphp
-                                        <td class="px-3 py-3 text-center text-blue-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', program:'{{ $prog }}', metric:'preparation'})">{{ $stats['preparation'] ?: '-' }}</span></td>
-                                        <td class="px-3 py-3 text-center text-amber-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', program:'{{ $prog }}', metric:'instalasi'})">{{ $stats['instalasi'] ?: '-' }}</span></td>
-                                        <td class="px-3 py-3 text-center text-emerald-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:'{{ $reg['region'] }}', branch:'{{ $br['name'] }}', program:'{{ $prog }}', metric:'finishing'})">{{ $stats['finishing'] ?: '-' }}</span></td>
+                                        <td class="px-3 py-3 text-center text-blue-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:@js($reg['region']), branch:@js($br['name']), program:@js($prog), metric:'preparation_phase'})">{{ $stats['preparation'] ?: '-' }}</span></td>
+                                        <td class="px-3 py-3 text-center text-amber-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:@js($reg['region']), branch:@js($br['name']), program:@js($prog), metric:'installation_phase'})">{{ $stats['instalasi'] ?: '-' }}</span></td>
+                                        <td class="px-3 py-3 text-center text-emerald-600 font-semibold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'regular', region:@js($reg['region']), branch:@js($br['name']), program:@js($prog), metric:'finish_phase'})">{{ $stats['finishing'] ?: '-' }}</span></td>
                                         <td class="px-3 py-3 text-center text-indigo-600 font-black border-r border-slate-200/60">{{ $persentase }}%</td>
                                     @endforeach
                                 </tr>
@@ -400,23 +306,21 @@
 
 
 {{-- ============================================================= --}}
-{{-- MATRIX PROJECT PT 2 --}}
+@foreach($regularPrograms->reject(fn ($program) => $program === 'PT 3') as $matrixCategory)
 {{-- ============================================================= --}}
 <div class="mt-5 bg-white dark:bg-slate-900 rounded-[2rem] border border-indigo-200 dark:border-indigo-900 overflow-hidden shadow-sm">
     <div class="px-6 py-5 border-b border-indigo-100 dark:border-indigo-900 bg-indigo-50/50">
         <div class="flex items-center justify-between gap-4">
             <div>
                 <h2 class="text-sm font-black uppercase tracking-wider text-indigo-900 dark:text-indigo-300">
-                    Matriks Progress Project PT 2
+                    Matriks Progress Project {{ $matrixCategory }}
                 </h2>
                 <p class="text-xs text-slate-500 mt-1">
-                    Sumber khusus PT 2. Tidak ter filter Program PT 3.
+                    Rekap progres LOP {{ $matrixCategory }} per wilayah.
                 </p>
             </div>
 
-            <span class="px-3 py-1.5 rounded-xl bg-indigo-100 text-indigo-700 text-[10px] font-black shrink-0">
-                PT 2
-            </span>
+            <span class="px-3 py-1.5 rounded-xl bg-indigo-100 text-indigo-700 text-[10px] font-black shrink-0">{{ $matrixCategory }}</span>
         </div>
     </div>
 
@@ -434,7 +338,7 @@
             </thead>
 
             <tbody class="divide-y divide-indigo-100/70">
-                @forelse($matrixPt2Data ?? [] as $i => $reg)
+                @forelse($matrixPt2ByCategory[$matrixCategory] ?? [] as $i => $reg)
                     @php
                         $regionStats = $reg['stats'] ?? [
                             'preparation' => 0,
@@ -444,7 +348,7 @@
                             'percent' => 0,
                         ];
 
-                        $regionSlug = \Illuminate\Support\Str::slug($reg['region']);
+                        $regionSlug = \Illuminate\Support\Str::slug($matrixCategory.' '.$reg['region']);
                     @endphp
 
                     <tr class="cursor-pointer bg-white hover:bg-indigo-50/40 transition"
@@ -471,10 +375,10 @@
                             </div>
                         </td>
 
-                        <td class="px-4 py-4 text-center font-black text-blue-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'', metric:'preparation'})">{{ $regionStats['preparation'] ?? 0 }}</span></td>
-                        <td class="px-4 py-4 text-center font-black text-amber-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'', metric:'instalasi'})">{{ $regionStats['instalasi'] ?? 0 }}</span></td>
-                        <td class="px-4 py-4 text-center font-black text-emerald-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'', metric:'finishing'})">{{ $regionStats['finishing'] ?? 0 }}</span></td>
-                        <td class="px-4 py-4 text-center font-black text-indigo-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'', metric:'total'})">{{ $regionStats['total'] ?? 0 }}</span></td>
+                        <td class="px-4 py-4 text-center font-black text-blue-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:'', metric:'preparation_phase'})">{{ $regionStats['preparation'] ?? 0 }}</span></td>
+                        <td class="px-4 py-4 text-center font-black text-amber-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:'', metric:'installation_phase'})">{{ $regionStats['instalasi'] ?? 0 }}</span></td>
+                        <td class="px-4 py-4 text-center font-black text-emerald-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:'', metric:'finish_phase'})">{{ $regionStats['finishing'] ?? 0 }}</span></td>
+                        <td class="px-4 py-4 text-center font-black text-indigo-700"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:'', metric:'total'})">{{ $regionStats['total'] ?? 0 }}</span></td>
 
                         <td class="px-6 py-4">
                             <div class="flex items-center justify-end gap-3">
@@ -504,17 +408,17 @@
                                 <span class="font-bold text-slate-600">• {{ $branch['name'] }}</span>
                             </td>
 
-                            <td class="px-4 py-3 text-center text-blue-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'{{ $branch['name'] }}', metric:'preparation'})">{{ $branchStats['preparation'] ?? 0 }}</span></td>
-                            <td class="px-4 py-3 text-center text-amber-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'{{ $branch['name'] }}', metric:'instalasi'})">{{ $branchStats['instalasi'] ?? 0 }}</span></td>
-                            <td class="px-4 py-3 text-center text-emerald-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'{{ $branch['name'] }}', metric:'finishing'})">{{ $branchStats['finishing'] ?? 0 }}</span></td>
-                            <td class="px-4 py-3 text-center text-indigo-600 font-black"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', region:'{{ $reg['region'] }}', branch:'{{ $branch['name'] }}', metric:'total'})">{{ $branchStats['total'] ?? 0 }}</span></td>
+                            <td class="px-4 py-3 text-center text-blue-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:@js($branch['name']), metric:'preparation_phase'})">{{ $branchStats['preparation'] ?? 0 }}</span></td>
+                            <td class="px-4 py-3 text-center text-amber-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:@js($branch['name']), metric:'installation_phase'})">{{ $branchStats['instalasi'] ?? 0 }}</span></td>
+                            <td class="px-4 py-3 text-center text-emerald-600 font-bold"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:@js($branch['name']), metric:'finish_phase'})">{{ $branchStats['finishing'] ?? 0 }}</span></td>
+                            <td class="px-4 py-3 text-center text-indigo-600 font-black"><span class="cursor-pointer hover:underline" @click.stop="show({type:'pt2', category: @js($matrixCategory), region:@js($reg['region']), branch:@js($branch['name']), metric:'total'})">{{ $branchStats['total'] ?? 0 }}</span></td>
                             <td class="px-6 py-3 text-right text-indigo-600 font-black">{{ $branchStats['percent'] ?? 0 }}%</td>
                         </tr>
                     @endforeach
                 @empty
                     <tr>
                         <td colspan="6" class="px-6 py-10 text-center text-slate-400 font-medium">
-                            Tidak ada data PT 2 berdasarkan filter.
+                            Tidak ada data {{ $matrixCategory }} berdasarkan filter.
                         </td>
                     </tr>
                 @endforelse
@@ -522,8 +426,10 @@
         </table>
     </div>
 </div>
+    @endforeach
 
     </div>
+
 
     {{-- MODAL DETAIL LOP (KLIK ANGKA PADA TABEL MATRIX) --}}
     <div x-show="open" x-cloak
@@ -568,10 +474,10 @@
                         <thead class="bg-slate-100/60 text-slate-500 font-bold uppercase tracking-wider text-[10px] sticky top-0">
                             <tr>
                                 <th class="px-4 py-3 text-left">No</th>
-                                <th class="px-4 py-3 text-left">PID</th>
+                                <th class="px-4 py-3 text-left">ID IHLD / PID</th>
                                 <th class="px-4 py-3 text-left">Project / LOP</th>
                                 <th class="px-4 py-3 text-left">Branch / STO</th>
-                                <th class="px-4 py-3 text-left">Program</th>
+                                <th class="px-4 py-3 text-left">Kategori</th>
                                 <th class="px-4 py-3 text-left">Status</th>
                                 <th class="px-4 py-3 text-right">Aksi</th>
                             </tr>
@@ -605,141 +511,12 @@
                     </table>
                 </template>
             </div>
+            @include('partials.dashboard-project-pagination')
         </div>
     </div>
 </div>
 
 {{-- SCRIPT FILTER & COLLAPSIBLE --}}
-<script>
-    const regionMapping = @json($regionMapping);
-    const currentBranch = @json(strtoupper(request('branch', '')));
-
-    // Filter global yang sedang aktif di halaman Dashboard (dipakai sebagai
-    // konteks tambahan saat fetch detail LOP untuk modal klik angka matrix).
-    const activeDashboardFilters = {
-        program: @json(request('program', '')),
-        region: @json(request('region', '')),
-        branch: @json(request('branch', '')),
-        status: @json(request('status', '')),
-    };
-
-    function matrixDetailModal() {
-        return {
-            open: false,
-            loading: false,
-            error: '',
-            title: '',
-            rows: [],
-            count: 0,
-
-            async show(params) {
-                this.open = true;
-                this.loading = true;
-                this.error = '';
-                this.rows = [];
-                this.title = '';
-                this.count = 0;
-
-                const query = new URLSearchParams({
-                    type: params.type || '',
-                    region: params.region || '',
-                    branch: params.branch || '',
-                    program: params.program || '',
-                    metric: params.metric || '',
-                    f_program: activeDashboardFilters.program,
-                    f_region: activeDashboardFilters.region,
-                    f_branch: activeDashboardFilters.branch,
-                    f_status: activeDashboardFilters.status,
-                }).toString();
-
-                try {
-                    const res = await fetch(`{{ route('admin.dashboard.matrix-detail') }}?${query}`, {
-                        headers: { 'Accept': 'application/json' },
-                    });
-
-                    const data = await res.json();
-
-                    if (!res.ok) {
-                        this.error = data.message || 'Gagal memuat data LOP.';
-                    } else {
-                        this.title = data.title;
-                        this.rows = data.rows || [];
-                        this.count = data.count || 0;
-                    }
-                } catch (e) {
-                    this.error = 'Terjadi kesalahan saat memuat data LOP.';
-                } finally {
-                    this.loading = false;
-                }
-            },
-
-            close() {
-                this.open = false;
-            },
-        };
-    }
-
-    function toggleRegion(regionClass, iconId) {
-        const rows = document.querySelectorAll('.' + regionClass);
-        let opened = false;
-
-        rows.forEach(row => {
-            if (row.classList.contains('hidden')) {
-                row.classList.remove('hidden');
-                opened = true;
-            } else {
-                row.classList.add('hidden');
-            }
-        });
-
-        const icon = document.getElementById(iconId);
-        if (icon) {
-            icon.style.transform = opened ? 'rotate(90deg)' : 'rotate(0deg)';
-        }
-    }
-
-    function populateBranchDropdown(preserveCurrent = true) {
-        const regionSelect = document.getElementById('regionSelect');
-        const branchSelect = document.getElementById('branchSelect');
-
-        if (!regionSelect || !branchSelect) {
-            return;
-        }
-
-        const selectedRegion = (regionSelect.value || '').toUpperCase();
-        const selectedBranch = preserveCurrent ? currentBranch : '';
-
-        branchSelect.innerHTML = '<option value="">Semua Branch</option>';
-
-        let branches = [];
-
-        if (selectedRegion && regionMapping[selectedRegion]) {
-            branches = regionMapping[selectedRegion];
-        } else {
-            branches = Object.values(regionMapping).flat();
-        }
-
-        [...new Set(branches)].forEach(branch => {
-            const option = document.createElement('option');
-            option.value = branch;
-            option.textContent = branch;
-
-            if (branch.toUpperCase() === selectedBranch) {
-                option.selected = true;
-            }
-
-            branchSelect.appendChild(option);
-        });
-    }
-
-    function handleRegionChange() {
-        populateBranchDropdown(false);
-        document.getElementById('filterForm').submit();
-    }
-
-    document.addEventListener('DOMContentLoaded', function () {
-        populateBranchDropdown(true);
-    });
-</script>
+@include('partials.dashboard-project-script')
 
 @endsection

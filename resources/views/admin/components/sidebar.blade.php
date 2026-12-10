@@ -444,12 +444,12 @@
         </div>
 
         @php
-            $masterDataOpen = request()->routeIs('admin.data-pid*')
-                || request()->routeIs('pt3.preparation.index', 'pt3.preparation.show')
+            $masterDataOpen = request()->routeIs('admin.data-ihld*')
+                || request()->routeIs('pt3.preparation.show')
                 || request()->routeIs('admin.data-boq*');
         @endphp
 
-        {{-- MASTER DATA PID & BOQ --}}
+        {{-- MASTER DATA IHLD & BOQ --}}
         <div x-data="{ open: {{ $masterDataOpen ? 'true' : 'false' }} }">
 
             <button type="button"
@@ -496,23 +496,13 @@
                 x-transition
                 class="mt-1 ml-5 pl-3 border-l border-gray-200 dark:border-gray-700 space-y-1">
 
-                @if($pt3IhldEnabled && auth()->user()->role === 'superadmin')
-                    <a href="{{ route('pt3.preparation.index') }}"
-                       class="block px-3 py-2 rounded-lg text-sm font-semibold transition {{ request()->routeIs('pt3.preparation.index', 'pt3.preparation.show') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
-                        <span class="flex items-center gap-2">
-                            <span class="w-2 h-2 rounded-lg bg-blue-500 shrink-0"></span>
-                            Master ID IHLD
-                        </span>
-                    </a>
-                @endif
-
-                <a href="{{ route('admin.data-pid') }}"
+                <a href="{{ route('admin.data-ihld') }}"
                 class="block px-3 py-2 rounded-lg text-sm font-semibold transition
-                {{ request()->routeIs('admin.data-pid*') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
+                {{ request()->routeIs('admin.data-ihld*') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
 
                     <span class="flex items-center gap-2">
                         <span class="w-2 h-2 rounded-lg bg-blue-500"></span>
-                        {{ $pt3IhldEnabled ? 'Data PID Lama' : 'Data PID' }}
+                        Data ID IHLD
                     </span>
                 </a>
 

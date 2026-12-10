@@ -10,14 +10,15 @@ use App\Models\Pt3Preparation;
 use App\Models\Lop;
 use App\Models\User;
 use App\Models\Designator; // <-- TAMBAHKAN MODEL INI
+use App\Models\BoqItem;
+use App\Services\DatabaseSchemaInspector;
+use App\Services\ProjectDashboard;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class ProgramController extends Controller
 {
-    private const PT3_PROGRAMS = ['OSP', 'NODE B', 'HEM', 'OLO'];
-
     /**
      * Daftar Region -> Branch, dipakai untuk filter Region di halaman Project
      * ID (menu baru role TIF/PM) -- disamakan persis dengan daftar yang
@@ -26,11 +27,7 @@ class ProgramController extends Controller
      */
     private function pidRegions(): array
     {
-        return [
-            'JATIM' => ['SIDOARJO', 'SURABAYA', 'MADIUN', 'JEMBER', 'LAMONGAN', 'MALANG'],
-            'JATENG DIY' => ['YOGYAKARTA', 'SEMARANG', 'PURWOKERTO', 'PEKALONGAN', 'SURAKARTA', 'MAGELANG'],
-            'BALNUS' => ['DENPASAR', 'KUPANG', 'MATARAM', 'FLORES'],
-        ];
+        return ProjectDashboard::REGIONS;
     }
 
     /**
@@ -82,10 +79,15 @@ class ProgramController extends Controller
         }
 
         $allPt3 = $programName === 'PT 3';
-        $programs = $allPt3 ? self::PT3_PROGRAMS : [$programName];
+        $programs = $allPt3 ? Project::PT3_INTERNAL_PROGRAMS : [$programName];
         $query = Project::with($relations)
             ->whereIn('program', $programs)
             ->when($allPt3, fn ($query) => $query->where(fn ($query) => $query->where('customer_id', 1)->orWhereNull('customer_id')));
+
+        $lopId = $allPt3 ? $request->integer('lop_id') : 0;
+        if ($lopId > 0) {
+            $query->whereHas('lops', fn ($lops) => $lops->whereKey($lopId));
+        }
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -130,10 +132,10 @@ class ProgramController extends Controller
         $perPage = (int) $request->input('per_page', 10);
         $perPage = in_array($perPage, [10, 20, 50, 100], true) ? $perPage : 10;
         $projects = $query->latest('updated_at')->paginate($perPage)->withQueryString();
-        $projects->getCollection()->each(function (Project $project): void {
+        $projects->getCollection()->each(function (Project $project) use ($lopId): void {
             // `lop` adalah kompatibilitas 1-to-1 lama. Gunakan hasil relasi
             // `lops` yang sudah dimuat agar tidak menjalankan query kedua.
-            $project->setRelation('lop', $project->lops->first());
+            $project->setRelation('lop', $lopId > 0 ? $project->lops->find($lopId) : $project->lops->first());
         });
 
         $stages = ProjectStage::query()
@@ -236,11 +238,70 @@ class ProgramController extends Controller
     public function pt3(Request $request)
     {
         if ($request->user()->role === 'admin_tif') {
-            return app(Pt3PreparationController::class)->index($request);
+            return $this->pt3ForAdminTif($request);
         }
 
         return view($this->viewForRole('osp'), $this->getProgramData($request, 'PT 3') + [
             'programRoute' => 'program.pt3',
+        ]);
+    }
+
+    private function pt3ForAdminTif(Request $request)
+    {
+        $filters = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'status_progress' => 'nullable|string|max:50',
+            'lop_id' => 'nullable|integer|min:1',
+        ]);
+        $search = trim($filters['search'] ?? '');
+        $status = $filters['status_progress'] ?? '';
+        $lopId = $filters['lop_id'] ?? null;
+        $hasPreparation = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
+
+        $lops = Lop::query()
+            ->select('id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'sto', 'status_progress', 'package_id')
+            ->with('project:id_project,project_name,program')
+            ->whereHas('project', fn ($project) => $project->whereIn('program', Project::PT3_INTERNAL_PROGRAMS)
+                ->where(fn ($customer) => $customer->where('customer_id', 1)->orWhereNull('customer_id')))
+            ->when($hasPreparation, fn ($query) => $query->with(['preparation' => fn ($prep) => $prep
+                ->select('id', 'lop_id', 'review_status')
+                ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])]))
+            ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->whereNotNull('quantity_plan')])
+            ->when($lopId, fn ($query) => $query->whereKey($lopId))
+            ->when($status !== '', fn ($query) => $query->where('status_progress', $status))
+            ->when($search !== '', fn ($query) => $query->where(fn ($matches) => $matches
+                ->where('id_ihld', 'like', "%{$search}%")
+                ->orWhere('lop_name', 'like', "%{$search}%")
+                ->orWhere('branch', 'like', "%{$search}%")
+                ->orWhere('sto', 'like', "%{$search}%")
+                ->orWhereHas('project', fn ($project) => $project->where('project_name', 'like', "%{$search}%"))))
+            ->orderByDesc('id_lop')
+            ->simplePaginate(20)
+            ->withQueryString();
+
+        $selectedLop = $lopId ? $lops->getCollection()->find($lopId) : null;
+        $legacyBoq = null;
+        if ($selectedLop && (! $hasPreparation || ! $selectedLop->preparation)) {
+            $selectedLop->load('package:id_package,package_name');
+            $singleLop = ! Lop::where('project_id', $selectedLop->project_id)
+                ->whereKeyNot($selectedLop->getKey())->exists();
+            $legacyBoq = BoqItem::where('project_id', $selectedLop->project_id)
+                ->where(fn ($items) => $items->where('lop_id', $selectedLop->getKey())
+                    ->when($singleLop, fn ($items) => $items->orWhereNull('lop_id')))
+                ->orderBy('id_boq')
+                ->simplePaginate(20, ['designator', 'item_name', 'unit', 'quantity_plan'], 'boq_page')
+                ->withQueryString();
+        }
+
+        return view('admin.program.pt3-read', [
+            'lops' => $lops,
+            'hasPreparation' => $hasPreparation,
+            'search' => $search,
+            'status' => $status,
+            'lopId' => $lopId,
+            'selectedLop' => $selectedLop,
+            'legacyBoq' => $legacyBoq,
+            'statusOptions' => $this->statusProgressOptions(),
         ]);
     }
 
@@ -361,12 +422,13 @@ class ProgramController extends Controller
         $regions = $this->pidRegions();
 
         $allPt3 = $programName === 'PT 3';
-        $base = DB::table('projects as p')->whereIn('p.program', $allPt3 ? self::PT3_PROGRAMS : [$programName])
+        $base = DB::table('projects as p')->whereIn('p.program', $allPt3 ? Project::PT3_INTERNAL_PROGRAMS : [$programName])
             ->when($allPt3, fn ($query) => $query->where(fn ($query) => $query->where('p.customer_id', 1)->orWhereNull('p.customer_id')));
         $this->applyProgramExportFilters($base, $request, $regions);
 
         $rows = (clone $base)
             ->leftJoin('lops as l', 'l.project_id', '=', 'p.id_project')
+            ->when($allPt3 && $request->integer('lop_id') > 0, fn ($query) => $query->where('l.id_lop', $request->integer('lop_id')))
             ->leftJoin('pro_assign as pa', 'pa.project_id', '=', 'p.id_project')
             ->leftJoin('users as uw', 'uw.id_user', '=', 'pa.waspang_id')
             ->leftJoin('users as ut', 'ut.id_user', '=', 'pa.teknisi_id')
@@ -510,11 +572,14 @@ class ProgramController extends Controller
 
     private function showPt2Program(Request $request, bool $untsel)
     {
-        if (!in_array(auth()->user()?->role, ['tif', 'pm'], true)) {
+        $role = $request->user()->role;
+        if (! in_array($role, ['tif', 'pm', 'admin_tif'], true)) {
             return app(AdminPt2Controller::class)->index($request, $untsel);
         }
 
-        return view('pm.program.pt2', $this->getPt2ProgramData($request, $untsel));
+        return view('pm.program.pt2', $this->getPt2ProgramData($request, $untsel) + [
+            'adminTif' => $role === 'admin_tif',
+        ]);
     }
 
     /**
@@ -539,6 +604,9 @@ class ProgramController extends Controller
             'mancores:pt2_lop_id',
             'dismantles:pt2_lop_id',
         ])->whereHas('project', $scopeProgram);
+        if ($request->integer('lop_id') > 0) {
+            $query->whereKey($request->integer('lop_id'));
+        }
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -632,6 +700,9 @@ class ProgramController extends Controller
         $base = DB::table('pt2_lops as l')
             ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
             ->whereIn('p.id_pt2_project', Pt2Project::forUntsel($untsel)->select('id_pt2_project'));
+        if ($request->integer('lop_id') > 0) {
+            $base->where('l.id_pt2_lop', $request->integer('lop_id'));
+        }
 
         $search = trim((string) $request->input('search', ''));
         if ($search !== '') {

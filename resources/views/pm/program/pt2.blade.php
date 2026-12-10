@@ -1,4 +1,4 @@
-@extends('layouts.pm')
+@extends($adminTif ? 'layouts.admin' : 'layouts.pm')
 
 @section('content')
 
@@ -13,7 +13,7 @@
 
     @include('pm.program.partials.filters', [
         'routeName' => $programRoute,
-        'exportRouteName' => $programRoute.'.export',
+        'exportRouteName' => $adminTif ? null : $programRoute.'.export',
     ])
 
     @include('pm.program.partials.pt2-table', ['lops' => $lops, 'programName' => $programName, 'statusOptions' => $statusOptions])

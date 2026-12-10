@@ -12,7 +12,7 @@ class BoqWorkbookExport
     private const SPREADSHEET_NS = 'http://schemas.openxmlformats.org/spreadsheetml/2006/main';
 
     /** @param iterable<list<int|float|string>> $rows */
-    public function write(array $headers, iterable $rows): string
+    public function write(array $headers, iterable $rows, string $sheetName = 'Data BOQ'): string
     {
         $sheetPath = tempnam(sys_get_temp_dir(), 'dompis-boq-sheet-');
         if ($sheetPath === false) {
@@ -35,7 +35,7 @@ class BoqWorkbookExport
             }
 
             try {
-                foreach ($this->workbookParts() as $name => $contents) {
+                foreach ($this->workbookParts($sheetName) as $name => $contents) {
                     if (! $archive->addFromString($name, $contents)) {
                         throw new RuntimeException('Gagal menulis struktur XLSX BOQ.');
                     }
@@ -154,8 +154,10 @@ class BoqWorkbookExport
         $xml->endElement();
     }
 
-    private function workbookParts(): array
+    private function workbookParts(string $sheetName): array
     {
+        $sheetName = htmlspecialchars($sheetName, ENT_QUOTES | ENT_XML1, 'UTF-8');
+
         return [
             '[Content_Types].xml' => <<<'XML'
                 <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
@@ -171,10 +173,10 @@ class BoqWorkbookExport
                   <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>
                 </Relationships>
                 XML,
-            'xl/workbook.xml' => <<<'XML'
+            'xl/workbook.xml' => <<<XML
                 <workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">
                   <bookViews><workbookView activeTab="0"/></bookViews>
-                  <sheets><sheet name="Data BOQ" sheetId="1" r:id="rId1"/></sheets>
+                  <sheets><sheet name="{$sheetName}" sheetId="1" r:id="rId1"/></sheets>
                 </workbook>
                 XML,
             'xl/_rels/workbook.xml.rels' => <<<'XML'

@@ -13,6 +13,17 @@ class Pt2Lop extends Model
         return $this->belongsTo(Pt2Project::class, 'pt2_project_id', 'id_pt2_project');
     }
 
+    public function ihldMetadata()
+    {
+        return $this->hasOne(LopIhldMetadata::class, 'pt2_lop_id', 'id_pt2_lop');
+    }
+
+    public function canAssignImportedMitra(): bool
+    {
+        return ! $this->is_golive && $this->assignment?->teknisi_id === null
+            && in_array($this->status_progress, ['inisiasi', 'survey'], true);
+    }
+
     public function boqItems()
     {
         return $this->hasMany(Pt2BoqItem::class, 'pt2_lop_id', 'id_pt2_lop');

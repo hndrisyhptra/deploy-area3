@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\DatabaseSchemaInspector;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -44,7 +45,19 @@ class Pt3Preparation extends Model
     {
         $district = self::districtKey($user->branch);
 
-        return $district === '' ? $query->whereRaw('1 = 0') : $query->where('district', $district);
+        if ($district === '') {
+            return $query->whereRaw('1 = 0');
+        }
+
+        return $query->whereIn('district', array_unique([$district, IhldLocation::branchKey($district)]))
+            ->when(app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata'),
+                fn (Builder $items) => $items->where(fn (Builder $scope) => $scope->whereDoesntHave('ihldMetadata')
+                    ->orWhereHas('ihldMetadata.location', fn (Builder $location) => $location->forUser($user))));
+    }
+
+    public function canAssignMitra(): bool
+    {
+        return $this->mitra_id === null && in_array($this->review_status, ['draft', 'pending', 'returned', 'verified'], true);
     }
 
     public function lop(): BelongsTo
@@ -55,6 +68,11 @@ class Pt3Preparation extends Model
     public function documents(): HasMany
     {
         return $this->hasMany(Pt3PreparationDocument::class, 'preparation_id');
+    }
+
+    public function ihldMetadata()
+    {
+        return $this->hasOne(LopIhldMetadata::class, 'lop_id', 'lop_id');
     }
 
     public function mitra(): BelongsTo

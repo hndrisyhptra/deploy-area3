@@ -83,6 +83,9 @@
                     {{ $statFinish }} LOP Finish
                 </p>
             </a>
+            <a href="{{ route('teknisi.pt2.inbox') }}" class="col-span-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm font-bold text-[#1565D8]">
+                Inbox PT2 &amp; PT2 UNTSEL
+            </a>
         </div>
     </div>
 

@@ -5,6 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\ProjectActivityLog;
 use App\Models\Pt3Preparation;
 use App\Models\User;
+use App\Services\DatabaseSchemaInspector;
+use App\Services\Imports\IhldWorkbook;
 use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -18,18 +20,28 @@ class Pt3PreparationController extends Controller
     public function index(Request $request)
     {
         $reviewer = $request->user()->role === 'waspang_tif';
+        if ($reviewer && in_array($request->query('category'), ['pt2', 'pt2_untsel'], true)) {
+            return app(Pt2AssignmentController::class)->inbox($request, $request->query('category') === 'pt2_untsel');
+        }
         $osp = $request->routeIs('pt3.preparation.osp');
-        $projectPage = $request->routeIs('program.pt3', 'pt3.preparation.osp');
-        $statuses = $reviewer ? ['pending', 'verified', 'assigned'] : array_keys(Pt3Preparation::STATUSES);
+        $statuses = array_keys(Pt3Preparation::STATUSES);
         $validated = $request->validate([
             'search' => 'nullable|string|max:100',
             'status' => ['nullable', Rule::in($statuses)],
         ]);
+        if (! $reviewer && ! $osp) {
+            return redirect()->route('admin.data-ihld', array_filter([
+                'category' => 'pt3',
+                'search' => $validated['search'] ?? null,
+                'review_status' => $validated['status'] ?? null,
+            ]));
+        }
+        $metadataAvailable = app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata');
         $search = trim($validated['search'] ?? '');
-        $status = $validated['status'] ?? ($reviewer ? 'pending' : null);
+        $status = $validated['status'] ?? null;
 
         $preparations = Pt3Preparation::query()
-            ->when($reviewer, fn ($query) => $query->forDistrict($request->user())->whereIn('review_status', $statuses))
+            ->when($reviewer, fn ($query) => $query->forDistrict($request->user()))
             ->when($status, fn ($query) => $query->where('review_status', $status))
             ->when($osp, fn ($query) => $query->whereHas('lop', fn ($lop) => $lop->where('program_sap', 'OSP')))
             ->when($search !== '', function ($query) use ($search) {
@@ -42,9 +54,11 @@ class Pt3PreparationController extends Controller
                 ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'package_id', 'program_sap'])
                 ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->whereNotNull('quantity_plan')])])
             ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])
+            ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
+            ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name'))
             ->latest('id')->simplePaginate(20)->withQueryString();
 
-        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'projectPage', 'statuses', 'status', 'search'));
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable'));
     }
 
     public function importIndex()
@@ -64,11 +78,16 @@ class Pt3PreparationController extends Controller
             ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned', 'pt3_mitra_assigned'])
             ->latest('id_project_activity')->limit(10)
             ->get(['id_project_activity', 'title', 'description', 'created_at']);
-        $mitraOptions = $request->user()->role === 'waspang_tif' && $preparation->review_status === 'verified'
+        $canAssign = $request->user()->role === 'waspang_tif' && $preparation->canAssignMitra();
+        $mitraOptions = $canAssign
             ? User::roleCode('waspang')->where('status', 'active')->select(['id_user', 'name', 'branch'])->orderBy('name')->get()
             : collect();
 
-        return view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions'));
+        $ihldMetadata = app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata')
+            ? $preparation->ihldMetadata()->with('location')->first()
+            : null;
+
+        return view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions', 'canAssign', 'ihldMetadata'));
     }
 
     public function upload(Request $request, int $lop)
@@ -98,7 +117,7 @@ class Pt3PreparationController extends Controller
         $approved = $data['decision'] === 'approve';
         $this->workflow->review($this->find($request, $lop), $request->user(), $approved, $data['note'] ?? null);
 
-        return back()->with('success', $approved ? 'Go Deploy disetujui. Pilih Mitra untuk membuka Material Delivery.' : 'Pengajuan dikembalikan ke Admin TIF.');
+        return back()->with('success', $approved ? 'Go Deploy disetujui.' : 'Pengajuan dikembalikan ke Admin TIF.');
     }
 
     public function assign(Request $request, int $lop)
@@ -106,7 +125,7 @@ class Pt3PreparationController extends Controller
         $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
         $this->workflow->assign($this->find($request, $lop), $request->user(), (int) $data['mitra_id']);
 
-        return back()->with('success', 'Mitra sudah ditugaskan dan Material Delivery terbuka.');
+        return back()->with('success', 'Mitra sudah ditugaskan. Material Delivery tersedia setelah Go Deploy disetujui.');
     }
 
     public function download(Request $request, int $lop, int $document)
@@ -120,11 +139,7 @@ class Pt3PreparationController extends Controller
 
     public function template()
     {
-        return response()->streamDownload(function () {
-            $stream = fopen('php://output', 'w');
-            fputcsv($stream, ['id_ihld', 'nama_lop', 'branch', 'sto', 'program', 'start_tgl'], escape: '');
-            fclose($stream);
-        }, 'template-id-ihld-pt3.csv', ['Content-Type' => 'text/csv']);
+        return IhldWorkbook::download('template-id-ihld-pt3.xlsx');
     }
 
     public function uploadKml(Request $request, int $lop, ProjectController $projects)
@@ -138,8 +153,7 @@ class Pt3PreparationController extends Controller
     private function find(Request $request, int $lop): Pt3Preparation
     {
         return Pt3Preparation::where('lop_id', $lop)
-            ->when($request->user()->role === 'waspang_tif', fn ($query) => $query
-                ->forDistrict($request->user())->whereIn('review_status', ['pending', 'verified', 'assigned']))
+            ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user()))
             ->firstOrFail();
     }
 }

@@ -13,6 +13,7 @@ use App\Models\BoqItem;
 use App\Models\Designator;
 use App\Models\ProjectActivityLog;
 use App\Services\DeploymentMovementSummaryService;
+use App\Services\ProjectDashboard;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -26,36 +27,13 @@ class DashboardPmController extends Controller
      * 1. MENU: DASHBOARD PM UTAMA (Metrik Makro & Kinerja)
      * Route: pm.dashboard
      */
-    public function index()
+    public function index(Request $request, ProjectDashboard $dashboard)
     {
-        // Seluruh data dashboard (matrix, rekap per program, dsb) di-cache singkat
-        // (90 detik) supaya buka-tutup menu Dashboard tidak menjalankan ulang semua
-        // query berat setiap kali — cukup 1x hit DB per 90 detik untuk SEMUA user PM,
-        // sisanya dilayani dari cache. Data BOQ/evidence tetap "cukup real-time"
-        // karena jendela cache-nya pendek.
-        $data = Cache::remember('pm_dashboard_index_v4', 90, function () {
-            return $this->buildIndexData();
-        });
-
-        // Revisi (permintaan user): program "Konstruksi Eksternal" TIDAK
-        // ditampilkan sama sekali di tabel "Reporting Deployment" utk role
-        // tif (baik di filter Program maupun ikut dijumlahkan ke breakdown
-        // Region/Branch) -- konsisten dgn submenu "Rekap Progress" yang juga
-        // menyembunyikan program ini utk tif (lihat pm.components.sidebar).
-        // Role PM TETAP lihat program lengkap. Filter ini SENGAJA dilakukan
-        // di sini (SETELAH Cache::remember di atas), BUKAN di dalam
-        // buildIndexData()/buildStageCube() -- cache dashboard ini dipakai
-        // BERSAMA oleh semua user PM & TIF (1 cache key global, bukan per
-        // role), jadi kalau filter role dilakukan SEBELUM di-cache, siapa
-        // pun yang kebetulan me-nge-generate cache duluan akan menentukan
-        // versi data yang dilihat role LAIN juga selama 90 detik ke depan.
-        if (auth()->user()?->role === 'tif') {
-            $data['stageCube'] = array_values(array_filter($data['stageCube'], function ($row) {
-                return strtoupper(trim($row['program'])) !== 'KONSTRUKSI EKSTERNAL';
-            }));
+        if ($request->expectsJson()) {
+            return response()->json($dashboard->details($request, true));
         }
 
-        return view('pm.dashboard', $data);
+        return view('pm.dashboard', $dashboard->data($request));
     }
 
     /**
@@ -125,320 +103,10 @@ class DashboardPmController extends Controller
         return view('pm.stage_duration_report', compact('durationCube', 'stageMeta'));
     }
 
-    private function buildIndexData(): array
-    {
-        // FIX (2026-09-08): kode 'preparation' sudah tidak pernah ada lagi di
-        // lops.status_progress sejak migration 2026_09_08_090300 (alur
-        // 11-tahap) -- LOP lama yang dulunya 'preparation' sekarang jadi
-        // 'persiapan_instalasi', dan LOP baru mulai dari 'inisiasi'.
-        // total_prep sendiri saat ini tidak dipakai di bawah (hanya
-        // total_inst/total_finish), tapi tetap dibetulkan biar tidak
-        // menyesatkan kalau suatu saat dipakai.
-        $projectStats = DB::table('lops')
-            ->select(
-                DB::raw("COUNT(CASE WHEN status_progress NOT IN ('instalasi', 'pengukuran', 'finishing', 'fi_ogp_golive', 'golive', 'hold', 'drop') THEN 1 END) as total_prep"),
-                DB::raw("COUNT(CASE WHEN status_progress IN ('instalasi', 'pengukuran') THEN 1 END) as total_inst"),
-                DB::raw("COUNT(CASE WHEN status_progress IN ('finishing', 'fi_ogp_golive', 'golive') OR is_golive = 1 THEN 1 END) as total_finish")
-            )->first();
-
-        $pendingEvidence = DB::table('evidences')->where('status', 'pending')->count();
-
-        // Ringkasan Pipeline
-        $stageSummary = [
-            [
-                'label' => 'On Progress',
-                'value' => $projectStats->total_inst ?? 0,
-                'color' => 'indigo',
-                'desc' => 'Proyek dalam tahap instalasi fisik lapangan',
-            ],
-            [
-                'label' => 'Waiting Approval',
-                'value' => $pendingEvidence,
-                'color' => 'amber',
-                'desc' => 'Berkas fisik pending menunggu review',
-            ],
-            [
-                'label' => 'Completed',
-                'value' => $projectStats->total_finish ?? 0,
-                'color' => 'emerald',
-                'desc' => 'Proyek menyentuh tahap akhir (Finishing)',
-            ],
-        ];
-
-        /*
-        |--------------------------------------------------------------------------
-        | MATRIX & KPI REAL-TIME (disamakan dengan Dashboard Admin)
-        |--------------------------------------------------------------------------
-        */
-        $regions = [
-            'JATIM' => ['SIDOARJO', 'SURABAYA', 'MADIUN', 'JEMBER', 'LAMONGAN', 'MALANG'],
-            'JATENG DIY' => ['YOGYAKARTA', 'SEMARANG', 'PURWOKERTO', 'PEKALONGAN', 'SURAKARTA', 'MAGELANG'],
-            'BALNUS' => ['DENPASAR', 'KUPANG', 'MATARAM', 'FLORES'],
-        ];
-
-        $regularPrograms = collect(['OSP', 'OLO', 'HEM', 'NODE B', 'EKSBIS']);
-        $programSet = array_fill_keys($regularPrograms->all(), true);
-
-        $branchToRegion = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            foreach ($regionBranches as $branchName) {
-                $branchToRegion[$branchName] = $regionName;
-            }
-        }
-
-        $newProgramMap = function () use ($regularPrograms) {
-            $map = [];
-            foreach ($regularPrograms as $program) {
-                $map[$program] = ['preparation' => 0, 'instalasi' => 0, 'finishing' => 0];
-            }
-            return $map;
-        };
-
-        // --- Matrix Regular (Region/Branch x Program x Status) ---
-        $matrixAccumulator = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $matrixAccumulator[$regionName] = ['programs' => $newProgramMap(), 'branches' => []];
-        }
-
-        $matrixRows = DB::table('lops as l')
-            ->join('projects as p', 'l.project_id', '=', 'p.id_project')
-            ->where('l.status_progress', '!=', 'drop')
-            ->get(['l.branch', 'l.status_progress', 'l.status_progress_before_hold', 'p.program', 'l.is_golive']);
-
-        foreach ($matrixRows as $row) {
-            $branch = strtoupper($row->branch ?? '');
-            $regionName = $branchToRegion[$branch] ?? null;
-            if (!$regionName) {
-                continue;
-            }
-
-            $program = strtoupper(trim($row->program ?? ''));
-            if (!isset($programSet[$program])) {
-                continue;
-            }
-
-            $statusKey = $this->regularStatusBucket($row->status_progress, (int) $row->is_golive === 1, $row->status_progress_before_hold);
-
-            $matrixAccumulator[$regionName]['programs'][$program][$statusKey]++;
-
-            if (!isset($matrixAccumulator[$regionName]['branches'][$branch])) {
-                $matrixAccumulator[$regionName]['branches'][$branch] = ['programs' => $newProgramMap()];
-            }
-
-            $matrixAccumulator[$regionName]['branches'][$branch]['programs'][$program][$statusKey]++;
-        }
-
-        $matrixData = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $branchesData = [];
-            foreach ($regionBranches as $branchName) {
-                if (!isset($matrixAccumulator[$regionName]['branches'][$branchName])) {
-                    continue;
-                }
-                $branchesData[] = [
-                    'name' => $branchName,
-                    'programs' => $matrixAccumulator[$regionName]['branches'][$branchName]['programs'],
-                ];
-            }
-
-            $matrixData[] = [
-                'region' => $regionName,
-                'programs' => $matrixAccumulator[$regionName]['programs'],
-                'branches' => $branchesData,
-            ];
-        }
-
-        // --- Matrix PT 2 (Region/Branch x Status) ---
-        $emptyPt2Stats = static function () {
-            return ['preparation' => 0, 'instalasi' => 0, 'finishing' => 0, 'total' => 0, 'percent' => 0];
-        };
-
-        $pt2Accumulator = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $pt2Accumulator[$regionName] = ['stats' => $emptyPt2Stats(), 'branches' => []];
-            foreach ($regionBranches as $branchName) {
-                $pt2Accumulator[$regionName]['branches'][$branchName] = $emptyPt2Stats();
-            }
-        }
-
-        $pt2Rows = DB::table('pt2_lops as l')
-            ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
-            ->where('l.status_progress', '!=', 'drop')
-            ->get([
-                DB::raw("UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch))) as branch"),
-                'l.status_progress',
-                DB::raw('COALESCE(l.is_golive, 0) as lop_is_golive'),
-            ]);
-
-        foreach ($pt2Rows as $row) {
-            $branch = strtoupper(trim($row->branch ?? ''));
-            $regionName = $branchToRegion[$branch] ?? null;
-            if (!$regionName || !isset($pt2Accumulator[$regionName]['branches'][$branch])) {
-                continue;
-            }
-
-            $isGoLive = (int) ($row->lop_is_golive ?? 0) === 1;
-            $statusProgress = strtolower(trim($row->status_progress ?? ''));
-
-            $statusKey = $this->pt2StatusBucket($statusProgress, $isGoLive);
-
-            $pt2Accumulator[$regionName]['stats'][$statusKey]++;
-            $pt2Accumulator[$regionName]['stats']['total']++;
-            $pt2Accumulator[$regionName]['branches'][$branch][$statusKey]++;
-            $pt2Accumulator[$regionName]['branches'][$branch]['total']++;
-        }
-
-        $matrixPt2Data = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $regionStats = $pt2Accumulator[$regionName]['stats'];
-            $regionStats['percent'] = $regionStats['total'] > 0
-                ? round(($regionStats['finishing'] / $regionStats['total']) * 100)
-                : 0;
-
-            $branchesData = [];
-            foreach ($regionBranches as $branchName) {
-                $branchStats = $pt2Accumulator[$regionName]['branches'][$branchName];
-                $branchStats['percent'] = $branchStats['total'] > 0
-                    ? round(($branchStats['finishing'] / $branchStats['total']) * 100)
-                    : 0;
-                $branchesData[] = ['name' => $branchName, 'stats' => $branchStats];
-            }
-
-            $matrixPt2Data[] = ['region' => $regionName, 'stats' => $regionStats, 'branches' => $branchesData];
-        }
-
-        // --- Rekap Assignment & Status (Region/Branch) ---
-        // PENTING: eager-load SEMUA relasi yang dipakai Project::progressSummary()
-        // (evidences, boqItems.designatorData, boqItems.designatorDataByCode) di sini.
-        // Kalau tidak, progressSummary() akan memicu loadMissing() satu-per-satu untuk
-        // SETIAP project di loop bawah (N+1 query) — ini penyebab utama dashboard PM
-        // terasa berat saat dibuka.
-        $lopsForAssignment = Lop::query()
-            ->with([
-                'project.assignment',
-                'project.evidences',
-                'project.boqItems.designatorData',
-                'project.boqItems.designatorDataByCode',
-            ])
-            ->where('status_progress', '!=', 'drop')
-            ->get();
-
-        $statsAccumulator = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $statsAccumulator[$regionName] = ['total' => 0, 'assigned' => 0, 'waiting' => 0, 'completed' => 0, 'branches' => []];
-        }
-
-        // Ringkasan Total LOP / BOQ Ready / Sudah Assign / On Progress / Completed
-        // untuk widget "Ringkasan & Alur Progress PT 3" (sama seperti Dashboard Admin).
-        $totalLop = 0;
-        $boqReady = 0;
-        $assignedLop = 0;
-        $onProgress = 0;
-        $completedApproval = 0;
-
-        foreach ($lopsForAssignment as $lop) {
-            $project = $lop->project;
-            if (!$project) {
-                continue;
-            }
-
-            $branch = strtoupper($lop->branch ?? '');
-            $regionName = $branchToRegion[$branch] ?? null;
-            if (!$regionName) {
-                continue;
-            }
-
-            $summary = $project->progressSummary();
-            $progress = (int) ($summary['progress'] ?? 0);
-            $isAssigned = (bool) $project->assignment;
-            $isGoLive = (int) $lop->is_golive === 1;
-            $isCompleted = $isGoLive || $progress === 100;
-            $isWaiting = !$isGoLive && $progress > 0 && $progress < 100;
-            $hasBoq = (bool) $project->boqItems?->isNotEmpty();
-
-            $totalLop++;
-            if ($hasBoq) $boqReady++;
-            if ($isAssigned) $assignedLop++;
-            if ($isWaiting) $onProgress++;
-            if ($isCompleted) $completedApproval++;
-
-            $statsAccumulator[$regionName]['total']++;
-            if ($isAssigned) $statsAccumulator[$regionName]['assigned']++;
-            if ($isWaiting) $statsAccumulator[$regionName]['waiting']++;
-            if ($isCompleted) $statsAccumulator[$regionName]['completed']++;
-
-            if (!isset($statsAccumulator[$regionName]['branches'][$branch])) {
-                $statsAccumulator[$regionName]['branches'][$branch] = ['total' => 0, 'assigned' => 0, 'waiting' => 0, 'completed' => 0];
-            }
-            $statsAccumulator[$regionName]['branches'][$branch]['total']++;
-            if ($isAssigned) $statsAccumulator[$regionName]['branches'][$branch]['assigned']++;
-            if ($isWaiting) $statsAccumulator[$regionName]['branches'][$branch]['waiting']++;
-            if ($isCompleted) $statsAccumulator[$regionName]['branches'][$branch]['completed']++;
-        }
-
-        $statsByRegion = [];
-        foreach ($regions as $regionName => $regionBranches) {
-            $regionStats = $statsAccumulator[$regionName];
-            if ($regionStats['total'] === 0) {
-                continue;
-            }
-
-            $branchesData = [];
-            foreach ($regionBranches as $branchName) {
-                $branchStats = $regionStats['branches'][$branchName] ?? null;
-                if (!$branchStats || $branchStats['total'] === 0) {
-                    continue;
-                }
-                $branchStats['percent'] = round(($branchStats['completed'] / $branchStats['total']) * 100);
-                $branchStats['name'] = $branchName;
-                $branchesData[] = $branchStats;
-            }
-
-            $statsByRegion[] = [
-                'total' => $regionStats['total'],
-                'assigned' => $regionStats['assigned'],
-                'waiting' => $regionStats['waiting'],
-                'completed' => $regionStats['completed'],
-                'percent' => round(($regionStats['completed'] / $regionStats['total']) * 100),
-                'region' => $regionName,
-                'branches' => $branchesData,
-            ];
-        }
-
-        /*
-        |--------------------------------------------------------------------------
-        | REKAP STATUS PROGRESS (DROP/HOLD/PREPARING/PERIZINAN/MATDEL/
-        | INSTALASI/FI-OGP GOLIVE/GOLIVE) PER REGION & BRANCH -- tabel
-        | "Reporting Deployment". Logic-nya diextract ke buildStageCube()
-        | (public, dipakai ulang oleh reportDeployment() di controller ini
-        | DAN oleh DashboardController::reportDeployment() utk role
-        | admin/superadmin/officer -- lihat buildStageCube() di bawah untuk
-        | dokumentasi lengkap mapping 13 kode project_stages -> 8 kolom).
-        */
-        $stageCube = $this->buildStageCube();
-
-        // Tabel BARU "Report Deployment PT 2" inline di Dashboard PM/TIF
-        // (permintaan user 2026-09-17) -- data cube-nya sama dgn yang
-        // dipakai halaman Report Deployment terpisah (buildPt2StageCube()),
-        // dipanggil ulang di sini (bukan diduplikasi) supaya 1 sumber
-        // kebenaran.
-        $pt2StageCube = $this->buildPt2StageCube();
-
-        return compact(
-            'pendingEvidence',
-            'stageSummary', 'regularPrograms', 'matrixData', 'matrixPt2Data', 'statsByRegion',
-            'stageCube', 'pt2StageCube',
-            'totalLop', 'boqReady', 'assignedLop', 'onProgress', 'completedApproval'
-        );
-    }
-
     /**
      * Bangun "cube" (pre-agregat per kombinasi Region+Branch+Program) untuk
-     * tabel "Reporting Deployment" -- dipakai baik oleh Dashboard PM
-     * (buildIndexData(), embedded, dgn tambahan filter role tif di index())
-     * MAUPUN halaman baru "Report Deployment" (reportDeployment() di sini
-     * & di DashboardController -- permintaan user: menu baru khusus role
-     * admin/superadmin/officer/PM, "tampilkan program lengkap").
+     * tabel "Reporting Deployment", dipakai oleh reportDeployment() di
+     * controller ini dan DashboardController.
      *
      * PUBLIC (bukan private) supaya bisa dipanggil dari DashboardController
      * juga (`app(DashboardPmController::class)->buildStageCube()`) --
@@ -484,11 +152,7 @@ class DashboardPmController extends Controller
      */
     public function regionBranchMap(): array
     {
-        $regions = [
-            'JATIM' => ['SIDOARJO', 'SURABAYA', 'MADIUN', 'JEMBER', 'LAMONGAN', 'MALANG'],
-            'JATENG DIY' => ['YOGYAKARTA', 'SEMARANG', 'PURWOKERTO', 'PEKALONGAN', 'SURAKARTA', 'MAGELANG'],
-            'BALNUS' => ['DENPASAR', 'KUPANG', 'MATARAM', 'FLORES'],
-        ];
+        $regions = ProjectDashboard::REGIONS;
 
         $branchToRegion = [];
         foreach ($regions as $regionName => $regionBranches) {
