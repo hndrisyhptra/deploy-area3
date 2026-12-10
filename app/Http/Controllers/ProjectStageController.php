@@ -34,7 +34,7 @@ class ProjectStageController extends Controller
      * Code yang dipakai langsung oleh business logic (bukan cuma data),
      * jadi tidak boleh dihapus dari UI ini sama sekali.
      */
-    private const PROTECTED_CODES = ['hold', 'drop'];
+    private const PROTECTED_CODES = ['hold', 'drop', 'go_deploy'];
 
     /**
      * Kode yang sudah tidak boleh dipakai untuk alur baru, tetapi barisnya
@@ -55,7 +55,7 @@ class ProjectStageController extends Controller
                         ->orWhere('phase_group', 'like', "%{$search}%");
                 });
             })
-            ->orderByRaw('sequence IS NULL, sequence ASC')
+            ->orderByRaw("CASE WHEN code = 'go_deploy' THEN 9 WHEN sequence IS NULL THEN 9999 ELSE sequence * 2 END")
             ->orderBy('label')
             ->get();
 
@@ -96,6 +96,9 @@ class ProjectStageController extends Controller
 
         if (in_array($stage->code, self::LEGACY_CODES, true)) {
             return back()->with('error', 'Tahap DRM adalah data historis dan tidak dapat diubah.');
+        }
+        if ($stage->code === 'go_deploy') {
+            return back()->with('error', 'Verifikasi Go Deploy mengikuti aturan alur PT3.');
         }
 
         // `code` SENGAJA tidak divalidasi/diupdate di sini -- read-only

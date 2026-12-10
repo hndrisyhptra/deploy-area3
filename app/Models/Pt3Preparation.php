@@ -57,7 +57,7 @@ class Pt3Preparation extends Model
 
     public function canAssignMitra(): bool
     {
-        return $this->mitra_id === null && in_array($this->review_status, ['draft', 'pending', 'returned', 'verified'], true);
+        return $this->mitra_id === null && in_array($this->review_status, ['pending', 'verified'], true);
     }
 
     public function lop(): BelongsTo

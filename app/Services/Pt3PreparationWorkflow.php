@@ -15,6 +15,40 @@ use Throwable;
 
 class Pt3PreparationWorkflow
 {
+    public const VERIFICATION_STAGE = 'go_deploy';
+
+    public const WAITING_DELIVERY_STAGES = [self::VERIFICATION_STAGE, 'drm'];
+
+    public function queueReadyLops(array $lopIds, ?int $actorId): int
+    {
+        if ($lopIds === [] || ! app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            return 0;
+        }
+
+        $queued = 0;
+        sort($lopIds);
+        foreach (array_chunk($lopIds, 200) as $batch) {
+            $queued += DB::transaction(function () use ($batch, $actorId): int {
+                $preparations = Pt3Preparation::whereIn('lop_id', $batch)->where('review_status', 'draft')
+                    ->orderBy('lop_id')->lockForUpdate()->get()->keyBy('lop_id');
+                if ($preparations->isEmpty()) {
+                    return 0;
+                }
+                $lops = Lop::whereKey($preparations->keys()->all())
+                    ->where('status_progress', 'inisiasi')->where('is_golive', false)->whereNotNull('package_id')
+                    ->whereHas('boqItems', fn ($boq) => $boq->where('quantity_plan', '>', 0))
+                    ->orderBy('id_lop')->lockForUpdate()->get();
+                foreach ($lops as $lop) {
+                    $this->queueReview($preparations[$lop->getKey()], $lop, $actorId);
+                }
+
+                return $lops->count();
+            }, 3);
+        }
+
+        return $queued;
+    }
+
     public function upload(Pt3Preparation $preparation, User $actor, string $category, UploadedFile $file): void
     {
         $path = $file->store("pt3-preparation/{$preparation->lop_id}", 'local');
@@ -25,9 +59,9 @@ class Pt3PreparationWorkflow
         try {
             DB::transaction(function () use ($preparation, $actor, $category, $file, $path): void {
                 $preparation = $this->lock($preparation);
-                $this->requireStatus($preparation, ['draft', 'returned']);
+                $this->requireStatus($preparation, ['draft', 'pending', 'returned']);
                 $lop = $this->lockLop($preparation);
-                $this->requireLopStatus($lop, ['inisiasi', 'drm']);
+                $this->requireLopStatus($lop, ['inisiasi', 'drm', self::VERIFICATION_STAGE]);
                 $this->requireBoq($lop);
                 $document = $preparation->documents()->create([
                     'category' => $category,
@@ -36,9 +70,6 @@ class Pt3PreparationWorkflow
                     'uploaded_by' => $actor->getKey(),
                 ]);
                 $this->log($preparation, $actor, 'pt3_drm_document_uploaded', 'Berkas DRM Diunggah', Pt3Preparation::DOCUMENTS[$category], ['document_id' => $document->getKey()]);
-                if ($preparation->review_status === 'draft' && $this->documentsReady($preparation)) {
-                    $this->queueReview($preparation, $lop, $actor);
-                }
             }, 3);
         } catch (Throwable $e) {
             Storage::disk('local')->delete($path);
@@ -53,17 +84,10 @@ class Pt3PreparationWorkflow
             $preparation = $this->lock($preparation);
             $this->requireStatus($preparation, ['draft', 'returned']);
             $lop = $this->lockLop($preparation);
-            $this->requireLopStatus($lop, ['inisiasi', 'drm']);
+            $this->requireLopStatus($lop, ['inisiasi', 'drm', self::VERIFICATION_STAGE]);
 
             $this->requireBoq($lop);
-            if (! $this->documentsReady($preparation)) {
-                throw ValidationException::withMessages(['preparation' => 'Lengkapi NDE Penunjukan Mitra, Dokumen Survey, dan Dokumen Perizinan.']);
-            }
-            if ($preparation->review_status === 'returned'
-                && ! $preparation->documents()->where('id', '>', $preparation->reviewed_document_id)->exists()) {
-                throw ValidationException::withMessages(['preparation' => 'Unggah berkas yang sudah diperbaiki sebelum mengajukan ulang.']);
-            }
-            $this->queueReview($preparation, $lop, $actor);
+            $this->queueReview($preparation, $lop, $actor->getKey());
         }, 3);
     }
 
@@ -73,7 +97,10 @@ class Pt3PreparationWorkflow
             $preparation = $this->lock($preparation, $actor);
             $this->requireStatus($preparation, ['pending']);
             $lop = $this->lockLop($preparation);
-            $this->requireLopStatus($lop, ['drm']);
+            $this->requireLopStatus($lop, ['drm', self::VERIFICATION_STAGE]);
+            if ($approved) {
+                $this->requireBoq($lop);
+            }
 
             $preparation->update([
                 'review_status' => $approved ? 'verified' : 'returned',
@@ -87,7 +114,7 @@ class Pt3PreparationWorkflow
                 $approved ? 'Go Deploy Disetujui' : 'Go Deploy Dikembalikan', $note);
 
             if ($approved && $preparation->mitra_id) {
-                $this->openFieldWork($preparation, $lop, $preparation->mitra()->firstOrFail(), $actor);
+                $this->openFieldWork($preparation, $lop, $preparation->mitra()->firstOrFail());
             }
         }, 3);
     }
@@ -100,7 +127,8 @@ class Pt3PreparationWorkflow
                 throw ValidationException::withMessages(['preparation' => 'LOP ini sudah memiliki penugasan Mitra atau statusnya sudah berubah.']);
             }
             $lop = $this->lockLop($preparation);
-            $this->requireLopStatus($lop, ['inisiasi', 'drm']);
+            $this->requireLopStatus($lop, ['drm', self::VERIFICATION_STAGE]);
+            $this->requireBoq($lop);
 
             $mitra = User::whereKey($mitraId)->roleCode('waspang')->where('status', 'active')->lockForUpdate()->first();
             if (! $mitra) {
@@ -109,6 +137,16 @@ class Pt3PreparationWorkflow
 
             $this->assertSingleLopProject($preparation);
 
+            if ($preparation->review_status === 'pending') {
+                $preparation->fill([
+                    'review_status' => 'verified',
+                    'reviewed_by' => $actor->getKey(),
+                    'reviewed_at' => now(),
+                    'reviewed_document_id' => $preparation->documents()->max('id'),
+                    'review_note' => null,
+                ]);
+                $this->log($preparation, $actor, 'pt3_go_deploy_verified', 'Go Deploy Disetujui saat Penugasan');
+            }
             $preparation->update([
                 'assigned_by' => $actor->getKey(),
                 'mitra_id' => $mitraId,
@@ -116,13 +154,11 @@ class Pt3PreparationWorkflow
             ]);
             $this->log($preparation, $actor, 'pt3_mitra_assigned', 'Mitra Ditugaskan', null, ['mitra_id' => $mitraId]);
 
-            if ($preparation->review_status === 'verified') {
-                $this->openFieldWork($preparation, $lop, $mitra, $actor);
-            }
+            $this->openFieldWork($preparation, $lop, $mitra);
         }, 3);
     }
 
-    private function openFieldWork(Pt3Preparation $preparation, Lop $lop, User $mitra, User $actor): void
+    private function openFieldWork(Pt3Preparation $preparation, Lop $lop, User $mitra): void
     {
         $this->assertSingleLopProject($preparation);
         ProjectAssignment::updateOrCreate(
@@ -130,7 +166,9 @@ class Pt3PreparationWorkflow
             ['waspang_id' => $mitra->getKey(), 'assigned_by' => $preparation->assigned_by],
         );
         $preparation->update(['review_status' => 'assigned']);
-        $lop->advanceStage('material_delivery', $actor->getKey());
+        if ($lop->status_progress === 'drm') {
+            $lop->advanceStage(self::VERIFICATION_STAGE, $preparation->assigned_by);
+        }
 
         Notification::create([
             'user_id' => $mitra->getKey(),
@@ -188,27 +226,28 @@ class Pt3PreparationWorkflow
 
     private function requireBoq(Lop $lop): void
     {
-        if (! $lop->package_id || ! $lop->boqItems()->whereNotNull('quantity_plan')->exists()) {
-            throw ValidationException::withMessages(['preparation' => 'Hubungkan BOQ Plan dan package ke ID IHLD ini sebelum mengajukan DRM.']);
+        if (! $lop->package_id || ! $lop->boqItems()->where('quantity_plan', '>', 0)->exists()) {
+            throw ValidationException::withMessages(['preparation' => 'Hubungkan BOQ Plan dengan volume positif dan package ke ID IHLD ini.']);
         }
     }
 
-    private function documentsReady(Pt3Preparation $preparation): bool
-    {
-        return $preparation->documents()->whereIn('category', array_keys(Pt3Preparation::DOCUMENTS))
-            ->distinct()->count('category') === count(Pt3Preparation::DOCUMENTS);
-    }
-
-    private function queueReview(Pt3Preparation $preparation, Lop $lop, User $actor): void
+    private function queueReview(Pt3Preparation $preparation, Lop $lop, ?int $actorId): void
     {
         $preparation->update([
             'review_status' => 'pending',
-            'drm_at' => $preparation->drm_at ?? now(),
             'submitted_at' => now(),
             'review_note' => null,
         ]);
-        $lop->advanceStage('drm', $actor->getKey());
-        $this->log($preparation, $actor, 'pt3_go_deploy_requested', 'Go Deploy Diajukan');
+        $lop->advanceStage(self::VERIFICATION_STAGE, $actorId);
+        ProjectActivityService::log([
+            'project_id' => $lop->project_id,
+            'lop_id' => $lop->getKey(),
+            'user_id' => $actorId,
+            'activity_type' => 'pt3_go_deploy_requested',
+            'title' => 'Siap Verifikasi Go Deploy',
+            'stage' => self::VERIFICATION_STAGE,
+            'status_after' => self::VERIFICATION_STAGE,
+        ]);
     }
 
     private function log(Pt3Preparation $preparation, User $actor, string $type, string $title, ?string $description = null, array $meta = []): void
@@ -218,7 +257,7 @@ class Pt3PreparationWorkflow
             'lop_id' => $preparation->lop_id,
             'user_id' => $actor->getKey(),
             'activity_type' => $type,
-            'stage' => $type === 'pt3_mitra_assigned' ? 'material_delivery' : 'drm',
+            'stage' => self::VERIFICATION_STAGE,
             'title' => $title,
             'description' => $description,
             'status_after' => $preparation->review_status,

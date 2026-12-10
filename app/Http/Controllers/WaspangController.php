@@ -21,6 +21,7 @@ use App\Models\ProjectIssue;
 use App\Models\SiteSurvey;
 use App\Models\User;
 use App\Services\ProjectActivityService;
+use App\Services\Pt3PreparationWorkflow;
 use App\Services\SurveyPreparationService;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Http\Request;
@@ -244,11 +245,13 @@ class WaspangController extends Controller
         $summary = $project->progressSummary();
         $seq = $summary['effectiveStageSequence'];
         $stageCode = $summary['effectiveStageCode'];
+        $awaitsFirstDelivery = $project->getRelation('pt3Preparation')
+            && in_array($lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
 
         // Kompatibilitas data sebelum DRM dihapus dari alur aktif. Jangan
         // mengubah data pada GET; LOP lama akan dinormalisasi saat aksi
         // Perizinan selesai dijalankan.
-        if ($stageCode === 'drm') {
+        if ($stageCode === 'drm' && ! $project->getRelation('pt3Preparation')) {
             $stageCode = 'perizinan';
             $seq = 4;
             $summary['effectiveStageCode'] = 'perizinan';
@@ -276,7 +279,7 @@ class WaspangController extends Controller
             ],
             'material_delivery' => [
                 'done' => $seq !== null && $seq > 5,
-                'active' => $stageCode === 'material_delivery',
+                'active' => $stageCode === 'material_delivery' || $awaitsFirstDelivery,
             ],
         ];
 
@@ -290,6 +293,14 @@ class WaspangController extends Controller
             ->sortByDesc('created_at')->values();
         $materialDeliveryEvidences = $evidences->where('stage', 'material_delivery')
             ->sortByDesc('created_at')->values();
+
+        if ($project->getRelation('pt3Preparation')) {
+            $kronologis = $lop->kronologis()->with('creator')->get();
+            $kendalaCategories = KendalaCategory::active()->get();
+
+            return view('waspang.show', compact('project', 'lop', 'summary', 'seq', 'stageCode', 'step',
+                'materialDeliveryEvidences', 'kronologis', 'kendalaCategories'));
+        }
 
         $boqItems = ($project->boqItems ?? collect())
             ->where('lop_id', $lop->id_lop)
@@ -386,6 +397,8 @@ class WaspangController extends Controller
         // Gate: cuma bisa diakses kalau Step 1 (5 sub-step Persiapan) sudah
         // tuntas (sequence > 5 = sudah di persiapan_instalasi atau lebih).
         $seq = $lop->stage?->sequence;
+        abort_if($project->getRelation('pt3Preparation') && in_array($lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
+            403, 'Selesaikan Material Delivery terlebih dahulu.');
         abort_if($seq !== null && $seq < 6, 403, 'Selesaikan Step 1 Persiapan terlebih dahulu.');
 
         $evidences = $project->evidences ?? collect();
@@ -1444,6 +1457,10 @@ class WaspangController extends Controller
      */
     private function ensureBaselineSurveyRound(Lop $lop): void
     {
+        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations') && $lop->preparation()->exists()) {
+            return;
+        }
+
         if (BoqSurveyRound::where('lop_id', $lop->id_lop)->exists()) {
             return;
         }
@@ -1724,6 +1741,8 @@ class WaspangController extends Controller
 
         $hasEvidence = Evidence::where('project_id', $project->id_project)
             ->where('stage', 'material_delivery')
+            ->when($project->getRelation('pt3Preparation'), fn ($query) => $query->where(fn ($match) => $match
+                ->where('lop_id', $lop->id_lop)->orWhereNull('lop_id'))->where('status', '!=', 'rejected'))
             ->exists();
 
         if (! $hasEvidence) {
@@ -1743,7 +1762,10 @@ class WaspangController extends Controller
             'stage' => 'material_delivery',
         ]);
 
-        $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
+        if (! $project->getRelation('pt3Preparation') || ! ProjectActivityLog::where('lop_id', $lop->id_lop)
+            ->where('stage', 'material_delivery')->where('activity_type', 'webhook_stage_review_requested')->exists()) {
+            $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
+        }
 
         return back()->with('success', 'Material Delivery selesai. Persiapan tuntas, lanjut ke Instalasi.');
     }
@@ -2269,7 +2291,18 @@ class WaspangController extends Controller
         $preparation = $project->getRelation('pt3Preparation');
         if ($preparation) {
             abort_if(in_array($stage, ['survey', 'perizinan'], true), 403, 'Persiapan dokumen ditangani Admin TIF.');
-            abort_if($stage === 'material_delivery' && $project->lop?->status_progress !== 'material_delivery', 403);
+            abort_if($stage !== 'material_delivery' && in_array($project->lop?->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
+                403, 'Unggah eviden Material Delivery terlebih dahulu.');
+            if ($stage === 'material_delivery') {
+                $request->validate([
+                    'evidence_type' => 'required|in:material_delivery',
+                    'photos.*' => 'required|image|max:10240',
+                    'boq_item_id' => 'prohibited',
+                ]);
+                $this->uploadManagedMaterialDelivery($request, $project, $projectFolder);
+
+                return back()->with('success', 'Eviden berhasil diunggah. Status LOP Material Delivery.');
+            }
         }
         $boqItem = $request->boq_item_id ? BoqItem::where('project_id', $project->id_project)
             ->when($preparation, fn ($query) => $query->where('lop_id', $preparation->lop_id))
@@ -2390,6 +2423,52 @@ class WaspangController extends Controller
         $this->publishStageSubmittedEvent($project, $stage);
 
         return back()->with('success', 'Eviden berhasil diunggah');
+    }
+
+    private function uploadManagedMaterialDelivery(Request $request, Project $project, string $folder): void
+    {
+        $preparation = $project->getRelation('pt3Preparation');
+        $paths = [];
+        try {
+            foreach ($request->file('photos') as $photo) {
+                $path = $photo->store("evidences/{$folder}/material_delivery/material_delivery", 'public');
+                if (! $path) {
+                    throw \Illuminate\Validation\ValidationException::withMessages(['photos' => 'Foto Material Delivery gagal disimpan.']);
+                }
+                $paths[] = $path;
+            }
+            $started = DB::transaction(function () use ($preparation, $request, $paths): bool {
+                $locked = \App\Models\Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+                abort_unless($locked->review_status === 'assigned' && (int) $locked->mitra_id === (int) $request->user()->getKey(), 403);
+                $lop = $locked->lop()->lockForUpdate()->firstOrFail();
+                abort_if($lop->is_golive || ! in_array($lop->status_progress, [...Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, 'material_delivery'], true), 403);
+                foreach ($paths as $path) {
+                    $evidence = Evidence::create([
+                        'project_id' => $lop->project_id, 'lop_id' => $lop->id_lop, 'uploaded_by' => $request->user()->getKey(),
+                        'stage' => 'material_delivery', 'evidence_type' => 'material_delivery', 'file_path' => $path,
+                        'latitude' => $request->input('latitude'), 'longitude' => $request->input('longitude'),
+                        'description' => $request->input('description'), 'status' => 'pending',
+                    ]);
+                    ProjectActivityService::log([
+                        'project_id' => $lop->project_id, 'lop_id' => $lop->id_lop, 'evidence_id' => $evidence->getKey(),
+                        'activity_type' => 'upload_evidence', 'title' => 'Upload Eviden Material Delivery', 'stage' => 'material_delivery',
+                        'status_after' => 'pending', 'meta' => ['evidence_type' => 'material_delivery', 'file_path' => $path],
+                    ]);
+                }
+                $started = $lop->status_progress !== 'material_delivery';
+                $lop->advanceStage('material_delivery', $request->user()->getKey());
+
+                return $started;
+            }, 3);
+        } catch (\Throwable $e) {
+            Storage::disk('public')->delete($paths);
+
+            throw $e;
+        }
+
+        if ($started) {
+            $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
+        }
     }
 
     /**

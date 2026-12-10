@@ -9,7 +9,6 @@ use App\Services\DatabaseSchemaInspector;
 use App\Services\Imports\IhldWorkbook;
 use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Validation\Rule;
 
@@ -41,7 +40,8 @@ class Pt3PreparationController extends Controller
         $status = $validated['status'] ?? null;
 
         $preparations = Pt3Preparation::query()
-            ->when($reviewer, fn ($query) => $query->forDistrict($request->user()))
+            ->when($reviewer, fn ($query) => $query->forDistrict($request->user())
+                ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
             ->when($status, fn ($query) => $query->where('review_status', $status))
             ->when($osp, fn ($query) => $query->whereHas('lop', fn ($lop) => $lop->where('program_sap', 'OSP')))
             ->when($search !== '', function ($query) use ($search) {
@@ -52,8 +52,7 @@ class Pt3PreparationController extends Controller
             })
             ->with(['lop' => fn ($lop) => $lop
                 ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'package_id', 'program_sap'])
-                ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->whereNotNull('quantity_plan')])])
-            ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])
+                ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->where('quantity_plan', '>', 0)])])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
             ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name'))
             ->latest('id')->simplePaginate(20)->withQueryString();
@@ -71,14 +70,15 @@ class Pt3PreparationController extends Controller
         $preparation = $this->find($request, $lop);
         $preparation->load(['lop.package', 'lop.project:id_project,kml_file', 'mitra:id_user,name']);
         $boqReady = $preparation->lop->package_id
-            && $preparation->lop->boqItems()->whereNotNull('quantity_plan')->exists();
+            && $preparation->lop->boqItems()->where('quantity_plan', '>', 0)->exists();
         $documents = $preparation->documents()->latest('id')->simplePaginate(15)->withQueryString();
         $categories = $preparation->documents()->distinct()->pluck('category');
         $history = ProjectActivityLog::query()->where('lop_id', $lop)
             ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned', 'pt3_mitra_assigned'])
             ->latest('id_project_activity')->limit(10)
             ->get(['id_project_activity', 'title', 'description', 'created_at']);
-        $canAssign = $request->user()->role === 'waspang_tif' && $preparation->canAssignMitra();
+        $canAssign = $request->user()->role === 'waspang_tif' && $boqReady && $preparation->canAssignMitra()
+            && in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
         $mitraOptions = $canAssign
             ? User::roleCode('waspang')->where('status', 'active')->select(['id_user', 'name', 'branch'])->orderBy('name')->get()
             : collect();
@@ -125,7 +125,7 @@ class Pt3PreparationController extends Controller
         $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
         $this->workflow->assign($this->find($request, $lop), $request->user(), (int) $data['mitra_id']);
 
-        return back()->with('success', 'Mitra sudah ditugaskan. Material Delivery tersedia setelah Go Deploy disetujui.');
+        return back()->with('success', 'Mitra sudah ditugaskan dan dapat mengunggah eviden Material Delivery.');
     }
 
     public function download(Request $request, int $lop, int $document)
@@ -153,7 +153,8 @@ class Pt3PreparationController extends Controller
     private function find(Request $request, int $lop): Pt3Preparation
     {
         return Pt3Preparation::where('lop_id', $lop)
-            ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user()))
+            ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user())
+                ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
             ->firstOrFail();
     }
 }

@@ -335,7 +335,7 @@ class DeploymentMovementSummaryService
         $stages = DB::table('project_stages')
             ->where('is_active', true)
             ->where(fn ($query) => $query->where('code', '!=', 'drm')->orWhere('label', 'DRM'))
-            ->orderByRaw("CASE WHEN code = 'drm' THEN 9 WHEN sequence IS NULL THEN 9999 ELSE sequence * 2 END")
+            ->orderByRaw("CASE WHEN code IN ('drm', 'go_deploy') THEN 9 WHEN sequence IS NULL THEN 9999 ELSE sequence * 2 END")
             ->orderBy('id')
             ->get(['code', 'label', 'phase_group', 'sequence', 'color'])
             ->mapWithKeys(fn ($stage) => [

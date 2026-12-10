@@ -32,7 +32,7 @@ class ProjectDashboard
         'survey' => 'Survey',
         'perizinan' => 'Perizinan',
         'drm' => 'DRM',
-        'go_deploy' => 'Verifikasi / Assign',
+        'go_deploy' => 'Verifikasi Go Deploy',
         'material_delivery' => 'Material Delivery',
         'persiapan_instalasi' => 'Persiapan Instalasi',
         'instalasi' => 'Instalasi',
@@ -223,6 +223,7 @@ class ProjectDashboard
                 'program' => $lop->category,
                 'status_label' => match (true) {
                     $lop->metric === 'golive' => 'GoLive',
+                    $lop->status_progress === 'go_deploy' => 'Verifikasi Go Deploy · '.(Pt3Preparation::STATUSES[$lop->review_status] ?? 'Menunggu Verifikasi'),
                     $lop->status_progress === 'drm' => Pt3Preparation::STATUSES[$lop->review_status] ?? 'DRM',
                     $lop->metric === 'fi_ogp_golive' && $lop->sdi_approval_status === 'pending' => 'Menunggu Verifikasi SDI',
                     $lop->status_progress === 'fi_ogp_golive' => 'FI-OGP GoLive',
@@ -321,7 +322,7 @@ class ProjectDashboard
                 WHEN l.status_progress IN ('hold', 'drop') THEN LOWER(l.status_progress)
                 WHEN l.is_golive = 1 OR l.status_progress = 'golive' THEN 'golive'
                 WHEN l.status_progress = 'drm' AND {$reviewStatus} IN ('pending', 'verified') THEN 'go_deploy'
-                WHEN l.status_progress IN ('survey', 'perizinan', 'drm', 'material_delivery', 'persiapan_instalasi', 'instalasi', 'finishing', 'fi_ogp_golive') THEN LOWER(l.status_progress)
+                WHEN l.status_progress IN ('survey', 'perizinan', 'drm', 'go_deploy', 'material_delivery', 'persiapan_instalasi', 'instalasi', 'finishing', 'fi_ogp_golive') THEN LOWER(l.status_progress)
                 WHEN l.status_progress = 'pengukuran' THEN 'instalasi'
                 ELSE 'preparation'
             END AS metric");

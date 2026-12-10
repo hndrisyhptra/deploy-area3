@@ -59,7 +59,7 @@
                         <td class="px-4 py-3">
                             {{ $lop->has_boq_plan && $lop->package_id ? 'BOQ siap' : 'BOQ belum siap' }}
                             @if($preparation)
-                                <span class="block text-xs text-slate-500 dark:text-slate-400">{{ $preparation->document_categories_count }}/3 kategori berkas DRM</span>
+                                <span class="block text-xs text-slate-500 dark:text-slate-400">{{ $preparation->document_categories_count }} kategori berkas pendukung</span>
                             @endif
                         </td>
                         <td class="px-4 py-3">

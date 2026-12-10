@@ -225,12 +225,14 @@
                         <i class="fa-solid fa-camera mr-1"></i> Upload Eviden (Deskripsi Opsional)
                     </button>
 
-                    <form method="POST" action="{{ route('waspang.material-delivery.finish', $project->id_project) }}" onsubmit="return confirm('Material Delivery selesai? Persiapan akan dianggap tuntas & lanjut ke Instalasi.')">
+                    @if($lop->status_progress === 'material_delivery' && $materialDeliveryEvidences->contains(fn ($evidence) => $evidence->status !== 'rejected'))
+                    <form method="POST" action="{{ route('waspang.material-delivery.finish', $project->id_project) }}" onsubmit="return confirm('Material Delivery selesai? Lanjut ke Persiapan Instalasi.')">
                         @csrf
                         <button type="submit" class="h-11 w-full rounded-xl bg-[#1565D8] hover:bg-[#0F4FAF] text-white text-sm font-black transition shadow-sm">
                             Selesai Persiapan <i class="fa-solid fa-chevron-right ml-1 text-xs"></i>
                         </button>
                     </form>
+                    @endif
 
                     @include('waspang.partials.step-action-buttons', ['stageCode' => 'material_delivery', 'stepLabel' => 'Material Delivery'])
                 @endif
@@ -259,7 +261,7 @@
             </a>
         @else
             <button disabled class="h-11 w-full rounded-xl bg-slate-200 text-slate-400 inline-flex items-center justify-center text-sm font-bold cursor-not-allowed">
-                Lengkapi 4 Sub-step Persiapan Terlebih Dahulu
+                {{ $project->getRelation('pt3Preparation') ? 'Selesaikan Material Delivery Terlebih Dahulu' : 'Lengkapi 4 Sub-step Persiapan Terlebih Dahulu' }}
             </button>
         @endif
     </div>
@@ -323,16 +325,20 @@
     {{-- MODAL KENDALA & KRONOLOGI (universal, dipakai semua sub-step) --}}
     @include('waspang.partials.kendala-modal')
     @include('waspang.partials.kronologi-modal')
-    @include('waspang.partials.perizinan-modal')
+    @unless($project->getRelation('pt3Preparation'))
+        @include('waspang.partials.perizinan-modal')
+    @endunless
 
     @include('waspang.partials.bottom-nav', ['active' => 'inbox'])
 </div>
 @endsection
 
 @section('scripts')
+@unless($project->getRelation('pt3Preparation'))
 <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
 <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
 <script src="https://unpkg.com/togeojson@0.16.0"></script>
+@endunless
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
 <style>
     .swal2-container { z-index: 10000 !important; }
@@ -354,6 +360,7 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 });
 
+@unless($project->getRelation('pt3Preparation'))
 // Peta Survey menampilkan versi terbaru secara default. Versi lama tetap bisa
 // dipilih sebagai histori, tetapi hanya versi terbaru yang dapat dikonfirmasi.
 document.addEventListener('DOMContentLoaded', function () {
@@ -435,6 +442,7 @@ document.addEventListener('DOMContentLoaded', function () {
     window.addEventListener('survey-map-opened', () => setTimeout(() => map.invalidateSize(), 50));
     showVersion(latestVersion.key);
 });
+@endunless
 
 // === AUTO COMPRESS FOTO ===========================================
 // Revisi: Step 1 Persiapan & sub-step-nya (Survey/Perizinan/Material

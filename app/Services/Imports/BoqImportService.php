@@ -12,6 +12,7 @@ use App\Models\Package as PackageModel;
 use App\Models\Project;
 use App\Models\Pt2BoqItem;
 use App\Models\Pt2Lop;
+use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -238,6 +239,7 @@ class BoqImportService
         $unmappedDesignator = 0;
         $priceMissing = 0;
         $processedRows = 0;
+        $readyLopIds = [];
 
         for ($startRow = 2; $startRow <= $highestRow; $startRow += self::CHUNK_SIZE) {
             $endRow = min($startRow + self::CHUNK_SIZE - 1, $highestRow);
@@ -268,6 +270,7 @@ class BoqImportService
                 &$volumeItems,
                 &$unmappedDesignator,
                 &$priceMissing,
+                &$readyLopIds,
                 &$chunkErrors
             ) {
                 for ($row = $startRow; $row <= $endRow; $row++) {
@@ -385,6 +388,9 @@ class BoqImportService
                                 $unchangedCount++;
                             }
                         }
+                        if ($import->project_type === 'internal') {
+                            $readyLopIds[$lop->getKey()] = $lop->getKey();
+                        }
                     }
                 }
             });
@@ -416,6 +422,9 @@ class BoqImportService
             unset($spreadsheet);
         }
 
+        $readyForReview = $readyLopIds === [] ? 0
+            : app(Pt3PreparationWorkflow::class)->queueReadyLops(array_values($readyLopIds), $import->uploaded_by);
+
         $summary = [
             'options' => [
                 'package_id' => $packageId,
@@ -435,6 +444,7 @@ class BoqImportService
             'price_missing' => $priceMissing,
             'package_assigned' => $packageAssigned,
             'package_conflict' => $packageConflict,
+            'ready_for_go_deploy' => $readyForReview,
             'matched_headers' => array_values($matchedHeaders),
             'unmatched_headers' => array_values($unmatchedHeaders),
             'existing_headers' => array_values($existingHeaders),

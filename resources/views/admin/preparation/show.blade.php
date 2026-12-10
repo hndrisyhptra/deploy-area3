@@ -4,7 +4,7 @@
 @php
     $labels = \App\Models\Pt3Preparation::DOCUMENTS;
     $editor = in_array(auth()->user()->role, ['admin_tif', 'superadmin'], true);
-    $editable = $editor && in_array($preparation->review_status, ['draft', 'returned'], true);
+    $editable = $editor && in_array($preparation->review_status, ['draft', 'pending', 'returned'], true);
     $lopId = $preparation->lop_id;
     $card = 'rounded-lg border border-slate-200 bg-white p-5 dark:border-slate-700 dark:bg-slate-900';
     $field = 'w-full rounded-lg border-slate-300 bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white';
@@ -25,7 +25,7 @@
         <dl class="grid gap-4 text-sm sm:grid-cols-4">
             <div><dt class="font-bold">Status Pengajuan</dt><dd>{{ \App\Models\Pt3Preparation::STATUSES[$preparation->review_status] }}</dd></div>
             <div><dt class="font-bold">BOQ / Package</dt><dd>{{ $boqReady ? ($preparation->lop->package?->package_name ?? 'Siap') : 'Belum lengkap' }}</dd></div>
-            <div><dt class="font-bold">DRM Terbit</dt><dd>{{ $preparation->drm_at?->format('d M Y H:i') ?? '—' }}</dd></div>
+            <div><dt class="font-bold">Masuk Verifikasi</dt><dd>{{ $preparation->submitted_at?->format('d M Y H:i') ?? '—' }}</dd></div>
             <div><dt class="font-bold">Mitra</dt><dd>{{ $preparation->mitra?->name ?? 'Belum ditugaskan' }}</dd></div>
         </dl>
         @if($preparation->lop->project?->kml_file)
@@ -37,7 +37,7 @@
     </section>
 
     <section class="{{ $card }} space-y-3">
-        <h2 class="font-bold">Berkas DRM</h2>
+        <h2 class="font-bold">Berkas Pendukung</h2>
         <ul class="grid gap-2 text-sm sm:grid-cols-3">
             @foreach($labels as $category => $label)
                 <li class="rounded-lg bg-slate-50 p-3 dark:bg-slate-800">{{ $label }} · {{ $categories->contains($category) ? 'Tersedia' : 'Belum ada' }}</li>
@@ -66,7 +66,7 @@
                 </form>
             @endif
         @elseif($editable)
-            <p class="text-sm text-slate-500 dark:text-slate-400">Hubungkan BOQ Plan dan package sebelum mengunggah berkas DRM.</p>
+            <p class="text-sm text-slate-500 dark:text-slate-400">Hubungkan BOQ Plan dan package terlebih dahulu.</p>
         @endif
 
         @if($documents->isNotEmpty())
@@ -107,7 +107,7 @@
         <section id="assign-mitra" class="{{ $card }}">
             <h2 class="mb-3 font-bold">Assign Mitra</h2>
             @if($preparation->review_status !== 'verified')
-                <p class="mb-3 text-sm text-slate-500 dark:text-slate-400">Penugasan dapat disimpan sekarang. Mitra mulai bekerja setelah Go Deploy disetujui.</p>
+                <p class="mb-3 text-sm text-slate-500 dark:text-slate-400">Penugasan sekaligus menyetujui Go Deploy dan membuka upload eviden untuk Mitra.</p>
             @endif
             <form method="post" action="{{ route('pt3.preparation.assign', $lopId) }}" class="flex flex-wrap items-end gap-3">
                 @csrf

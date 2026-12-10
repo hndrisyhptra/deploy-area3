@@ -34,7 +34,7 @@
         <label class="w-full text-xs font-bold sm:w-60">Status
             <select name="status" class="mt-1 {{ $field }}">
                 <option value="">Semua status</option>
-                @foreach($statuses as $option)
+                @foreach($reviewer ? array_diff($statuses, ['draft']) : $statuses as $option)
                     <option value="{{ $option }}" @selected($status === $option)>{{ $labels[$option] }}</option>
                 @endforeach
             </select>
@@ -64,7 +64,6 @@
                         <td class="px-4 py-3">{{ $metadataAvailable ? ($preparation->ihldMetadata?->status_order ?? '—') : '—' }}</td>
                         <td class="whitespace-nowrap px-4 py-3">
                             {{ $preparation->lop->has_boq_plan && $preparation->lop->package_id ? 'BOQ siap' : 'BOQ belum siap' }}
-                            <span class="block text-xs text-slate-500 dark:text-slate-400">{{ $preparation->document_categories_count }}/3 kategori berkas DRM</span>
                         </td>
                         <td class="px-4 py-3">
                             {{ $labels[$preparation->review_status] }}

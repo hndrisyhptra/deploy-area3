@@ -44,7 +44,9 @@ class Pt3PreparationWorkflowTest extends TestCase
                 sdi_approval_status TEXT, is_golive BOOL DEFAULT 0,
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
-                designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
+                designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER, designator_id INTEGER, quantity_actual REAL);
+            CREATE TABLE designators (id_designator INTEGER PRIMARY KEY, customer_id INTEGER, designator TEXT, pair_code TEXT, item_name TEXT, unit TEXT);
+            CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price REAL);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_boq_items (pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
@@ -53,7 +55,9 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE mancores_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE dismantles_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE packages (id_package INTEGER PRIMARY KEY, package_name TEXT, package_code TEXT, customer_id INTEGER);
-            CREATE TABLE evidences (id_evidence INTEGER PRIMARY KEY, project_id INTEGER, status TEXT);
+            CREATE TABLE evidences (id_evidence INTEGER PRIMARY KEY, project_id INTEGER, status TEXT,
+                uploaded_by INTEGER, stage TEXT, evidence_type TEXT, file_path TEXT, latitude REAL, longitude REAL, description TEXT,
+                created_at TEXT, updated_at TEXT);
             CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, assigned_by INTEGER,
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE notifications (id_notification INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER,
@@ -62,7 +66,7 @@ class Pt3PreparationWorkflowTest extends TestCase
                 recipient_user_id INTEGER, recipient_role TEXT, project_id INTEGER, lop_id INTEGER, title TEXT, message TEXT,
                 payload TEXT, status TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE project_stages (id INTEGER PRIMARY KEY, code TEXT UNIQUE, label TEXT, phase_group TEXT,
-                sequence INTEGER, color TEXT, is_active BOOL, created_at TEXT, updated_at TEXT);
+                sequence INTEGER, color TEXT, is_active BOOL, description TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE lop_stage_histories (id INTEGER PRIMARY KEY, lop_id INTEGER, stage_code TEXT,
                 entered_at TEXT, completed_at TEXT, completed_by INTEGER, note TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE project_activity_logs (id_project_activity INTEGER PRIMARY KEY, project_id INTEGER, lop_id INTEGER,
@@ -84,91 +88,105 @@ class Pt3PreparationWorkflowTest extends TestCase
         (require database_path('migrations/2026_12_10_100000_create_pt3_preparation_workflow.php'))->up();
         (require database_path('migrations/2026_12_10_110000_index_pt2_lops_for_ihld_import.php'))->up();
         (require database_path('migrations/2026_12_10_120000_create_project_ihld_import_metadata.php'))->up();
+        (require database_path('migrations/2026_12_10_130000_add_go_deploy_project_stage.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
         ]);
         DB::table('customers')->insert(['id_customer' => 1]);
         DB::table('packages')->insert(['id_package' => 1, 'package_name' => 'Package PT3', 'package_code' => 'PKG-1', 'customer_id' => 1]);
+        DB::table('designators')->insert(['id_designator' => 1, 'customer_id' => 1, 'designator' => 'M-CABLE']);
         Storage::fake('local');
         Storage::fake('public');
         Queue::fake();
         $this->withoutVite();
     }
 
-    public function test_drm_requires_documents_and_district_verification_before_mitra_receives_the_lop(): void
+    public function test_boq_auto_queues_review_and_first_delivery_evidence_advances_assigned_lop(): void
     {
         $admin = $this->account('admin_tif');
         $reviewer = $this->account('waspang_tif', 'KUPANG');
         $outside = $this->account('waspang_tif', 'MATARAM');
         $mitra = $this->account('waspang');
-
+        $otherMitra = $this->account('waspang');
         $lop = $this->importIhld($admin, "001-LOP,LOP Kupang,KUPANG\n")->lop;
         $id = $lop->getKey();
         $show = route('pt3.preparation.show', $id);
-        $upload = route('pt3.preparation.upload', $id);
-        $submit = route('pt3.preparation.submit', $id);
-        $review = route('pt3.preparation.review', $id);
         $assign = route('pt3.preparation.assign', $id);
+        $review = route('pt3.preparation.review', $id);
+        $upload = route('waspang.evidence.upload', $lop->project_id);
 
-        $this->actingAs($admin)->from($show)->post($upload, $this->document('survey'))
-            ->assertRedirect($show)->assertSessionHasErrors('preparation');
-        DB::table('lops')->where('id_lop', $id)->update(['package_id' => 1]);
-        DB::table('boq_items')->insert(['lop_id' => $id, 'project_id' => $lop->project_id, 'quantity_plan' => 10]);
-        $this->actingAs($admin)->get(route('pt3.preparation.index'))->assertRedirect(route('admin.data-ihld', ['category' => 'pt3']));
-        $this->get(route('admin.data-ihld'))->assertOk()->assertSee('LOP Kupang');
-        $this->get($show)->assertOk()->assertSee('Package PT3');
-        $this->get(route('pt3.preparation.osp'))->assertOk()->assertSee('Upload KML');
-        $this->post(route('pt3.preparation.kml', $id), [
-            'kml_file' => UploadedFile::fake()->createWithContent('plan.kml',
-                '<?xml version="1.0"?><kml><Placemark><Point><coordinates>123.6,-10.1,0</coordinates></Point></Placemark></kml>'),
-        ])->assertRedirect()->assertSessionHasNoErrors();
-        Storage::disk('public')->assertExists($lop->project()->value('kml_file'));
-        $this->post($upload, $this->document('nde_mitra'))->assertRedirect()->assertSessionHasNoErrors();
-        $this->post($upload, $this->document('survey'))->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertDontSee('LOP Kupang');
+        $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertNotFound();
         $this->assertSame('inisiasi', $lop->fresh()->status_progress);
-        $this->post($upload, $this->document('perizinan'))->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('drm', $lop->fresh()->status_progress);
-        $preparation = Pt3Preparation::where('lop_id', $id)->firstOrFail();
-        $drmAt = $preparation->getRawOriginal('drm_at');
-        $document = $preparation->documents()->firstOrFail();
-        $this->post($review, ['decision' => 'approve'])->assertForbidden();
-        $this->post(route('admin.evidences.approve', 1))->assertForbidden();
+
+        $this->uploadBoq($admin, $lop->id_ihld, 0);
+        $this->assertSame('inisiasi', $lop->fresh()->status_progress);
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'review_status' => 'pending', 'drm_at' => null]);
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->assertSame(1, $lop->stageHistories()->where('stage_code', 'go_deploy')->count());
 
         $this->actingAs($outside)->get(route('pt3.preparation.index'))->assertOk()->assertDontSee('LOP Kupang');
-        $this->get($show)->assertNotFound();
-        $this->get(route('pt3.preparation.download', [$id, $document->id]))->assertNotFound();
+        $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertNotFound();
         $this->post($review, ['decision' => 'approve'])->assertNotFound();
-        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')->assertSee('3/3');
+        $this->actingAs($admin)->post($review, ['decision' => 'approve'])->assertForbidden();
+
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')->assertSee('Assign Mitra');
         $this->get($show)->assertOk()->assertSee('Setujui Go Deploy');
-        $this->from($show)->post($assign, ['mitra_id' => $mitra->getKey()])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame($mitra->getKey(), (int) $preparation->fresh()->mitra_id);
-        $this->assertDatabaseCount('pro_assign', 0);
-        $this->post($review, ['decision' => 'return', 'note' => 'Perbaiki berkas Survey'])->assertRedirect()->assertSessionHasNoErrors();
-
-        $this->actingAs($admin)->from($show)->post($submit)->assertSessionHasErrors('preparation');
-        $this->post($upload, $this->document('survey'))->assertRedirect()->assertSessionHasNoErrors();
-        $this->post($submit)->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame($drmAt, $preparation->fresh()->getRawOriginal('drm_at'));
-        $this->assertSame(4, $preparation->documents()->count());
-
-        $this->actingAs($reviewer)->post($review, ['decision' => 'approve'])->assertRedirect()->assertSessionHasNoErrors();
-        $this->assertSame('material_delivery', $lop->fresh()->status_progress);
-        $this->get(route('pt3.preparation.index', ['status' => 'assigned']))->assertOk()->assertSee('LOP Kupang');
+        $this->from($show)->post($review, ['decision' => 'return', 'note' => 'Periksa BOQ'])->assertRedirect()->assertSessionHasNoErrors();
+        $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertSessionHasErrors('preparation');
+        $this->actingAs($admin)->from($show)->post(route('pt3.preparation.submit', $id))->assertRedirect()->assertSessionHasNoErrors();
+        $this->actingAs($reviewer)->from($show)->post($assign, ['mitra_id' => $mitra->getKey()])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'review_status' => 'assigned']);
         $this->assertDatabaseHas('pro_assign', [
             'project_id' => $lop->project_id, 'waspang_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
         ]);
-        $this->actingAs($mitra)->get(route('waspang.projects.show', $lop->project_id))
-            ->assertRedirect(route('waspang.projects.persiapan', $lop->project_id));
 
-        $evidenceId = DB::table('evidences')->insertGetId([
-            'project_id' => $lop->project_id, 'lop_id' => $id, 'status' => 'pending',
+        $this->actingAs($otherMitra)->post($upload)->assertForbidden();
+        $this->actingAs($mitra)->from($show)->post($upload, [
+            'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
+            'photos' => [UploadedFile::fake()->create('invalid.pdf', 4, 'application/pdf')],
+        ])->assertSessionHasErrors('photos.0');
+        $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $this->get(route('waspang.projects.persiapan-instalasi', $lop->project_id))->assertForbidden();
+        $this->post($upload, [
+            'stage' => 'instalasi', 'evidence_type' => 'progress_boq',
+            'photos' => [UploadedFile::fake()->image('foto.jpg')],
+        ])->assertForbidden();
+
+        foreach (['foto.jpg', 'foto-kedua.jpg'] as $filename) {
+            $this->post($upload, [
+                'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
+                'photos' => [UploadedFile::fake()->image($filename)],
+            ])->assertRedirect()->assertSessionHasNoErrors();
+            $this->assertSame('material_delivery', $lop->fresh()->status_progress);
+        }
+        $this->assertSame(1, $lop->stageHistories()->where('stage_code', 'material_delivery')->count());
+        $this->assertDatabaseHas('evidences', ['lop_id' => $id, 'stage' => 'material_delivery', 'status' => 'pending']);
+        $this->actingAs($admin)->post(route('admin.evidences.approve', 1))->assertForbidden();
+        $this->actingAs($mitra)->post(route('waspang.material-delivery.finish', $lop->project_id))->assertRedirect();
+        $this->assertSame('persiapan_instalasi', $lop->fresh()->status_progress);
+    }
+
+    private function uploadBoq(User $admin, string $ihld, int $quantity): void
+    {
+        $path = 'imports/'.uniqid().'.xlsx';
+        $spreadsheet = new Spreadsheet;
+        $spreadsheet->getActiveSheet()->fromArray([['DESIGNATOR', $ihld], ['M-CABLE', $quantity]], null, 'A1', true);
+        (new Xlsx($spreadsheet))->save(Storage::disk('local')->path($path));
+        $spreadsheet->disconnectWorksheets();
+
+        $import = ImportProcess::create([
+            'uuid' => uniqid(), 'import_type' => 'boq', 'project_type' => 'internal', 'customer_id' => 1,
+            'original_file_name' => basename($path), 'stored_file_path' => $path, 'disk' => 'local', 'status' => 'queued',
+            'uploaded_by' => $admin->getKey(), 'summary' => ['options' => ['package_id' => 1, 'mapping_by' => 'id_ihld']],
         ]);
-        $this->actingAs($outside)->post(route('admin.evidences.approve', $evidenceId))->assertForbidden();
-        $this->actingAs($admin)->post(route('admin.evidences.approve', $evidenceId))->assertForbidden();
-        $this->actingAs($reviewer);
-        $this->from($show)->post($assign, ['mitra_id' => $mitra->getKey()])->assertSessionHasErrors('preparation');
-        $this->assertDatabaseCount('telegram_webhook_events', 1);
+        app(\App\Services\Imports\BoqImportService::class)->process($import);
+        $this->assertSame('completed', $import->fresh()->status);
     }
 
     public function test_ihld_import_deduplicates_rows_and_reimport_preserves_identity(): void
@@ -264,9 +282,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             $this->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])->assertNotFound();
             $this->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])->assertNotFound();
         }
-        $this->actingAs($reviewer)->get($inbox)->assertOk()->assertSee('Proyek dari Template PT3')->assertSee('Assign Mitra');
-        $this->from($inbox)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
-            ->assertRedirect($inbox)->assertSessionHasNoErrors();
+        $this->actingAs($reviewer)->get($inbox)->assertOk()->assertDontSee('Proyek dari Template PT3');
         $this->assertSame('inisiasi', $lop->fresh()->status_progress);
         $this->assertDatabaseCount('pro_assign', 0);
 
@@ -290,7 +306,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         $waspangTif = $this->account('waspang_tif', 'KUPANG');
         $managed = $this->importIhld($admin, "DASH-01,LOP Waiting Verification,KUPANG\n");
         $managed->update(['review_status' => 'pending']);
-        DB::table('lops')->where('id_lop', $managed->lop_id)->update(['status_progress' => 'drm']);
+        DB::table('lops')->where('id_lop', $managed->lop_id)->update(['status_progress' => 'go_deploy']);
 
         $legacy = DB::table('projects')->insertGetId(['project_name' => 'Legacy HEM', 'program' => 'HEM']);
         $legacyLop = DB::table('lops')->insertGetId([
@@ -517,11 +533,4 @@ class Pt3PreparationWorkflowTest extends TestCase
         ]);
     }
 
-    private function document(string $category): array
-    {
-        return [
-            'category' => $category,
-            'file' => UploadedFile::fake()->create($category.'.pdf', 4, 'application/pdf'),
-        ];
-    }
 }
