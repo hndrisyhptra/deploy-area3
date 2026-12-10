@@ -174,7 +174,10 @@
                                             nik: @js($user->nik),
                                             name: @js($user->name),
                                             username: @js($user->username),
-                                            role: @js($roleCode)
+                                            role: @js($roleCode),
+                                            areaId: @js($user->area_id),
+                                            branch: @js($user->branch),
+                                            region: @js($user->region)
                                         })"
                                         class="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 transition inline-flex items-center justify-center um-tooltip"
                                         data-tooltip="Edit User">
@@ -407,6 +410,20 @@
                     </select>
                 </div>
 
+                @if($isSuperAdmin)
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Area ID
+                            <input type="number" min="1" name="area_id" id="user_area_id" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
+                        </label>
+                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">District / Branch
+                            <input type="text" maxlength="100" name="branch" id="user_branch" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
+                        </label>
+                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Region
+                            <input type="text" maxlength="100" name="region" id="user_region" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
+                        </label>
+                    </div>
+                @endif
+
                 <div id="passwordField">
                     <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">Password</label>
                     <input type="password"
@@ -561,6 +578,9 @@ function editUser(user)
     document.getElementById('user_role').value = user.role;
 
     if (IS_SUPERADMIN) {
+        document.getElementById('user_area_id').value = user.areaId ?? '';
+        document.getElementById('user_branch').value = user.branch ?? '';
+        document.getElementById('user_region').value = user.region ?? '';
         // Superadmin: boleh ubah semua field + tombol reset password muncul.
         document.getElementById('nikField').classList.remove('hidden');
         document.getElementById('usernameField').classList.remove('hidden');

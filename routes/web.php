@@ -16,6 +16,8 @@ use App\Http\Controllers\DashboardPmController;
 use App\Http\Controllers\TeknisiPt2Controller;
 use App\Http\Controllers\AdminPt2Controller;
 use App\Http\Controllers\Pt2AssignmentController;
+use App\Http\Controllers\Pt3PreparationController;
+use App\Http\Middleware\CheckPt3EvidenceReview;
 use App\Http\Controllers\SdiController;
 use App\Http\Controllers\ProgramController;
 use App\Http\Controllers\SurveyorController;
@@ -278,7 +280,7 @@ Route::middleware(['auth', 'role:admin,superadmin,officer'])->group(function () 
 |--------------------------------------------------------------------------
 */
 
-Route::middleware(['auth', 'role:admin,superadmin,super_tif'])->group(function () {
+Route::middleware(['auth', 'role:admin,superadmin,super_tif,waspang_tif', CheckPt3EvidenceReview::class])->group(function () {
 
     Route::get('/admin/evidences/approval', [ProjectController::class, 'approvalIndex'])
     ->name('admin.evidences.approval');
@@ -650,12 +652,6 @@ Route::prefix('admin/import')
     ->middleware(['auth', 'role:admin,superadmin,super_tif'])
     ->group(function () {
 
-    Route::get('/pid', [ImportController::class, 'pidIndex'])
-        ->name('admin.import.pid');
-
-    Route::post('/pid', [ImportController::class, 'importPid'])
-        ->name('admin.import.pid.upload');
-
     Route::get('/admin/import/lop', [ImportController::class, 'lopIndex'])
         ->name('admin.import.lop');
 
@@ -676,6 +672,16 @@ Route::prefix('admin/import')
 
     Route::delete('/admin/import/pid/{project}/delete', [ImportController::class, 'destroyPid'])
         ->name('admin.import.pid.delete');
+});
+
+Route::prefix('admin/import')
+    ->middleware(['auth', 'role:admin,superadmin,super_tif,admin_tif'])
+    ->group(function () {
+    Route::get('/pid', [ImportController::class, 'pidIndex'])
+        ->name('admin.import.pid');
+
+    Route::post('/pid', [ImportController::class, 'importPid'])
+        ->name('admin.import.pid.upload');
 
     Route::get('/admin/import/pid/template', [ImportController::class, 'downloadPidTemplate'])
         ->name('admin.import.pid.template');
@@ -693,7 +699,6 @@ Route::prefix('admin/import')
 
     Route::get('/admin/import/pid/errors/{uuid}/download', [ImportController::class, 'downloadPidImportErrors'])
         ->name('admin.import.pid.errors.download');
-
     Route::get('/admin/import/boq', [ImportController::class, 'boqIndex'])
         ->name('admin.import.boq');
 
@@ -735,12 +740,42 @@ Route::prefix('admin/import')
 
     Route::get('/admin/data-pid/export', [ImportController::class, 'exportPid'])
         ->name('admin.data-pid.export');
+});
 
+Route::prefix('admin/import')
+    ->middleware(['auth', 'role:admin,superadmin,super_tif,officer,admin_tif'])
+    ->group(function () {
     Route::get('/admin/data-boq', [ImportController::class, 'dataBoq'])
         ->name('admin.data-boq');
 
     Route::get('/admin/data-boq/export', [ImportController::class, 'exportBoq'])
         ->name('admin.data-boq.export');
+});
+
+Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->group(function () {
+    Route::middleware('role:admin_tif,waspang_tif,superadmin')->group(function () {
+        Route::get('/', [Pt3PreparationController::class, 'index'])->name('index');
+        Route::get('/lop/{lop}', [Pt3PreparationController::class, 'show'])->whereNumber('lop')->name('show');
+        Route::get('/lop/{lop}/documents/{document}', [Pt3PreparationController::class, 'download'])
+            ->whereNumber(['lop', 'document'])->name('download');
+    });
+
+    Route::middleware('role:admin_tif,superadmin')->group(function () {
+        Route::get('/osp', [Pt3PreparationController::class, 'index'])->name('osp');
+        Route::get('/import', [Pt3PreparationController::class, 'importIndex'])->name('import.index');
+        Route::get('/import/template', [Pt3PreparationController::class, 'template'])->name('template');
+        Route::post('/import', [ImportController::class, 'importPid'])->name('import');
+        Route::get('/import/{uuid}', [ImportController::class, 'importPidStatus'])->name('import.status');
+        Route::get('/import/{uuid}/errors', [ImportController::class, 'downloadPidImportErrors'])->name('import.errors');
+        Route::post('/lop/{lop}/kml', [Pt3PreparationController::class, 'uploadKml'])->whereNumber('lop')->name('kml');
+        Route::post('/lop/{lop}/documents', [Pt3PreparationController::class, 'upload'])->whereNumber('lop')->name('upload');
+        Route::post('/lop/{lop}/submit', [Pt3PreparationController::class, 'submit'])->whereNumber('lop')->name('submit');
+    });
+
+    Route::middleware('role:waspang_tif')->group(function () {
+        Route::post('/lop/{lop}/review', [Pt3PreparationController::class, 'review'])->whereNumber('lop')->name('review');
+        Route::post('/lop/{lop}/assign', [Pt3PreparationController::class, 'assign'])->whereNumber('lop')->name('assign');
+    });
 });
 
 /*

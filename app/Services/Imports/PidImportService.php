@@ -10,6 +10,7 @@ use App\Models\Package;
 use App\Models\Project;
 use App\Models\Pt2Lop;
 use App\Models\Pt2Project;
+use App\Models\Pt3Preparation;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -37,6 +38,7 @@ class PidImportService
         }
 
         $isPt2 = $import->project_type === 'pt2';
+        $byIhld = $import->project_type === 'internal' && data_get($import->summary, 'options.identity') === 'ihld';
         // PT 3 (dulu label "TIF / Regular", project_type = internal) pakai aturan
         // input lebih longgar: minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP)
         // wajib terisi -- BUKAN pid_sap & nama_lop selalu wajib seperti sebelumnya.
@@ -131,7 +133,9 @@ class PidImportService
             // (dikonfirmasi pemilik project, lihat ANALISA_REFACTOR_PERSIAPAN.md J.1 & BK).
             $trioHeaders = ['pid_sap', 'id_ihld', 'nama_lop'];
 
-            if ($isPt2) {
+            if ($byIhld) {
+                $missingHeaders = array_values(array_diff(['id_ihld', 'nama_lop', 'branch'], array_values($headers)));
+            } elseif ($isPt2) {
                 $missingHeaders = array_values(
                     array_diff($trioHeaders, array_values($headers))
                 );
@@ -200,7 +204,8 @@ class PidImportService
                         $rowNumber,
                         $isPt2,
                         $relaxedRequiredFields,
-                        $seenKeys
+                        $seenKeys,
+                        $byIhld
                     );
 
                     if (!empty($parsed['errors'])) {
@@ -233,7 +238,12 @@ class PidImportService
                     DB::table('import_processes_errors')->insert($errorsToInsert);
                 }
 
-                if (!empty($validChunkRows)) {
+                if ($validChunkRows !== [] && $byIhld) {
+                    $results = $this->persistIhldChunk($validChunkRows, $import);
+                    foreach ($results as $key => $count) {
+                        $counters[$key] += $count;
+                    }
+                } elseif (!empty($validChunkRows)) {
                     DB::transaction(function () use (
                         $validChunkRows,
                         $isPt2,
@@ -286,13 +296,16 @@ class PidImportService
                 'unchanged' => $counters['unchanged'],
                 'skipped' => $counters['skipped'],
             ];
+            if ($byIhld) {
+                $summary['options'] = ['identity' => 'ihld'];
+            }
 
             $totalCreated = $counters['project_created'] + $counters['lop_created'];
             $totalUpdated = $counters['project_updated'] + $counters['lop_updated'];
 
             $import->update([
                 'status' => ImportProcess::STATUS_COMPLETED,
-                'current_stage' => 'Import PID selesai',
+                'current_stage' => $byIhld ? 'Import ID IHLD selesai' : 'Import PID selesai',
                 'progress' => 100,
                 'processed_rows' => $totalRows,
                 'valid_rows' => $counters['valid_rows'],
@@ -347,6 +360,88 @@ class PidImportService
 
             throw $e;
         }
+    }
+
+    private function persistIhldChunk(array $rows, ImportProcess $import): array
+    {
+        return DB::transaction(function () use ($rows, $import): array {
+            // Serialize only IHLD writes for this customer so conflicting imports
+            // share the indexed lookup and the unique database constraint.
+            DB::table('customers')->where('id_customer', $import->customer_id)->lockForUpdate()->firstOrFail();
+            $ids = array_column($rows, 'id_ihld');
+            $registered = Pt3Preparation::whereIn('ihld_key', $ids)->pluck('ihld_key')->flip();
+            $legacy = Lop::query()->join('projects as p', 'p.id_project', '=', 'lops.project_id')
+                ->where('p.customer_id', $import->customer_id)
+                ->whereIn('lops.id_ihld', $ids)->pluck('lops.id_ihld')
+                ->map(fn ($id) => Pt3Preparation::districtKey($id))->flip();
+            $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
+            $registrations = [];
+            $errors = [];
+            $now = now();
+
+            foreach ($rows as $row) {
+                $id = $row['id_ihld'];
+                if ($registered->has($id)) {
+                    $counters['unchanged']++;
+                    continue;
+                }
+                if ($legacy->has($id)) {
+                    $counters['skipped']++;
+                    $counters['invalid_rows']++;
+                    $counters['valid_rows']--;
+                    $errors[] = [
+                        'import_process_id' => $import->getKey(),
+                        'row_number' => $row['row'],
+                        'id_ihld' => $id,
+                        'nama_lop' => $row['nama_lop'],
+                        'error_code' => 'ihld_already_in_legacy',
+                        'message' => 'ID IHLD sudah dipakai oleh LOP lama. Periksa data existing sebelum memindahkannya ke alur baru.',
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                    continue;
+                }
+
+                $project = Project::create($this->newRegularProjectPayload($row, (int) $import->customer_id));
+                $lop = Lop::create($this->nonBlankPayload([
+                    'project_id' => $project->getKey(),
+                    'id_ihld' => $id,
+                    'lop_name' => $row['nama_lop'],
+                    'program_sap' => $row['program'],
+                    'branch' => $row['branch'],
+                    'sto' => $row['sto'],
+                    'mitra_name' => $row['mitra_name'],
+                    'tematik' => $row['tematik'],
+                    'batch' => $row['batch'],
+                    'start_tgl' => $row['start_tgl'],
+                    'no_sp' => $row['no_sp'],
+                    'tgl_sp' => $row['tgl_sp'],
+                    'tgl_toc' => $row['tgl_toc'],
+                    'status_progress' => 'inisiasi',
+                    'mapping_status' => 'auto_matched',
+                ]));
+                $registrations[] = [
+                    'lop_id' => $lop->getKey(),
+                    'project_id' => $project->getKey(),
+                    'ihld_key' => $id,
+                    'district' => $row['branch'],
+                    'prepared_by' => $import->uploaded_by,
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+                $counters['project_created']++;
+                $counters['lop_created']++;
+            }
+
+            foreach (array_chunk($registrations, 100) as $chunk) {
+                Pt3Preparation::insert($chunk);
+            }
+            foreach (array_chunk($errors, 100) as $chunk) {
+                ImportProcessError::insert($chunk);
+            }
+
+            return $counters;
+        }, 3);
     }
 
     private function persistChunk(
@@ -655,7 +750,8 @@ class PidImportService
         int $rowNumber,
         bool $isPt2,
         bool $relaxedRequiredFields,
-        array &$seenKeys
+        array &$seenKeys,
+        bool $byIhld = false
     ): array {
         $pid = $this->cleanValue($data['pid'] ?? null);
         $pidSap = $this->cleanValue($data['pid_sap'] ?? null);
@@ -668,7 +764,22 @@ class PidImportService
         $errors = [];
         $errorCode = 'invalid_data';
 
-        if ($isPt2) {
+        if ($byIhld) {
+            $idIhld = mb_strtoupper((string) $idIhld);
+            $branch = Pt3Preparation::districtKey($branch);
+            $pid = $pidSap = null;
+            $data['program'] = $this->normalizeProgram(mb_strtoupper($this->cleanValue($data['program'] ?? null) ?? 'OSP'), false);
+            if (! in_array($data['program'], ['OSP', 'NODE B', 'HEM', 'OLO'], true)) {
+                $errors[] = 'Program harus OSP, NODE B, HEM, atau OLO.';
+                $errorCode = 'invalid_ihld_data';
+            }
+            foreach (['ID IHLD' => [$idIhld, 100], 'Nama LOP' => [$namaLop, 255], 'Branch/District' => [$branch, 100]] as $label => [$value, $max]) {
+                if ($value === null || $value === '' || mb_strlen($value) > $max) {
+                    $errors[] = "{$label} wajib diisi dan maksimal {$max} karakter.";
+                    $errorCode = 'invalid_ihld_data';
+                }
+            }
+        } elseif ($isPt2) {
             if (!$pidSap) {
                 $errors[] = 'PID SAP wajib diisi';
                 $errorCode = 'missing_required_field';
@@ -714,11 +825,13 @@ class PidImportService
             }
         }
 
-        if ($pidSap) {
+        if ($byIhld || $pidSap) {
             // Regular: 1 PID = 1 LOP. PT2: 1 PID boleh banyak LOP, unik per IHLD.
-            $trackerKey = $isPt2
-                ? $this->key($pidSap) . '|ihld|' . $this->key($idIhld)
-                : $this->key($pidSap);
+            $trackerKey = match (true) {
+                $byIhld => $idIhld,
+                $isPt2 => $this->key($pidSap) . '|ihld|' . $this->key($idIhld),
+                default => $this->key($pidSap),
+            };
 
             if (isset($seenKeys[$trackerKey])) {
                 $errors[] = 'Duplikat di file pada row ' . $seenKeys[$trackerKey];
@@ -795,7 +908,7 @@ class PidImportService
                 'nama_lop' => $namaLop,
                 'id_ihld' => $idIhld,
                 'program' => $this->normalizeProgram(
-                    $this->cleanValue($data['program'] ?? null),
+                    $this->cleanValue($data['program'] ?? null) ?? ($byIhld ? 'OSP' : null),
                     $isPt2
                 ),
                 'branch' => $branch,
@@ -896,14 +1009,15 @@ class PidImportService
             'updated_count' => $counters['project_updated'] + $counters['lop_updated'],
             'unchanged_count' => $counters['unchanged'],
             'skipped_count' => $counters['skipped'],
-            'summary' => [
+            'summary' => array_filter([
+                'options' => data_get($import->summary, 'options'),
                 'project_created' => $counters['project_created'],
                 'project_updated' => $counters['project_updated'],
                 'lop_created' => $counters['lop_created'],
                 'lop_updated' => $counters['lop_updated'],
                 'unchanged' => $counters['unchanged'],
                 'skipped' => $counters['skipped'],
-            ],
+            ], static fn ($value) => $value !== null),
         ]);
     }
 

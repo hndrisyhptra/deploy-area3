@@ -1,0 +1,144 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\ProjectActivityLog;
+use App\Models\Pt3Preparation;
+use App\Models\User;
+use App\Services\Pt3PreparationWorkflow;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\Rule;
+
+class Pt3PreparationController extends Controller
+{
+    public function __construct(private Pt3PreparationWorkflow $workflow) {}
+
+    public function index(Request $request)
+    {
+        $reviewer = $request->user()->role === 'waspang_tif';
+        $osp = $request->routeIs('pt3.preparation.osp');
+        $statuses = $reviewer ? ['pending', 'verified', 'assigned'] : array_keys(Pt3Preparation::STATUSES);
+        $validated = $request->validate([
+            'search' => 'nullable|string|max:100',
+            'status' => ['nullable', Rule::in($statuses)],
+        ]);
+        $search = trim($validated['search'] ?? '');
+        $status = $validated['status'] ?? ($reviewer ? 'pending' : null);
+
+        $preparations = Pt3Preparation::query()
+            ->when($reviewer, fn ($query) => $query->forDistrict($request->user())->whereIn('review_status', $statuses))
+            ->when($status, fn ($query) => $query->where('review_status', $status))
+            ->when($osp, fn ($query) => $query->whereHas('lop', fn ($lop) => $lop->where('program_sap', 'OSP')))
+            ->when($search !== '', function ($query) use ($search) {
+                $query->where(function ($query) use ($search) {
+                    $query->where('ihld_key', 'like', Pt3Preparation::districtKey($search).'%')
+                        ->orWhereHas('lop', fn ($lop) => $lop->where('lop_name', 'like', "%{$search}%"));
+                });
+            })
+            ->with(['lop' => fn ($lop) => $lop
+                ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'package_id', 'program_sap'])
+                ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->whereNotNull('quantity_plan')])])
+            ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])
+            ->latest('id')->simplePaginate(20)->withQueryString();
+
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search'));
+    }
+
+    public function importIndex()
+    {
+        return redirect()->route('admin.import.pid', ['project_type' => 'internal']);
+    }
+
+    public function show(Request $request, int $lop)
+    {
+        $preparation = $this->find($request, $lop);
+        $preparation->load(['lop.package', 'lop.project:id_project,kml_file', 'mitra:id_user,name']);
+        $boqReady = $preparation->lop->package_id
+            && $preparation->lop->boqItems()->whereNotNull('quantity_plan')->exists();
+        $documents = $preparation->documents()->latest('id')->simplePaginate(15)->withQueryString();
+        $categories = $preparation->documents()->distinct()->pluck('category');
+        $history = ProjectActivityLog::query()->where('lop_id', $lop)
+            ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned', 'pt3_mitra_assigned'])
+            ->latest('id_project_activity')->limit(10)
+            ->get(['id_project_activity', 'title', 'description', 'created_at']);
+        $mitraOptions = $request->user()->role === 'waspang_tif' && $preparation->review_status === 'verified'
+            ? User::roleCode('waspang')->where('status', 'active')->select(['id_user', 'name', 'branch'])->orderBy('name')->get()
+            : collect();
+
+        return view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions'));
+    }
+
+    public function upload(Request $request, int $lop)
+    {
+        $data = $request->validate([
+            'category' => ['required', Rule::in(array_keys(Pt3Preparation::DOCUMENTS))],
+            'file' => 'required|file|mimes:pdf,doc,docx,xls,xlsx,jpg,jpeg,png|max:20480',
+        ]);
+        $this->workflow->upload($this->find($request, $lop), $request->user(), $data['category'], $data['file']);
+
+        return back()->with('success', 'Berkas tersimpan. Periksa status pengajuan di halaman ini.');
+    }
+
+    public function submit(Request $request, int $lop)
+    {
+        $this->workflow->submit($this->find($request, $lop), $request->user());
+
+        return back()->with('success', 'Pengajuan masuk ke Inbox Waspang TIF sesuai district.');
+    }
+
+    public function review(Request $request, int $lop)
+    {
+        $data = $request->validate([
+            'decision' => 'required|in:approve,return',
+            'note' => 'required_if:decision,return|nullable|string|max:3000',
+        ]);
+        $approved = $data['decision'] === 'approve';
+        $this->workflow->review($this->find($request, $lop), $request->user(), $approved, $data['note'] ?? null);
+
+        return back()->with('success', $approved ? 'Go Deploy disetujui. Pilih Mitra untuk membuka Material Delivery.' : 'Pengajuan dikembalikan ke Admin TIF.');
+    }
+
+    public function assign(Request $request, int $lop)
+    {
+        $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
+        $this->workflow->assign($this->find($request, $lop), $request->user(), (int) $data['mitra_id']);
+
+        return back()->with('success', 'Mitra sudah ditugaskan dan Material Delivery terbuka.');
+    }
+
+    public function download(Request $request, int $lop, int $document)
+    {
+        $preparation = $this->find($request, $lop);
+        $file = $preparation->documents()->findOrFail($document, ['id', 'path', 'original_name']);
+        abort_unless(Storage::disk('local')->exists($file->path), 404);
+
+        return Storage::disk('local')->download($file->path, $file->original_name);
+    }
+
+    public function template()
+    {
+        return response()->streamDownload(function () {
+            $stream = fopen('php://output', 'w');
+            fputcsv($stream, ['id_ihld', 'nama_lop', 'branch', 'sto', 'program', 'start_tgl'], escape: '');
+            fclose($stream);
+        }, 'template-id-ihld-pt3.csv', ['Content-Type' => 'text/csv']);
+    }
+
+    public function uploadKml(Request $request, int $lop, ProjectController $projects)
+    {
+        $preparation = $this->find($request, $lop);
+        $this->workflow->assertSingleLopProject($preparation);
+
+        return $projects->uploadKml($request, $preparation->project_id, $preparation->lop_id);
+    }
+
+    private function find(Request $request, int $lop): Pt3Preparation
+    {
+        return Pt3Preparation::where('lop_id', $lop)
+            ->when($request->user()->role === 'waspang_tif', fn ($query) => $query
+                ->forDistrict($request->user())->whereIn('review_status', ['pending', 'verified', 'assigned']))
+            ->firstOrFail();
+    }
+}

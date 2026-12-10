@@ -14,6 +14,7 @@ class Evidence extends Model
 
     protected $fillable = [
         'project_id',
+        'lop_id',
         'boq_item_id',
         'lop_kronologi_id',
         'uploaded_by',

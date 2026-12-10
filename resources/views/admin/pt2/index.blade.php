@@ -9,7 +9,7 @@
         <p class="text-sm text-emerald-600 font-semibold mt-1">Modul Khusus Konstruksi PT 2 (1 PID Banyak LOP)</p>
     </div>
     <div class="flex gap-2">
-        <a href="{{ route('admin.import.pid') }}" class="h-10 px-4 inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
+        <a href="{{ route('admin.import.pid', ['project_type' => 'pt2']) }}" class="h-10 px-4 inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
             + Import PT 2
         </a>
     </div>

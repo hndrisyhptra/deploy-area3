@@ -39,19 +39,43 @@ use Throwable;
 
 class ImportController extends Controller
 {
-    public function pidIndex()
+    private function importCategories(Request $request): array
     {
-        // Master customer untuk dropdown Exbis. Query disiapkan controller, bukan Blade.
-        $customers = Customer::query()
-            ->where('id_customer', '!=', 1)
-            ->active()
-            ->orderBy('customer_name')
-            ->get();
+        $role = $request->user()->role;
+        $categories = [];
+        if (in_array($role, ['admin_tif', 'superadmin'], true)
+            && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            $categories['internal'] = 'PT3';
+        }
+        if ($role !== 'admin_tif') {
+            $categories['pt2'] = 'PT2';
+        }
 
-        // 5 upload PID terbaru dari SEMUA user.
-        $importProcesses = ImportProcess::query()
+        return $categories;
+    }
+
+    private function scopedProjectImports(Request $request, array $categories): \Illuminate\Database\Eloquent\Builder
+    {
+        return ImportProcess::where('import_type', ImportProcess::TYPE_PID)
+            ->whereIn('project_type', array_keys($categories))
+            ->where(fn ($query) => $query->where('project_type', 'pt2')
+                ->orWhere(fn ($ihld) => $ihld->where('project_type', 'internal')
+                    ->where('summary->options->identity', 'ihld')
+                    ->where('uploaded_by', $request->user()->getKey())));
+    }
+
+    public function pidIndex(Request $request)
+    {
+        $categories = $this->importCategories($request);
+        abort_if($categories === [], 503, 'Migration Preparation PT3 belum tersedia.');
+        $requestedCategory = $request->old('project_type', $request->query('project_type'));
+        $selectedCategory = is_string($requestedCategory) && isset($categories[$requestedCategory])
+            ? $requestedCategory
+            : array_key_first($categories);
+        $pidImports = $this->scopedProjectImports($request, $categories);
+
+        $importProcesses = (clone $pidImports)
             ->with('uploader')
-            ->where('import_type', ImportProcess::TYPE_PID)
             ->latest('id_import')
             ->limit(5)
             ->get();
@@ -59,47 +83,39 @@ class ImportController extends Controller
         $lastProcess = $importProcesses->first();
 
         // Queue health portable untuk driver database maupun redis.
-        $queuedCount = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_PID)
-            ->where('status', ImportProcess::STATUS_QUEUED)
-            ->count();
-
-        $processingCount = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_PID)
-            ->where('status', ImportProcess::STATUS_PROCESSING)
-            ->count();
-
-        $oldestQueued = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_PID)
-            ->where('status', ImportProcess::STATUS_QUEUED)
-            ->oldest('created_at')
-            ->first(['id_import', 'created_at']);
-
-        $queuedTooLong = $oldestQueued?->created_at?->lt(now()->subMinutes(5)) ?? false;
+        $queue = (clone $pidImports)
+            ->whereIn('status', [ImportProcess::STATUS_QUEUED, ImportProcess::STATUS_PROCESSING])
+            ->selectRaw('COUNT(CASE WHEN status = ? THEN 1 END) AS queued_count', [ImportProcess::STATUS_QUEUED])
+            ->selectRaw('COUNT(CASE WHEN status = ? THEN 1 END) AS processing_count', [ImportProcess::STATUS_PROCESSING])
+            ->selectRaw('MIN(CASE WHEN status = ? THEN created_at END) AS oldest_queued', [ImportProcess::STATUS_QUEUED])
+            ->first();
+        $queuedCount = (int) $queue->queued_count;
+        $processingCount = (int) $queue->processing_count;
+        $queuedTooLong = $queue->oldest_queued && \Illuminate\Support\Carbon::parse($queue->oldest_queued)->lt(now()->subMinutes(5));
 
         if ($processingCount > 0) {
             $queueHealth = [
                 'state' => 'processing',
                 'label' => 'Memproses',
-                'description' => 'Background worker sedang memproses import PID.',
+                'description' => 'Background worker sedang memproses impor.',
             ];
         } elseif ($queuedCount > 0 && $queuedTooLong) {
             $queueHealth = [
                 'state' => 'warning',
                 'label' => 'Perlu Dicek',
-                'description' => 'Ada import PID menunggu lebih dari 5 menit. Periksa queue worker.',
+                'description' => 'Ada file yang menunggu lebih dari 5 menit. Periksa queue worker.',
             ];
         } elseif ($queuedCount > 0) {
             $queueHealth = [
                 'state' => 'waiting',
                 'label' => 'Menunggu',
-                'description' => 'Import PID sudah masuk antrean dan menunggu worker.',
+                'description' => 'File sudah masuk antrean dan menunggu worker.',
             ];
         } else {
             $queueHealth = [
                 'state' => 'normal',
                 'label' => 'Normal',
-                'description' => 'Tidak ada antrean PID yang tertahan.',
+                'description' => 'Antrean impor siap menerima file.',
             ];
         }
 
@@ -108,7 +124,8 @@ class ImportController extends Controller
         $queueHealth['driver'] = config('queue.default');
 
         return view('admin.import.pid', compact(
-            'customers',
+            'categories',
+            'selectedCategory',
             'importProcesses',
             'lastProcess',
             'queueHealth'
@@ -118,6 +135,13 @@ class ImportController extends Controller
 
     public function importPid(Request $request)
     {
+        if ($request->routeIs('pt3.preparation.import')) {
+            $request->merge(['project_type' => 'internal']);
+        } elseif ($request->routeIs('admin.import.pt2.upload')) {
+            $request->merge(['project_type' => 'pt2']);
+        }
+
+        $categories = $this->importCategories($request);
         $validated = $request->validate([
             'file' => [
                 'required',
@@ -127,31 +151,12 @@ class ImportController extends Controller
             ],
             'project_type' => [
                 'required',
-                'in:internal,external,pt2',
-            ],
-            'customer_id' => [
-                'nullable',
-                'integer',
-                'exists:customers,id_customer',
+                \Illuminate\Validation\Rule::in(array_keys($categories)),
             ],
         ]);
 
         $projectType = $validated['project_type'];
-
-        // Internal dan PT2 selalu customer internal = 1.
-        if (in_array($projectType, ['internal', 'pt2'], true)) {
-            $customerId = 1;
-        } else {
-            $customerId = isset($validated['customer_id'])
-                ? (int) $validated['customer_id']
-                : null;
-
-            if (!$customerId || $customerId === 1) {
-                throw ValidationException::withMessages([
-                    'customer_id' => 'Customer Exbis wajib dipilih.',
-                ]);
-            }
-        }
+        $byIhld = $projectType === 'internal';
 
         $file = $request->file('file');
         $originalFileName = $file->getClientOriginalName();
@@ -169,7 +174,7 @@ class ImportController extends Controller
                 'uuid' => (string) Str::uuid(),
                 'import_type' => ImportProcess::TYPE_PID,
                 'project_type' => $projectType,
-                'customer_id' => $customerId,
+                'customer_id' => 1,
                 'original_file_name' => $originalFileName,
                 'stored_file_path' => $storedPath,
                 'disk' => 'local',
@@ -184,7 +189,7 @@ class ImportController extends Controller
                 'updated_count' => 0,
                 'unchanged_count' => 0,
                 'skipped_count' => 0,
-                'summary' => [],
+                'summary' => $byIhld ? ['options' => ['identity' => 'ihld']] : [],
                 'uploaded_by' => $currentUserId,
             ]);
 
@@ -193,6 +198,7 @@ class ImportController extends Controller
             return redirect()
                 ->route('admin.import.pid', [
                     'import_uuid' => $import->uuid,
+                    'project_type' => $projectType,
                 ])
                 ->with(
                     'success',
@@ -219,17 +225,19 @@ class ImportController extends Controller
     }
 
 
+    private function pidImportRecordQuery(string $uuid): \Illuminate\Database\Eloquent\Builder
+    {
+        $request = request();
+
+        return $this->scopedProjectImports($request, $this->importCategories($request))
+            ->where('uuid', $uuid)
+            ->when($request->routeIs('pt3.preparation.import.*'), fn ($query) => $query->where('project_type', 'internal'));
+    }
+
     public function importPidStatus(string $uuid)
     {
-        /*
-        * Tidak dibatasi berdasarkan uploaded_by.
-        * Authorization mengikuti middleware/permission pada group route Admin Import PID.
-        * Dengan demikian admin dapat membuka 5 history upload terakhir dari semua user.
-        */
-        $import = ImportProcess::query()
+        $import = $this->pidImportRecordQuery($uuid)
             ->with('uploader')
-            ->where('uuid', $uuid)
-            ->where('import_type', ImportProcess::TYPE_PID)
             ->firstOrFail();
 
         $errors = [];
@@ -315,14 +323,7 @@ class ImportController extends Controller
 
     public function downloadPidImportErrors(string $uuid)
     {
-        /*
-        * Authorization mengikuti middleware/permission Admin Import PID yang sama.
-        * Karena history bersifat global, admin dapat download error upload user lain.
-        */
-        $import = ImportProcess::query()
-            ->where('uuid', $uuid)
-            ->where('import_type', ImportProcess::TYPE_PID)
-            ->firstOrFail();
+        $import = $this->pidImportRecordQuery($uuid)->firstOrFail();
 
         if ((int) $import->invalid_rows <= 0) {
             abort(404, 'Import ini tidak memiliki row invalid.');
@@ -375,6 +376,7 @@ class ImportController extends Controller
 
     public function dataPid(\Illuminate\Http\Request $request)
     {
+        $pt3UsesIhld = app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
         $regions = $this->pidRegions();
         $dataType = $request->input('type', 'regular');
 
@@ -623,6 +625,7 @@ class ImportController extends Controller
         }
 
         return view('admin.import.data-pid', compact(
+            'pt3UsesIhld',
             'dataType',
             'regions',
             'programs',
@@ -847,6 +850,7 @@ class ImportController extends Controller
 
 public function updatePid(\Illuminate\Http\Request $request, \App\Models\Project $project)
 {
+    $this->authorizeLegacyPid($project);
     /* Hanya Regular. PT2 LOP diedit di workflow PT2/LOP, bukan parent project. */
     if (! $request->filled('status_progress') && $request->filled('status_project')) {
         $legacyMap = [
@@ -938,6 +942,7 @@ public function updatePid(\Illuminate\Http\Request $request, \App\Models\Project
 
 public function destroyPid(\App\Models\Project $project)
 {
+    $this->authorizeLegacyPid($project);
     $hasEvidence = \App\Models\Evidence::where('project_id', $project->id_project)->exists();
 
     if ($hasEvidence) {
@@ -1217,8 +1222,10 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
     public function boqIndex()
     {
+        $internalOnly = auth()->user()->role === 'admin_tif';
         $customers = Customer::query()
             ->active()
+            ->when($internalOnly, fn ($query) => $query->where('id_customer', 1))
             ->orderBy('customer_name')
             ->get([
                 'id_customer',
@@ -1226,6 +1233,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             ]);
 
         $packages = PackageModel::query()
+            ->when($internalOnly, fn ($query) => $query->where('customer_id', 1))
             ->orderBy('package_name')
             ->get([
                 'id_package',
@@ -1238,6 +1246,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         $importProcesses = ImportProcess::query()
             ->with('uploader')
             ->where('import_type', ImportProcess::TYPE_BOQ)
+            ->when($internalOnly, fn ($query) => $query->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->latest('id_import')
             ->limit(5)
             ->get();
@@ -1319,6 +1328,10 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
     public function importBoq(Request $request)
     {
+        if ($request->user()->role === 'admin_tif') {
+            abort_unless($request->input('project_type') === 'internal', 403);
+        }
+
         $validated = $request->validate([
             'file' => [
                 'required',
@@ -1493,6 +1506,8 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             ->with('uploader')
             ->where('uuid', $uuid)
             ->where('import_type', ImportProcess::TYPE_BOQ)
+            ->when(auth()->user()->role === 'admin_tif', fn ($query) => $query
+                ->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->firstOrFail();
 
         $errors = [];
@@ -1616,6 +1631,8 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         $import = ImportProcess::query()
             ->where('uuid', $uuid)
             ->where('import_type', ImportProcess::TYPE_BOQ)
+            ->when(auth()->user()->role === 'admin_tif', fn ($query) => $query
+                ->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->firstOrFail();
 
         if ((int) $import->invalid_rows <= 0) {
@@ -1702,6 +1719,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
     public function dataBoq(Request $request)
     {
+        $internalOnly = $request->user()->role === 'admin_tif';
         $search = trim((string) $request->input('search', ''));
         $package = $request->input('package');
 
@@ -1730,6 +1748,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             ->whereNotNull('program')
             ->where('program', '!=', '')
             ->whereRaw("UPPER(TRIM(program)) <> 'PT 2'")
+            ->when($internalOnly, fn ($query) => $query->where('customer_id', 1))
             ->distinct()
             ->orderBy('program')
             ->pluck('program');
@@ -1908,6 +1927,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
                 '=',
                 'l.package_id'
             )
+            ->when($internalOnly, fn ($query) => $query->where('p.customer_id', 1))
 
             ->select([
                 'l.id_lop',
@@ -2290,6 +2310,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         |--------------------------------------------------------------------------
         */
         $packages = PackageModel::query()
+            ->when($internalOnly, fn ($query) => $query->where('customer_id', 1))
             ->orderBy('package_name')
             ->get([
                 'id_package',
@@ -2340,6 +2361,14 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         );
     }
 
+    private function authorizeLegacyPid(Project $project): void
+    {
+        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            abort_if(\App\Models\Pt3Preparation::where('project_id', $project->getKey())->exists(), 403,
+                'LOP ini menggunakan Master ID IHLD.');
+        }
+    }
+
     /**
      * Export Data BOQ ke Excel, mengikuti filter yang sama dengan dataBoq()
      * (search, package, region, branch, program, status progress) - polanya
@@ -2387,6 +2416,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             ->join("{$lopTable} as l", 'l.id_lop', '=', 'bi.lop_id')
             ->join("{$designatorTable} as d", 'd.id_designator', '=', 'bi.designator_id')
             ->leftJoin("{$projectTable} as p", 'p.id_project', '=', 'l.project_id')
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1))
             ->leftJoin("{$packageTable} as pkg", 'pkg.id_package', '=', 'l.package_id')
             ->leftJoinSub(clone $currentPriceSub, 'cp', function ($join) {
                 $join->on('cp.designator_id', '=', 'bi.designator_id');
@@ -2494,15 +2524,11 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         ])->deleteFileAfterSend(true);
     }
 
-    public function downloadPidTemplate()
+    public function downloadPidTemplate(Request $request)
     {
-        // PT2: pid_sap, id_ihld, nama_lop wajib semua. PT3 (internal): minimal
-        // 2 dari 3 field (pid_sap, id_ihld, nama_lop) wajib terisi per baris.
-        // Exbis (external): pid_sap & nama_lop tetap wajib. Semua kolom lain
-        // di bawah ini opsional -- kalau dikosongkan saat upload, bisa
-        // dilengkapi belakangan lewat edit data LOP di UI. Daftar ini sudah
-        // mencakup seluruh kolom tabel `lops` (lihat ANALISA_REFACTOR_PERSIAPAN.md
-        // bagian J.1, K, & BK untuk rincian audit-nya).
+        abort_unless(isset($this->importCategories($request)['pt2']), 403);
+
+        // Kolom wajib PT2 adalah pid_sap, id_ihld, dan nama_lop.
         $headers = [
             'pid',
             'pid_sap',
@@ -2550,7 +2576,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             'PID001',
             'SAP001',
             'LOP AREA 1',
-            'OSP',
+            'PT 2',
             'kemitraan',
             'inisiasi',
             'IHLD001',
@@ -2589,7 +2615,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
             'PKG-001',
         ];
 
-        $filename = 'template_import_pid.csv';
+        $filename = 'template_import_pt2.csv';
 
         $callback = function () use ($headers, $sample) {
             $file = fopen('php://output', 'w');

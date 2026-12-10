@@ -36,7 +36,7 @@ class TelegramWebhookEventService
             'status' => 'pending',
         ]);
 
-        PushTelegramWebhookEventJob::dispatch($event->id_tele_webhook)->onQueue('webhooks');
+        PushTelegramWebhookEventJob::dispatch($event->id_tele_webhook)->onQueue('webhooks')->afterCommit();
 
         return $event;
     }

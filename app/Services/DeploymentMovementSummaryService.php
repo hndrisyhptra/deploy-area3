@@ -325,9 +325,8 @@ class DeploymentMovementSummaryService
     }
 
     /**
-     * Master staging aktif yang dipakai untuk laporan harian. DRM dikeluarkan
-     * karena sudah tidak menjadi bagian flow aktif; histori DRM dibaca sebagai
-     * Perizinan, konsisten dengan pembacaan status di Project::progressSummary().
+     * DRM Preparation berada setelah Perizinan di matrix. Sequence tahap
+     * eksekusi dipertahankan untuk kontrak stepper dan approval legacy.
      *
      * @return Collection<string, array<string, mixed>>
      */
@@ -335,9 +334,8 @@ class DeploymentMovementSummaryService
     {
         $stages = DB::table('project_stages')
             ->where('is_active', true)
-            ->where('code', '!=', 'drm')
-            ->orderByRaw('CASE WHEN sequence IS NULL THEN 1 ELSE 0 END')
-            ->orderBy('sequence')
+            ->where(fn ($query) => $query->where('code', '!=', 'drm')->orWhere('label', 'DRM'))
+            ->orderByRaw("CASE WHEN code = 'drm' THEN 9 WHEN sequence IS NULL THEN 9999 ELSE sequence * 2 END")
             ->orderBy('id')
             ->get(['code', 'label', 'phase_group', 'sequence', 'color'])
             ->mapWithKeys(fn ($stage) => [
@@ -403,7 +401,7 @@ class DeploymentMovementSummaryService
             return 'persiapan_instalasi';
         }
 
-        if ($stage === 'drm') {
+        if ($stage === 'drm' && ! in_array('drm', $validCodes, true)) {
             return 'perizinan';
         }
 
@@ -417,7 +415,7 @@ class DeploymentMovementSummaryService
             : null;
         $issueStage = $issueId ? strtolower(trim((string) $issueStages->get($issueId))) : '';
 
-        if ($issueStage === 'drm') {
+        if ($issueStage === 'drm' && ! in_array('drm', $validCodes, true)) {
             return 'perizinan';
         }
 
@@ -426,7 +424,7 @@ class DeploymentMovementSummaryService
         }
 
         $statusAfter = strtolower(trim((string) ($log->status_after ?? '')));
-        if ($statusAfter === 'drm') {
+        if ($statusAfter === 'drm' && ! in_array('drm', $validCodes, true)) {
             return 'perizinan';
         }
 
@@ -450,7 +448,7 @@ class DeploymentMovementSummaryService
         }
 
         $currentStage = strtolower(trim((string) ($log->status_progress ?? '')));
-        if ($currentStage === 'drm') {
+        if ($currentStage === 'drm' && ! in_array('drm', $validCodes, true)) {
             return 'perizinan';
         }
 

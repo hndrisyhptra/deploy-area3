@@ -631,7 +631,7 @@ class Project extends Model
         }
 
         // DRM historis ditampilkan sebagai Perizinan.
-        if ($effectiveStage?->code === 'drm') {
+        if ($effectiveStage?->code === 'drm' && $effectiveStage->label !== 'DRM') {
             $effectiveStage = ProjectStage::where('code', 'perizinan')->first() ?? $effectiveStage;
         }
 

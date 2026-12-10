@@ -89,7 +89,7 @@ class ProjectController extends Controller
             if ($stage && ($stage->is_pause_type || $stage->is_terminal) && $lop?->status_progress_before_hold) {
                 $effectiveStage = $stagesByCode->get($lop->status_progress_before_hold) ?? $stage;
             }
-            if ($effectiveStage?->code === 'drm') {
+            if ($effectiveStage?->code === 'drm' && $effectiveStage->label !== 'DRM') {
                 $effectiveStage = $stagesByCode->get('perizinan') ?? $effectiveStage;
             }
             if ($lop && ! $stage) {
@@ -184,6 +184,8 @@ class ProjectController extends Controller
             'assigned_user_id' => 'required|exists:users,id_user', // Menggunakan nama universal
         ]);
 
+        $this->ensureLegacyAssignment($request->project_id);
+
         $oldAssignment = ProjectAssignment::where('project_id', $request->project_id)->first();
         $targetUser = User::where('id_user', $request->assigned_user_id)->first();
 
@@ -271,6 +273,7 @@ class ProjectController extends Controller
 
     public function removeAssign($project)
     {
+        $this->ensureLegacyAssignment($project);
         $oldAssignment = ProjectAssignment::where('project_id', $project)->first();
 
         // Hapus Assignment
@@ -402,6 +405,7 @@ class ProjectController extends Controller
 
     public function update(Request $request, $id)
     {
+        $this->ensureLegacyAssignment($id);
         $project = Project::findOrFail($id);
 
         $request->validate([
@@ -500,6 +504,7 @@ class ProjectController extends Controller
 
     public function destroy($id)
     {
+        $this->ensureLegacyAssignment($id);
         $project = Project::findOrFail($id);
         $project->delete();
 
@@ -627,6 +632,15 @@ class ProjectController extends Controller
                     });
             });
 
+        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            $preparations = \App\Models\Pt3Preparation::select('project_id');
+            if ($request->user()?->role === 'waspang_tif') {
+                $query->whereIn('projects.id_project', $preparations->forDistrict($request->user())->where('review_status', 'assigned'));
+            } else {
+                $query->whereNotIn('projects.id_project', $preparations);
+            }
+        }
+
         // Definisi tab Approval Konstruksi:
         // - Menunggu Review: belum ada satu pun eviden yang di-approve Admin.
         // - On Progress: sudah ada minimal satu approval, tetapi belum memenuhi
@@ -751,7 +765,9 @@ class ProjectController extends Controller
             fn (Project $project) => [$project->id_project => $project->listProgressSummary()],
         );
 
-        $availableBranches = Lop::whereNotNull('branch')->distinct()->pluck('branch');
+        $availableBranches = $request->user()?->role === 'waspang_tif'
+            ? collect([\App\Models\Pt3Preparation::districtKey($request->user()->branch)])->filter()
+            : Lop::whereNotNull('branch')->distinct()->pluck('branch');
         $availablePrograms = $allowedPrograms;
 
         return view('admin.evidences.approval', compact(
@@ -1723,8 +1739,12 @@ class ProjectController extends Controller
     }
 
     // UPLOAD FILE KML
-    public function uploadKml(Request $request, $id)
+    public function uploadKml(Request $request, $id, ?int $lopId = null)
     {
+        if ($lopId === null) {
+            $this->ensureLegacyAssignment($id);
+        }
+
         $request->validate([
             'kml_file' => 'required|file|mimes:kml,xml|max:5120',
         ]);
@@ -1777,6 +1797,7 @@ class ProjectController extends Controller
         if ($previousKmlPath && $previousKmlPath !== $path && Storage::disk('public')->exists($previousKmlPath)) {
             ProjectActivityService::log([
                 'project_id' => $project->id_project,
+                'lop_id' => $lopId,
                 'activity_type' => 'survey_admin_kml_archived',
                 'title' => 'Desain KML Admin Diarsipkan',
                 'description' => 'Versi KML Admin sebelumnya disimpan sebagai histori Survey.',
@@ -1787,6 +1808,7 @@ class ProjectController extends Controller
 
         ProjectActivityService::log([
             'project_id' => $project->id_project,
+            'lop_id' => $lopId,
             'activity_type' => 'survey_admin_kml_uploaded',
             'title' => 'Desain KML Admin Diunggah',
             'description' => 'Admin mengunggah desain KML untuk referensi Survey.',
@@ -1795,6 +1817,14 @@ class ProjectController extends Controller
         ]);
 
         return back()->with('success', 'File KML berhasil diupload dan koordinat jangkar berhasil diekstrak.');
+    }
+
+    private function ensureLegacyAssignment($projectId): void
+    {
+        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            abort_if(\App\Models\Pt3Preparation::where('project_id', $projectId)->exists(), 403,
+                'Assignment LOP ini dilakukan melalui verifikasi Go Deploy.');
+        }
     }
 
     public function viewKml($id)

@@ -24,6 +24,9 @@ class User extends Authenticatable
         'password',
         'role',
         'role_id',
+        'area_id',
+        'branch',
+        'region',
         'status'
     ];
 

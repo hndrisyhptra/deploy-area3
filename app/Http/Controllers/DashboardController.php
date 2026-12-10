@@ -26,6 +26,10 @@ class DashboardController extends Controller
         $user = auth()->user();
         $role = $user?->role;
 
+        if (in_array($role, ['admin_tif', 'waspang_tif'], true)) {
+            return redirect()->route('pt3.preparation.index');
+        }
+
         // Isolasi role
         if ($role === 'waspang') {
             return redirect()->route('waspang.dashboard');
@@ -418,7 +422,7 @@ class DashboardController extends Controller
                 $stage = $stagesByCode->get($lop->status_progress_before_hold) ?? $stage;
             }
 
-            if ($stage?->code === 'drm') {
+            if ($stage?->code === 'drm' && $stage->label !== 'DRM') {
                 $stage = $stagesByCode->get('perizinan') ?? $stage;
             }
 

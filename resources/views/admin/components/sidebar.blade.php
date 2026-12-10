@@ -9,7 +9,7 @@
                     DOMPIS <span class="text-blue-600">Cons</span>
                 </h1>
                 <p class="text-xs text-gray-500">
-                    Admin Project
+                    {{ match(auth()->user()->role) { 'admin_tif' => 'Admin TIF', 'waspang_tif' => 'Waspang TIF', default => 'Admin Project' } }}
                 </p>
             </div>
         </div>
@@ -21,6 +21,9 @@
             Main Menu
         </p>
 
+        @if(in_array(auth()->user()->role, ['admin_tif', 'waspang_tif'], true))
+            @include('admin.preparation.navigation')
+        @else
         <a href="{{ route('dashboard') }}"
         class="relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition
         {{ request()->routeIs('dashboard') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
@@ -470,7 +473,7 @@
                 {{ request()->routeIs('admin.import.pid*') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
                    <span class="flex items-center gap-2">
                         <span class="w-2 h-2 rounded-lg bg-blue-500"></span>
-                       Bulk Import PID
+                       Bulk Import Project
                     </span>
                 </a>
 
@@ -500,6 +503,7 @@
 
         @php
             $masterDataOpen = request()->routeIs('admin.data-pid*')
+                || request()->routeIs('pt3.preparation.index', 'pt3.preparation.show')
                 || request()->routeIs('admin.data-boq*');
         @endphp
 
@@ -550,13 +554,23 @@
                 x-transition
                 class="mt-1 ml-5 pl-3 border-l border-gray-200 dark:border-gray-700 space-y-1">
 
+                @if($pt3IhldEnabled && auth()->user()->role === 'superadmin')
+                    <a href="{{ route('pt3.preparation.index') }}"
+                       class="block px-3 py-2 rounded-lg text-sm font-semibold transition {{ request()->routeIs('pt3.preparation.index', 'pt3.preparation.show') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
+                        <span class="flex items-center gap-2">
+                            <span class="w-2 h-2 rounded-lg bg-blue-500 shrink-0"></span>
+                            Master ID IHLD
+                        </span>
+                    </a>
+                @endif
+
                 <a href="{{ route('admin.data-pid') }}"
                 class="block px-3 py-2 rounded-lg text-sm font-semibold transition
                 {{ request()->routeIs('admin.data-pid*') ? 'bg-blue-50 text-blue-700 dark:bg-blue-950 dark:text-blue-300' : 'text-gray-600 dark:text-gray-400 hover:bg-gray-100 dark:hover:bg-gray-800' }}">
 
                     <span class="flex items-center gap-2">
                         <span class="w-2 h-2 rounded-lg bg-blue-500"></span>
-                        Data PID
+                        {{ $pt3IhldEnabled ? 'Data PID Lama' : 'Data PID' }}
                     </span>
                 </a>
 
@@ -903,6 +917,7 @@
         </a>
         @endif
 
+        @endif
     </nav>
 
     {{-- Footer Sidebar (Opsional, info role) --}}

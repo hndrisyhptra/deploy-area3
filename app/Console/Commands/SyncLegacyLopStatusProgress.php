@@ -70,6 +70,10 @@ class SyncLegacyLopStatusProgress extends Command
         $query = Lop::with(['project', 'project.assignments', 'project.evidences', 'project.boqItems'])
             ->whereNotIn('status_progress', self::SKIPPED_STATUSES);
 
+        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            $query->whereNotIn('id_lop', \App\Models\Pt3Preparation::select('lop_id'));
+        }
+
         if ($onlyProjectId) {
             $query->where('project_id', $onlyProjectId);
         }

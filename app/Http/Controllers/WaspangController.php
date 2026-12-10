@@ -2076,16 +2076,27 @@ class WaspangController extends Controller
     // WASPANG STAGE HELPER PRIVATE
     private function getAssignedProject($id)
     {
-        $userId = auth()->user()->id_user;
-
-        $isAssigned = ProjectAssignment::where('project_id', $id)
-            ->where('waspang_id', $userId)
-            ->exists();
-
-        abort_if(! $isAssigned, 403);
+        $preparation = $this->authorizeMobileAssignment($id);
 
         return Project::with(['boqItems.designatorData', 'boqItems.designatorDataByCode', 'evidences', 'lop.stage', 'lops.stage'])
-            ->findOrFail($id);
+            ->findOrFail($id)->setRelation('pt3Preparation', $preparation);
+    }
+
+    private function authorizeMobileAssignment($projectId): ?\App\Models\Pt3Preparation
+    {
+        $userId = auth()->id();
+        abort_unless(ProjectAssignment::where('project_id', $projectId)->where('waspang_id', $userId)->exists(), 403);
+
+        if (! app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            return null;
+        }
+        $preparation = \App\Models\Pt3Preparation::where('project_id', $projectId)->first();
+        if ($preparation) {
+            abort_unless($preparation->review_status === 'assigned' && (int) $preparation->mitra_id === (int) $userId, 403);
+            app(\App\Services\Pt3PreparationWorkflow::class)->assertSingleLopProject($preparation);
+        }
+
+        return $preparation;
     }
 
     // HELPER
@@ -2254,8 +2265,15 @@ class WaspangController extends Controller
         $projectFolder = $this->evidenceLopFolder($project->id_project);
         $stage = $request->stage;
         $type = $request->evidence_type;
-        $lopId = Lop::where('project_id', $project->id_project)->value('id_lop');
-        $boqItem = $request->boq_item_id ? BoqItem::find($request->boq_item_id) : null;
+        $lopId = $project->lop?->id_lop;
+        $preparation = $project->getRelation('pt3Preparation');
+        if ($preparation) {
+            abort_if(in_array($stage, ['survey', 'perizinan'], true), 403, 'Persiapan dokumen ditangani Admin TIF.');
+            abort_if($stage === 'material_delivery' && $project->lop?->status_progress !== 'material_delivery', 403);
+        }
+        $boqItem = $request->boq_item_id ? BoqItem::where('project_id', $project->id_project)
+            ->when($preparation, fn ($query) => $query->where('lop_id', $preparation->lop_id))
+            ->findOrFail($request->boq_item_id) : null;
 
         foreach ($request->file('photos') as $photo) {
 
@@ -2275,6 +2293,7 @@ class WaspangController extends Controller
 
             $evidence = Evidence::create([
                 'project_id' => $project->id_project,
+                ...($preparation ? ['lop_id' => $preparation->lop_id] : []),
                 'boq_item_id' => $request->boq_item_id,
                 'uploaded_by' => auth()->user()->id_user,
                 'stage' => $stage,
@@ -2572,6 +2591,7 @@ class WaspangController extends Controller
         ]);
 
         $evidence = Evidence::findOrFail($id);
+        $this->authorizeMobileAssignment($evidence->project_id);
         $projectFolder = $this->evidenceLopFolder($evidence->project_id);
         $stage = $evidence->stage;
         $type = $evidence->evidence_type;
@@ -2630,6 +2650,7 @@ class WaspangController extends Controller
     public function deleteEvidence($id)
     {
         $evidence = Evidence::findOrFail($id);
+        $this->authorizeMobileAssignment($evidence->project_id);
 
         // Eviden yang sudah approved tidak boleh dihapus (samakan dengan guard
         // di tampilan: @if($photo->status != 'approved')).

@@ -405,7 +405,7 @@
             normalizedCurrentStage(status, knownStageCodes) {
                 const code = String(status || '').trim().toLowerCase();
                 const aliases = {
-                    drm: 'perizinan',
+                    drm: knownStageCodes.has('drm') ? 'drm' : 'perizinan',
                     persiapan: 'persiapan_instalasi',
                 };
                 const normalized = aliases[code] || code;

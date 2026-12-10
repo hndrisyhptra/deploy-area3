@@ -2,9 +2,18 @@
 
 @section('content')
 @php
-    $activeImportUuid = request('import_uuid');
+    $activeImportUuid = is_string(request('import_uuid')) ? request('import_uuid') : null;
+    $templateLinks = [];
+    $dataLinks = [];
+    if (isset($categories['internal'])) {
+        $templateLinks['internal'] = route('pt3.preparation.template');
+        $dataLinks['internal'] = route('pt3.preparation.index');
+    }
+    if (isset($categories['pt2'])) {
+        $templateLinks['pt2'] = route('admin.import.pid.template');
+        $dataLinks['pt2'] = route('admin.data-pid', ['type' => 'pt2']);
+    }
 
-    // History PID sekarang sepenuhnya memakai import_processes.
     $historyItems = ($importProcesses ?? collect())->take(5);
     $lastHistory  = $lastProcess ?? $historyItems->first();
 
@@ -51,7 +60,7 @@
     $queueHealth = $queueHealth ?? [
         'state' => 'normal',
         'label' => 'Normal',
-        'description' => 'Tidak ada antrean PID yang tertahan.',
+        'description' => 'Antrean impor siap menerima file.',
         'queued_count' => 0,
         'processing_count' => 0,
         'driver' => config('queue.default'),
@@ -80,40 +89,41 @@
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
                 <div>
                     <p class="text-xs font-black text-blue-700 uppercase tracking-widest">Import Data</p>
-                    <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Bulk Import PID</h1>
-                    <p class="text-sm text-slate-500 mt-2 max-w-3xl">
-                        File disimpan terlebih dahulu lalu diproses oleh background worker. PT 3 & Exbis menggunakan 1 PID = 1 LOP, sedangkan PT 2 mendukung 1 PID dengan banyak LOP berdasarkan ID IHLD. Khusus PT 3, minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP) wajib terisi per baris.
-                    </p>
+                    <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Bulk Import Project</h1>
                 </div>
 
                 <div class="flex flex-col sm:flex-row gap-3">
-                    <a href="{{ route('admin.import.pid.template') }}"
+                    <a id="projectImportTemplate" href="{{ $templateLinks[$selectedCategory] }}"
                        class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 text-sm font-black hover:bg-slate-200 dark:hover:bg-slate-700 transition">
-                        Download Template
+                        Unduh Template {{ $categories[$selectedCategory] }}
                     </a>
 
-                    <a href="{{ route('admin.data-pid') }}"
+                    <a id="projectImportData" href="{{ $dataLinks[$selectedCategory] }}"
                        class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-blue-700 text-white text-sm font-black hover:bg-blue-800 shadow-lg shadow-blue-700/20 transition">
-                        Data PID
+                        {{ $selectedCategory === 'internal' ? 'Master ID IHLD' : 'Data PT2' }}
                     </a>
                 </div>
             </div>
 
             <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
+                @if(isset($categories['internal']))
                 <div class="rounded-lg bg-gray-100 border border-black-100 p-5">
                     <p class="text-xs text-black-700 font-bold uppercase">Program PT 3</p>
-                    <p class="text-lg font-black text-black-800 mt-1">1 PID = 1 LOP</p>
-                    <p class="text-xs text-black-600 mt-1">PID yang sama di satu file dianggap duplikat.</p>
+                    <p class="text-lg font-black text-black-800 mt-1">1 ID IHLD = 1 LOP</p>
+                    <p class="text-xs text-black-600 mt-1">ID IHLD yang sama di satu file dianggap duplikat.</p>
                 </div>
+                @endif
 
+                @if(isset($categories['pt2']))
                 <div class="rounded-lg bg-gray-100 border border-black-100 p-5">
                     <p class="text-xs text-black-700 font-bold uppercase">Program PT 2</p>
                     <p class="text-lg font-black text-black-800 mt-1">1 PID = Banyak LOP</p>
                     <p class="text-xs text-black-600 mt-1">LOP dibedakan oleh kombinasi PID SAP + ID IHLD.</p>
                 </div>
+                @endif
 
                 @if($lastHistory?->uuid)
-                    <a href="{{ route('admin.import.pid', ['import_uuid' => $lastHistory->uuid]) }}"
+                    <a href="{{ route('admin.import.pid', ['import_uuid' => $lastHistory->uuid, 'project_type' => $lastHistory->project_type]) }}"
                        class="group rounded-lg bg-gray-100 border border-black-100 p-5 hover:border-amber-300 hover:shadow-sm transition">
                 @else
                     <div class="rounded-lg bg-amber-50 border border-amber-100 p-5">
@@ -139,7 +149,7 @@
                         </div>
 
                         <div class="flex flex-wrap items-center gap-x-2 gap-y-1 text-[10px] text-amber-700 mt-2">
-                            <span>{{ strtoupper($lastHistory?->project_type ?? '-') }}</span>
+                            <span>{{ $categories[$lastHistory?->project_type ?? ''] ?? '-' }}</span>
                             <span>•</span>
                             <span>{{ number_format($lastHistory?->total_rows ?? 0) }} row</span>
                             <span>•</span>
@@ -187,7 +197,7 @@
             <div class="flex flex-col md:flex-row md:items-start md:justify-between gap-4">
                 <div>
                     <div class="flex items-center gap-3 flex-wrap">
-                        <h2 class="text-lg font-black text-slate-900 dark:text-white">Status Import PID</h2>
+                        <h2 class="text-lg font-black text-slate-900 dark:text-white">Status Import Project</h2>
                         <span id="progressStatusBadge"
                               class="px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[10px] font-black uppercase">
                             MEMUAT
@@ -240,9 +250,9 @@
                     </div>
 
                     <div class="flex flex-wrap gap-2 shrink-0">
-                        <a href="{{ route('admin.data-pid') }}"
+                        <a id="completedImportData" href="{{ $dataLinks[$selectedCategory] }}"
                            class="inline-flex items-center justify-center px-4 py-2 rounded-lg bg-blue-700 hover:bg-blue-800 text-white text-xs font-black transition">
-                            Lihat Data PID
+                            Lihat Data Hasil Impor
                         </a>
 
                         <a id="downloadErrorButton"
@@ -318,7 +328,7 @@
             {{-- MAIN UPLOAD --}}
             <div class="xl:col-span-8">
                 <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 md:p-6 shadow-sm">
-                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Upload File PID</h2>
+                    <h2 class="text-lg font-black text-slate-900 dark:text-white">Upload File Project</h2>
                     <p class="text-sm text-slate-500 mt-1">
                         File hanya dikirim melalui request web. Parsing, validasi, dan penyimpanan data dilakukan oleh background worker.
                     </p>
@@ -332,70 +342,28 @@
 
                         <label for="file"
                                class="flex flex-col items-center justify-center min-h-[180px] rounded-[0.5rem] border-2 border-dashed border-blue-200 dark:border-slate-700 bg-blue-50/50 dark:bg-slate-950 cursor-pointer hover:bg-blue-50 dark:hover:bg-slate-800 transition">
-                            <p class="text-base font-black text-slate-900 dark:text-white">Klik untuk pilih file PID</p>
+                            <p class="text-base font-black text-slate-900 dark:text-white">Klik untuk pilih file</p>
                             <p id="fileName" class="text-sm text-slate-500 mt-1">Belum ada file dipilih</p>
                             <p id="fileMeta" class="text-[11px] text-slate-400 mt-1">Maksimal 100 MB</p>
                             <p class="text-xs text-slate-400 mt-3">Support: .xlsx, .xls, .csv</p>
                             <input id="file" type="file" name="file" accept=".xlsx,.xls,.csv" required class="hidden" onchange="showSelectedFile(this)">
                         </label>
 
-                        {{-- PROJECT TYPE --}}
-                        <div>
-                            <label class="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">
-                                Kategori Project <span class="text-red-500">*</span>
-                            </label>
 
-                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 cursor-pointer">
-                                    <input type="radio" name="project_type" value="internal"
-                                           {{ old('project_type', 'internal') === 'internal' ? 'checked' : '' }}
-                                           onchange="toggleProjectType()">
-                                    <span class="text-sm font-bold text-slate-700 dark:text-slate-200">PT 3</span>
-                                </label>
-
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 cursor-pointer">
-                                    <input type="radio" name="project_type" value="external"
-                                           {{ old('project_type') === 'external' ? 'checked' : '' }}
-                                           onchange="toggleProjectType()">
-                                    <span class="text-sm font-bold text-slate-700 dark:text-slate-200">Exbis</span>
-                                </label>
-
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 cursor-pointer">
-                                    <input type="radio" name="project_type" value="pt2"
-                                           {{ old('project_type') === 'pt2' ? 'checked' : '' }}
-                                           onchange="toggleProjectType()">
-                                    <span class="text-sm font-bold text-slate-700">Program PT 2</span>
-                                </label>
-                            </div>
-                        </div>
-
-                        {{-- CUSTOMER EXTERNAL --}}
-                        <div id="external_customer_wrapper" class="hidden">
-                            <label class="block text-sm font-semibold text-slate-700 dark:text-slate-300 mb-2">Customer Exbis</label>
-                            <input type="hidden" name="customer_id" id="hidden_customer_id" value="{{ old('customer_id', 1) }}">
-
-                            <select id="customer_id_select"
-                                    onchange="document.getElementById('hidden_customer_id').value = this.value"
-                                    class="w-full h-11 rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-white text-sm px-3">
-                                <option value="">-- Pilih Customer Exbis --</option>
-                                @foreach($customers as $customer)
-                                    <option value="{{ $customer->id_customer }}"
-                                            {{ (string) old('customer_id') === (string) $customer->id_customer ? 'selected' : '' }}>
-                                        {{ $customer->customer_name }}
-                                    </option>
+                        <fieldset>
+                            <legend class="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-300">Kategori Project <span class="text-red-500">*</span></legend>
+                            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                                @foreach($categories as $category => $label)
+                                    <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950">
+                                        <input type="radio" name="project_type" value="{{ $category }}" required @checked($selectedCategory === $category) onchange="toggleProjectType()">
+                                        <span class="text-sm font-bold text-slate-700 dark:text-slate-200">{{ $label }}</span>
+                                    </label>
                                 @endforeach
-                            </select>
-                        </div>
-
-                        {{-- INFO PT2 --}}
-                        <div id="pt2ImportInfo" class="hidden rounded-lg bg-slate-50 border border-slate-200 p-4">
-                            <p class="text-xs font-black text-slate-700 uppercase">Aturan Import PT 2</p>
-                            <div class="text-xs text-slate-700 mt-2 space-y-1 leading-relaxed">
-                                <p>• Satu PID dapat memiliki banyak LOP.</p>
-                                <p>• ID IHLD menjadi identitas LOP di dalam PID.</p>
-                                <p>• Upload data identik tidak mereset progress, BOQ, evidence, atau assignment.</p>
-                                <p>• PID sama + IHLD baru akan menambah LOP baru.</p>
                             </div>
+                        </fieldset>
+
+                        <div id="projectImportInfo" class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                            {{ $selectedCategory === 'internal' ? 'Kolom wajib PT3 bernama id_ihld, nama_lop, dan branch. ID IHLD harus unik.' : 'Kolom wajib PT2 bernama pid_sap, id_ihld, dan nama_lop. Satu PID dapat memiliki banyak LOP.' }}
                         </div>
 
                         <button id="uploadButton"
@@ -456,32 +424,6 @@
                     </div>
                 </div>
 
-                <!-- <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-                    <h2 class="text-sm font-black text-slate-900 dark:text-white">Mandatory Field</h2>
-                    <div class="mt-4 space-y-3">
-                        @foreach([
-                            ['PID SAP', 'Identitas parent project. Wajib utk PT 2 & Exbis. Khusus PT 3: minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP) harus terisi.'],
-                            ['ID IHLD', 'Identitas LOP. Wajib utk PT 2. Khusus PT 3: ikut aturan minimal 2 dari 3 field.'],
-                            ['Nama LOP', 'Nama pekerjaan pada level LOP. Wajib utk PT 2 & Exbis. Khusus PT 3: ikut aturan minimal 2 dari 3 field.'],
-                        ] as [$label, $desc])
-                            <div class="rounded-lg bg-emerald-50 border border-emerald-100 p-4">
-                                <p class="text-sm font-black text-emerald-700">{{ $label }}</p>
-                                <p class="text-xs text-emerald-600 mt-1">{{ $desc }}</p>
-                            </div>
-                        @endforeach
-                    </div>
-                </div>
-
-                <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-                    <h2 class="text-sm font-black text-slate-900 dark:text-white">Format Header</h2>
-                    <p class="text-xs text-slate-500 mt-3 leading-relaxed font-mono break-words">
-                        pid, pid_sap, project_name, nama_lop, program, execution_type, status_progress, id_ihld, tematik, sto, branch, batch, no_sp, tgl_sp, tgl_toc, mitra_name
-                    </p>
-                    <p class="text-[10px] text-slate-400 mt-2">
-                        project_name bersifat optional; untuk PT 2 digunakan sebagai nama parent project.
-                    </p>
-                </div> -->
-
                 <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
                     <div class="flex items-center justify-between gap-3">
                         <div>
@@ -521,7 +463,7 @@
                                 $historyUploaderInitials = $makeInitials($historyUploaderName);
                             @endphp
 
-                            <a href="{{ route('admin.import.pid', ['import_uuid' => $log->uuid]) }}"
+                            <a href="{{ route('admin.import.pid', ['import_uuid' => $log->uuid, 'project_type' => $log->project_type]) }}"
                                class="block rounded-lg border border-slate-100 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950 px-3 py-2.5 hover:border-blue-200 hover:bg-blue-50/40 dark:hover:bg-slate-900 transition">
                                 <div class="flex items-start justify-between gap-2">
                                     <div class="flex items-start gap-2.5 min-w-0">
@@ -535,7 +477,7 @@
                                             </p>
                                             <p class="text-[9px] text-slate-400 mt-0.5 truncate">
                                                 <span class="font-bold text-slate-500">{{ $historyUploaderName }}</span>
-                                                • {{ strtoupper($log->project_type ?? '-') }}
+                                                • {{ $categories[$log->project_type] ?? '-' }}
                                                 • {{ $log->created_at?->timezone('Asia/Jakarta')->format('d M H:i') ?? '-' }} WIB
                                             </p>
                                         </div>
@@ -557,7 +499,7 @@
                             </a>
                         @empty
                             <div class="rounded-lg bg-slate-50 dark:bg-slate-950 px-3 py-4 text-center">
-                                <p class="text-xs font-bold text-slate-500">Belum ada history upload PID.</p>
+                                <p class="text-xs font-bold text-slate-500">Belum ada riwayat impor.</p>
                             </div>
                         @endforelse
                     </div>
@@ -568,6 +510,8 @@
 </div>
 
 <script>
+    const importTemplateLinks = @js($templateLinks);
+    const importDataLinks = @js($dataLinks);
     const activeImportUuid = @js($activeImportUuid);
     const importStatusUrl = @js(
         $activeImportUuid
@@ -602,33 +546,24 @@
     }
 
     function toggleProjectType() {
-        const checked = document.querySelector('input[name="project_type"]:checked');
-        if (!checked) return;
+        const selected = document.querySelector('input[name="project_type"]:checked');
+        if (!selected) return;
 
-        const type = checked.value;
-        const external = document.getElementById('external_customer_wrapper');
-        const customerSelect = document.getElementById('customer_id_select');
-        const hiddenCustomer = document.getElementById('hidden_customer_id');
-        const pt2Info = document.getElementById('pt2ImportInfo');
+        const category = selected.value;
+        const isPt3 = category === 'internal';
+        const label = isPt3 ? 'PT3' : 'PT2';
+        const hint = isPt3
+            ? 'Kolom wajib PT3 bernama id_ihld, nama_lop, dan branch. ID IHLD harus unik.'
+            : 'Kolom wajib PT2 bernama pid_sap, id_ihld, dan nama_lop. Satu PID dapat memiliki banyak LOP.';
 
-        if (!external || !customerSelect || !hiddenCustomer || !pt2Info) return;
+        const template = document.getElementById('projectImportTemplate');
+        template.href = importTemplateLinks[category];
+        template.textContent = `Unduh Template ${label}`;
+        document.getElementById('projectImportInfo').textContent = hint;
 
-        external.classList.add('hidden');
-        pt2Info.classList.add('hidden');
-        customerSelect.required = false;
-
-        if (type === 'external') {
-            external.classList.remove('hidden');
-            customerSelect.required = true;
-            hiddenCustomer.value = customerSelect.value || '';
-            return;
-        }
-
-        hiddenCustomer.value = '1';
-
-        if (type === 'pt2') {
-            pt2Info.classList.remove('hidden');
-        }
+        const result = document.getElementById('projectImportData');
+        result.href = importDataLinks[category];
+        result.textContent = isPt3 ? 'Master ID IHLD' : 'Data PT2';
     }
 
     function escapeHtml(value) {
@@ -812,6 +747,8 @@
         const fileName = document.getElementById('progressFileName');
         const uploader = document.getElementById('progressUploader');
         const stage = document.getElementById('progressStage');
+        const result = document.getElementById('completedImportData');
+        if (importDataLinks[data.project_type]) result.href = importDataLinks[data.project_type];
 
         card?.classList.remove('hidden');
         stats?.classList.remove('hidden');
@@ -856,6 +793,10 @@
                 cache: 'no-store'
             });
 
+            if (response.status === 403 || response.status === 404) {
+                document.getElementById('progressStage').textContent = 'Riwayat import tidak tersedia.';
+                return;
+            }
             if (!response.ok) {
                 throw new Error('HTTP ' + response.status);
             }

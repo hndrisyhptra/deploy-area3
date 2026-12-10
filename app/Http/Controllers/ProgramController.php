@@ -140,7 +140,7 @@ class ProgramController extends Controller
                 $effectiveStage = $stagesByCode->get($lop->status_progress_before_hold) ?? $stage;
             }
 
-            if ($effectiveStage?->code === 'drm') {
+            if ($effectiveStage?->code === 'drm' && $effectiveStage->label !== 'DRM') {
                 $effectiveStage = $stagesByCode->get('perizinan') ?? $effectiveStage;
             }
 

@@ -44,7 +44,7 @@ class ProjectStage extends Model
 
     public function scopeActive($query)
     {
-        return $query->where('code', '!=', 'drm')
+        return $query->where(fn ($query) => $query->where('code', '!=', 'drm')->orWhere('label', 'DRM'))
             ->where('is_active', true);
     }
 }

@@ -715,6 +715,7 @@
                                     </span>
                                 </label>
 
+                                @if(auth()->user()->role !== 'admin_tif')
                                 <label class="flex items-center gap-2 p-3 rounded-lg border border-black-200 bg-slate-50 cursor-pointer">
                                     <input
                                         type="radio"
@@ -738,6 +739,7 @@
                                         Program PT 2
                                     </span>
                                 </label>
+                                @endif
 
                             </div>
 

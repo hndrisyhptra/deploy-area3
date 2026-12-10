@@ -40,15 +40,21 @@
             <div class="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-5">
                 <div>
                     <p class="text-xs font-black text-blue-700 uppercase tracking-widest">PID Monitoring</p>
-                    <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Data PID</h1>
+                    <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">{{ $pt3UsesIhld ? 'Data PID Lama' : 'Data PID' }}</h1>
                     <p class="text-xs text-slate-500 mt-2 max-w-3xl">
                         Regular dan PT 2 dipisahkan agar struktur data tidak tercampur. PT 2 menggunakan satu PID parent dengan banyak LOP child.
                     </p>
                 </div>
 
-                <a href="{{ route('admin.import.pid') }}"
+                @if($pt3UsesIhld && auth()->user()->role === 'superadmin')
+                    <a href="{{ route('pt3.preparation.index') }}"
+                       class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-slate-100 dark:bg-slate-800 text-sm font-black">
+                        Master ID IHLD
+                    </a>
+                @endif
+                <a href="{{ route('admin.import.pid', $dataType === 'pt2' ? ['project_type' => 'pt2'] : []) }}"
                    class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-blue-700 text-white text-sm font-black hover:bg-blue-800 shadow-lg shadow-blue-700/20">
-                    Bulk Import PID
+                    Bulk Import Project
                 </a>
             </div>
 

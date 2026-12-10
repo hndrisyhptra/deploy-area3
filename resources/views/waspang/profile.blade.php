@@ -44,7 +44,7 @@
 
                     <span class="inline-flex items-center gap-1 mt-2 px-2.5 py-1 rounded-full bg-blue-100 text-[#0F4FAF] text-[10px] font-bold uppercase tracking-wide">
                         <i class="fa-solid fa-user-shield"></i>
-                        {{ auth()->user()->role }}
+                        Mitra
                     </span>
                 </div>
 
@@ -91,7 +91,7 @@
                         Role
                     </p>
                     <p class="font-bold text-sm text-slate-900 uppercase truncate">
-                        {{ auth()->user()->role }}
+                        Mitra
                     </p>
                 </div>
             </div>

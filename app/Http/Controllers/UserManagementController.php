@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Role;
+use App\Models\Pt3Preparation;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
@@ -60,9 +61,9 @@ class UserManagementController extends Controller
 
         // Daftar role diambil dari tabel roles (dulu hardcode di Blade) supaya
         // dropdown form tambah/edit user otomatis ikut kalau ada role baru.
-        $roles = Role::orderBy('name')->get();
-
         $isSuperAdmin = auth()->user()?->role === 'superadmin';
+        $roles = Role::when(! $isSuperAdmin, fn ($query) => $query->whereNotIn('code', ['admin_tif', 'waspang_tif']))
+            ->orderBy('name')->get();
 
         return view('admin.users.index', compact('users', 'search', 'roles', 'isSuperAdmin'));
     }
@@ -70,6 +71,7 @@ class UserManagementController extends Controller
     public function store(Request $request)
     {
         $this->ensureUserManagementAccess();
+        $this->authorizePreparationRole($request);
 
         $request->validate([
             'nik' => 'required|string|max:30|unique:users,nik',
@@ -89,7 +91,7 @@ class UserManagementController extends Controller
             'status' => 'active',
             // Update: Pastikan password di-hash agar user bisa login
             'password' => Hash::make($request->password),
-        ]);
+        ] + (auth()->user()->role === 'superadmin' ? $this->validatedRegion($request) : []));
 
         return back()->with('success', 'User berhasil ditambahkan');
     }
@@ -99,6 +101,7 @@ class UserManagementController extends Controller
         $this->ensureUserManagementAccess();
 
         $user = User::where('id_user', $id)->firstOrFail();
+        $this->authorizePreparationRole($request, $user);
 
         $isSuperAdmin = auth()->user()?->role === 'superadmin';
 
@@ -141,9 +144,34 @@ class UserManagementController extends Controller
             $data['password'] = Hash::make($request->password);
         }
 
-        $user->update($data);
+        $user->update($data + $this->validatedRegion($request));
 
         return back()->with('success', 'User berhasil di Update');
+    }
+
+    private function authorizePreparationRole(Request $request, ?User $target = null): void
+    {
+        if (auth()->user()->role !== 'superadmin') {
+            abort_if(in_array($request->input('role'), ['admin_tif', 'waspang_tif'], true)
+                || in_array($target?->role, ['admin_tif', 'waspang_tif'], true), 403);
+        }
+    }
+
+    private function validatedRegion(Request $request): array
+    {
+        $data = $request->validate([
+            'area_id' => 'required_if:role,waspang_tif|nullable|integer|min:1',
+            'branch' => 'required_if:role,waspang_tif|nullable|string|max:100',
+            'region' => 'required_if:role,waspang_tif|nullable|string|max:100',
+        ]);
+
+        foreach (['branch', 'region'] as $field) {
+            if (isset($data[$field])) {
+                $data[$field] = Pt3Preparation::districtKey($data[$field]);
+            }
+        }
+
+        return $data;
     }
 
     /**

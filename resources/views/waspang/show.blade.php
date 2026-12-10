@@ -78,6 +78,7 @@
             </div>
         </div>
 
+        @unless($project->getRelation('pt3Preparation'))
         {{-- SUB-STEP 1: INISIASI (read-only, informasional) --}}
         <div x-data="{ open: false }" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
@@ -188,6 +189,7 @@
             </div>
         </div>
 
+        @endunless
         {{-- SUB-STEP 4: MATERIAL DELIVERY --}}
         <div x-data="{ open: {{ $step['material_delivery']['active'] ? 'true' : 'false' }} }" class="bg-white rounded-2xl border overflow-hidden shadow-xs {{ $step['material_delivery']['active'] ? 'border-[#1565D8]/40' : 'border-slate-200' }}">
             <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
