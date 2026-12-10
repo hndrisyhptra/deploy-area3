@@ -19,6 +19,7 @@ class Pt3PreparationController extends Controller
     {
         $reviewer = $request->user()->role === 'waspang_tif';
         $osp = $request->routeIs('pt3.preparation.osp');
+        $projectPage = $request->routeIs('program.pt3', 'pt3.preparation.osp');
         $statuses = $reviewer ? ['pending', 'verified', 'assigned'] : array_keys(Pt3Preparation::STATUSES);
         $validated = $request->validate([
             'search' => 'nullable|string|max:100',
@@ -43,7 +44,7 @@ class Pt3PreparationController extends Controller
             ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])
             ->latest('id')->simplePaginate(20)->withQueryString();
 
-        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search'));
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'projectPage', 'statuses', 'status', 'search'));
     }
 
     public function importIndex()

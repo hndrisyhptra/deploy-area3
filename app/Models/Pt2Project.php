@@ -1,12 +1,24 @@
 <?php
 namespace App\Models;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class Pt2Project extends Model
 {
+    public const PROGRAM_UNTSEL = 'PT 2 UNTSEL';
+
     protected $table = 'pt2_projects';
     protected $primaryKey = 'id_pt2_project';
     protected $guarded = [];
+
+    public function scopeForUntsel(Builder $query, bool $untsel): Builder
+    {
+        if ($untsel) {
+            return $query->where('program', self::PROGRAM_UNTSEL);
+        }
+
+        return $query->where(fn ($query) => $query->whereNull('program')->orWhere('program', '!=', self::PROGRAM_UNTSEL));
+    }
 
     public function lops()
     {

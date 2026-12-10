@@ -116,10 +116,10 @@
     }
 
     // 4. FUNGSI KML
-    function openKmlModal(projectId, projectName) {
+    function openKmlModal(projectId, projectName, uploadUrl = null) {
         document.getElementById('kmlModal').classList.remove('hidden');
         document.getElementById('kmlModal').classList.add('flex');
-        document.getElementById('kmlForm').action = `/projects/${projectId}/upload-kml`;
+        document.getElementById('kmlForm').action = uploadUrl ?? `/projects/${projectId}/upload-kml`;
         document.getElementById('kmlProjectName').innerText = projectName;
     }
     function closeKmlModal() {

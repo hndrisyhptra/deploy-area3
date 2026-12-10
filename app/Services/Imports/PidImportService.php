@@ -37,8 +37,9 @@ class PidImportService
             throw new RuntimeException('Import process bukan tipe PID.');
         }
 
-        $isPt2 = $import->project_type === 'pt2';
-        $byIhld = $import->project_type === 'internal' && data_get($import->summary, 'options.identity') === 'ihld';
+        $isPt2 = in_array($import->project_type, ['pt2', 'pt2_untsel'], true);
+        $byIhld = $import->project_type === 'pt2_untsel'
+            || (($isPt2 || $import->project_type === 'internal') && data_get($import->summary, 'options.identity') === 'ihld');
         // PT 3 (dulu label "TIF / Regular", project_type = internal) pakai aturan
         // input lebih longgar: minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP)
         // wajib terisi -- BUKAN pid_sap & nama_lop selalu wajib seperti sebelumnya.
@@ -239,7 +240,9 @@ class PidImportService
                 }
 
                 if ($validChunkRows !== [] && $byIhld) {
-                    $results = $this->persistIhldChunk($validChunkRows, $import);
+                    $results = $isPt2
+                        ? $this->persistPt2IhldChunk($validChunkRows, $import)
+                        : $this->persistIhldChunk($validChunkRows, $import);
                     foreach ($results as $key => $count) {
                         $counters[$key] += $count;
                     }
@@ -435,6 +438,87 @@ class PidImportService
 
             foreach (array_chunk($registrations, 100) as $chunk) {
                 Pt3Preparation::insert($chunk);
+            }
+            foreach (array_chunk($errors, 100) as $chunk) {
+                ImportProcessError::insert($chunk);
+            }
+
+            return $counters;
+        }, 3);
+    }
+
+    private function persistPt2IhldChunk(array $rows, ImportProcess $import): array
+    {
+        $program = $import->project_type === 'pt2_untsel' ? Pt2Project::PROGRAM_UNTSEL : 'PT 2';
+
+        return DB::transaction(function () use ($rows, $import, $program): array {
+            // Import PT2 dan UNTSEL memakai kunci IHLD yang sama.
+            DB::table('customers')->where('id_customer', 1)->lockForUpdate()->firstOrFail();
+            $existing = DB::table('pt2_lops as l')
+                ->join('pt2_projects as p', 'p.id_pt2_project', '=', 'l.pt2_project_id')
+                ->whereIn('l.id_ihld', array_column($rows, 'id_ihld'))
+                ->get(['l.id_ihld', 'p.program'])
+                ->groupBy(fn ($row) => $this->key($row->id_ihld));
+            $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
+            $newLops = [];
+            $errors = [];
+            $now = now();
+
+            foreach ($rows as $row) {
+                $matches = $existing->get($this->key($row['id_ihld']));
+                if ($matches) {
+                    $legacyProgram = preg_replace('/\s+/', '', mb_strtoupper((string) $matches->first()->program));
+                    $matchesCategory = ($legacyProgram === 'PT2UNTSEL') === ($program === Pt2Project::PROGRAM_UNTSEL);
+                    if ($matches->count() === 1 && $matchesCategory) {
+                        $counters['unchanged']++;
+                        continue;
+                    }
+                    $counters['skipped']++;
+                    $counters['invalid_rows']++;
+                    $counters['valid_rows']--;
+                    $ambiguous = $matches->count() > 1;
+                    $errors[] = [
+                        'import_process_id' => $import->getKey(),
+                        'row_number' => $row['row'],
+                        'id_ihld' => $row['id_ihld'],
+                        'nama_lop' => $row['nama_lop'],
+                        'error_code' => $ambiguous ? 'ihld_ambiguous' : 'ihld_category_conflict',
+                        'message' => $ambiguous
+                            ? 'ID IHLD ditemukan pada beberapa LOP PT2. Periksa data lama.'
+                            : 'ID IHLD sudah terdaftar pada kategori PT2 lain.',
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                    continue;
+                }
+
+                $projectData = $this->newPt2ProjectPayload($row, 1);
+                $projectData['project_name'] = $row['project_name'] ?: $row['nama_lop'];
+                $projectData['program'] = $program;
+                $project = Pt2Project::create($projectData);
+                $newLops[] = [
+                    'pt2_project_id' => $project->getKey(),
+                    'id_ihld' => $row['id_ihld'],
+                    'lop_name' => $row['nama_lop'],
+                    'pid_sap' => $row['pid_sap'],
+                    'branch' => $row['branch'],
+                    'sto' => $row['sto'],
+                    'tematik' => $row['tematik'],
+                    'batch' => $row['batch'],
+                    'mitra_name' => $row['mitra_name'],
+                    'no_sp' => $row['no_sp'],
+                    'tgl_sp' => $row['tgl_sp'],
+                    'tgl_toc' => $row['tgl_toc'],
+                    'status_progress' => 'inisiasi',
+                    'created_at' => $now,
+                    'updated_at' => $now,
+                ];
+                $counters['project_created']++;
+                $counters['lop_created']++;
+            }
+
+            foreach (array_chunk($newLops, 100) as $chunk) {
+                Pt2Lop::insert($chunk);
             }
             foreach (array_chunk($errors, 100) as $chunk) {
                 ImportProcessError::insert($chunk);
@@ -767,11 +851,13 @@ class PidImportService
         if ($byIhld) {
             $idIhld = mb_strtoupper((string) $idIhld);
             $branch = Pt3Preparation::districtKey($branch);
-            $pid = $pidSap = null;
-            $data['program'] = $this->normalizeProgram(mb_strtoupper($this->cleanValue($data['program'] ?? null) ?? 'OSP'), false);
-            if (! in_array($data['program'], ['OSP', 'NODE B', 'HEM', 'OLO'], true)) {
-                $errors[] = 'Program harus OSP, NODE B, HEM, atau OLO.';
-                $errorCode = 'invalid_ihld_data';
+            if (! $isPt2) {
+                $pid = $pidSap = null;
+                $data['program'] = $this->normalizeProgram(mb_strtoupper($this->cleanValue($data['program'] ?? null) ?? 'OSP'), false);
+                if (! in_array($data['program'], ['OSP', 'NODE B', 'HEM', 'OLO'], true)) {
+                    $errors[] = 'Program harus OSP, NODE B, HEM, atau OLO.';
+                    $errorCode = 'invalid_ihld_data';
+                }
             }
             foreach (['ID IHLD' => [$idIhld, 100], 'Nama LOP' => [$namaLop, 255], 'Branch/District' => [$branch, 100]] as $label => [$value, $max]) {
                 if ($value === null || $value === '' || mb_strlen($value) > $max) {

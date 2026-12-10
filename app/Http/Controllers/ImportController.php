@@ -49,6 +49,7 @@ class ImportController extends Controller
         }
         if ($role !== 'admin_tif') {
             $categories['pt2'] = 'PT2';
+            $categories['pt2_untsel'] = 'PT2 UNTSEL';
         }
 
         return $categories;
@@ -58,7 +59,7 @@ class ImportController extends Controller
     {
         return ImportProcess::where('import_type', ImportProcess::TYPE_PID)
             ->whereIn('project_type', array_keys($categories))
-            ->where(fn ($query) => $query->where('project_type', 'pt2')
+            ->where(fn ($query) => $query->whereIn('project_type', ['pt2', 'pt2_untsel'])
                 ->orWhere(fn ($ihld) => $ihld->where('project_type', 'internal')
                     ->where('summary->options->identity', 'ihld')
                     ->where('uploaded_by', $request->user()->getKey())));
@@ -82,53 +83,11 @@ class ImportController extends Controller
 
         $lastProcess = $importProcesses->first();
 
-        // Queue health portable untuk driver database maupun redis.
-        $queue = (clone $pidImports)
-            ->whereIn('status', [ImportProcess::STATUS_QUEUED, ImportProcess::STATUS_PROCESSING])
-            ->selectRaw('COUNT(CASE WHEN status = ? THEN 1 END) AS queued_count', [ImportProcess::STATUS_QUEUED])
-            ->selectRaw('COUNT(CASE WHEN status = ? THEN 1 END) AS processing_count', [ImportProcess::STATUS_PROCESSING])
-            ->selectRaw('MIN(CASE WHEN status = ? THEN created_at END) AS oldest_queued', [ImportProcess::STATUS_QUEUED])
-            ->first();
-        $queuedCount = (int) $queue->queued_count;
-        $processingCount = (int) $queue->processing_count;
-        $queuedTooLong = $queue->oldest_queued && \Illuminate\Support\Carbon::parse($queue->oldest_queued)->lt(now()->subMinutes(5));
-
-        if ($processingCount > 0) {
-            $queueHealth = [
-                'state' => 'processing',
-                'label' => 'Memproses',
-                'description' => 'Background worker sedang memproses impor.',
-            ];
-        } elseif ($queuedCount > 0 && $queuedTooLong) {
-            $queueHealth = [
-                'state' => 'warning',
-                'label' => 'Perlu Dicek',
-                'description' => 'Ada file yang menunggu lebih dari 5 menit. Periksa queue worker.',
-            ];
-        } elseif ($queuedCount > 0) {
-            $queueHealth = [
-                'state' => 'waiting',
-                'label' => 'Menunggu',
-                'description' => 'File sudah masuk antrean dan menunggu worker.',
-            ];
-        } else {
-            $queueHealth = [
-                'state' => 'normal',
-                'label' => 'Normal',
-                'description' => 'Antrean impor siap menerima file.',
-            ];
-        }
-
-        $queueHealth['queued_count'] = $queuedCount;
-        $queueHealth['processing_count'] = $processingCount;
-        $queueHealth['driver'] = config('queue.default');
-
         return view('admin.import.pid', compact(
             'categories',
             'selectedCategory',
             'importProcesses',
-            'lastProcess',
-            'queueHealth'
+            'lastProcess'
         ));
     }
 
@@ -156,7 +115,6 @@ class ImportController extends Controller
         ]);
 
         $projectType = $validated['project_type'];
-        $byIhld = $projectType === 'internal';
 
         $file = $request->file('file');
         $originalFileName = $file->getClientOriginalName();
@@ -189,7 +147,7 @@ class ImportController extends Controller
                 'updated_count' => 0,
                 'unchanged_count' => 0,
                 'skipped_count' => 0,
-                'summary' => $byIhld ? ['options' => ['identity' => 'ihld']] : [],
+                'summary' => ['options' => ['identity' => 'ihld']],
                 'uploaded_by' => $currentUserId,
             ]);
 
@@ -1223,17 +1181,8 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
     public function boqIndex()
     {
         $internalOnly = auth()->user()->role === 'admin_tif';
-        $customers = Customer::query()
-            ->active()
-            ->when($internalOnly, fn ($query) => $query->where('id_customer', 1))
-            ->orderBy('customer_name')
-            ->get([
-                'id_customer',
-                'customer_name',
-            ]);
-
         $packages = PackageModel::query()
-            ->when($internalOnly, fn ($query) => $query->where('customer_id', 1))
+            ->where('customer_id', 1)
             ->orderBy('package_name')
             ->get([
                 'id_package',
@@ -1246,6 +1195,7 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
         $importProcesses = ImportProcess::query()
             ->with('uploader')
             ->where('import_type', ImportProcess::TYPE_BOQ)
+            ->whereIn('project_type', ['internal', 'pt2'])
             ->when($internalOnly, fn ($query) => $query->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->latest('id_import')
             ->limit(5)
@@ -1253,74 +1203,12 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
         $lastProcess = $importProcesses->first();
 
-        /*
-        |--------------------------------------------------------------------------
-        | BACKGROUND QUEUE HEALTH
-        |--------------------------------------------------------------------------
-        | Portable untuk queue driver database maupun redis.
-        |--------------------------------------------------------------------------
-        */
-        $queuedCount = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->where('status', ImportProcess::STATUS_QUEUED)
-            ->count();
-
-        $processingCount = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->where('status', ImportProcess::STATUS_PROCESSING)
-            ->count();
-
-        $oldestQueued = ImportProcess::query()
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->where('status', ImportProcess::STATUS_QUEUED)
-            ->oldest('created_at')
-            ->first([
-                'id_import',
-                'created_at',
-            ]);
-
-        $queuedTooLong =
-            $oldestQueued?->created_at?->lt(now()->subMinutes(5))
-            ?? false;
-
-        if ($processingCount > 0) {
-            $queueHealth = [
-                'state' => 'processing',
-                'label' => 'Memproses',
-                'description' => 'Background worker sedang memproses import BOQ.',
-            ];
-        } elseif ($queuedCount > 0 && $queuedTooLong) {
-            $queueHealth = [
-                'state' => 'warning',
-                'label' => 'Perlu Dicek',
-                'description' => 'Ada import BOQ menunggu lebih dari 5 menit. Periksa queue worker.',
-            ];
-        } elseif ($queuedCount > 0) {
-            $queueHealth = [
-                'state' => 'waiting',
-                'label' => 'Menunggu',
-                'description' => 'Import BOQ sudah masuk antrean dan menunggu worker.',
-            ];
-        } else {
-            $queueHealth = [
-                'state' => 'normal',
-                'label' => 'Normal',
-                'description' => 'Tidak ada antrean BOQ yang tertahan.',
-            ];
-        }
-
-        $queueHealth['queued_count'] = $queuedCount;
-        $queueHealth['processing_count'] = $processingCount;
-        $queueHealth['driver'] = config('queue.default');
-
         return view(
             'admin.import.boq',
             compact(
-                'customers',
                 'packages',
                 'importProcesses',
                 'lastProcess',
-                'queueHealth',
             )
         );
     }
@@ -1348,37 +1236,17 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
             'project_type' => [
                 'required',
-                'in:internal,external,pt2',
-            ],
-
-            'customer_id' => [
-                'nullable',
-                'integer',
-                'exists:customers,id_customer',
+                'in:internal,pt2',
             ],
 
             'package_id' => [
                 'required',
                 'integer',
-                'exists:packages,id_package',
             ],
         ]);
 
         $projectType = $validated['project_type'];
-
-        if (in_array($projectType, ['internal', 'pt2'], true)) {
-            $customerId = 1;
-        } else {
-            $customerId = isset($validated['customer_id'])
-                ? (int) $validated['customer_id']
-                : null;
-
-            if (!$customerId || $customerId === 1) {
-                throw ValidationException::withMessages([
-                    'customer_id' => 'Customer Exbis wajib dipilih.',
-                ]);
-            }
-        }
+        $customerId = 1;
 
         $package = PackageModel::query()
             ->where('id_package', $validated['package_id'])
@@ -2526,107 +2394,17 @@ private function buildRegularPidMatrix(array $regions, $programs, array $statusO
 
     public function downloadPidTemplate(Request $request)
     {
-        abort_unless(isset($this->importCategories($request)['pt2']), 403);
+        $category = $request->query('project_type', 'pt2');
+        abort_unless(in_array($category, ['pt2', 'pt2_untsel'], true)
+            && isset($this->importCategories($request)[$category]), 403);
 
-        // Kolom wajib PT2 adalah pid_sap, id_ihld, dan nama_lop.
-        $headers = [
-            'pid',
-            'pid_sap',
-            'nama_lop',
-            'program',
-            'execution_type',
-            'status_progress',
-            'id_ihld',
-            'tematik',
-            'sto',
-            'branch',
-            'batch',
-            'no_sp',
-            'tgl_sp',
-            'tgl_toc',
-            'mitra_name',
-            'tahun_order',
-            'start_tgl',
-            'wo_smile',
-            'nilai_material',
-            'nilai_jasa',
-            'nilai_total',
-            'odp_8',
-            'odp_16',
-            'total_port',
-            'plan_tiang',
-            'realisasi_tiang',
-            'plan_kabel',
-            'realisasi_kabel',
-            'plan_galian',
-            'real_galian',
-            'nama_waspang',
-            'nik_waspang',
-            'nama_admin',
-            'nik_admin',
-            'est_prep',
-            'est_izin',
-            'est_delivery',
-            'est_instalasi',
-            'est_golive',
-            'package_code',
-        ];
+        $filename = $category === 'pt2_untsel' ? 'template-id-ihld-pt2-untsel.csv' : 'template-id-ihld-pt2.csv';
 
-        $sample = [
-            'PID001',
-            'SAP001',
-            'LOP AREA 1',
-            'PT 2',
-            'kemitraan',
-            'inisiasi',
-            'IHLD001',
-            'FTTH',
-            'SDA',
-            'SURABAYA',
-            'BATCH 1',
-            'SP001',
-            '2026-06-23',
-            '2026-06-30',
-            'MITRA A',
-            '2026',
-            '2026-07-01',
-            'WO001',
-            '150000000',
-            '50000000',
-            '200000000',
-            '2',
-            '1',
-            '24',
-            '10',
-            '10',
-            '500',
-            '480',
-            '15',
-            '15',
-            'NAMA WASPANG',
-            '3201xxxxxxxxxxxx',
-            'NAMA ADMIN',
-            '3201yyyyyyyyyyyy',
-            '2026-07-05',
-            '2026-07-10',
-            '2026-07-15',
-            '2026-07-20',
-            '2026-08-01',
-            'PKG-001',
-        ];
-
-        $filename = 'template_import_pt2.csv';
-
-        $callback = function () use ($headers, $sample) {
-            $file = fopen('php://output', 'w');
-            fputcsv($file, $headers);
-            fputcsv($file, $sample);
-            fclose($file);
-        };
-
-        return response()->streamDownload($callback, $filename, [
-            'Content-Type' => 'text/csv',
-        ]);
+        return response()->streamDownload(function () {
+            $stream = fopen('php://output', 'w');
+            fputcsv($stream, ['id_ihld', 'nama_lop', 'branch', 'sto', 'pid_sap'], escape: '');
+            fclose($stream);
+        }, $filename, ['Content-Type' => 'text/csv']);
     }
 
     public function downloadBoqTemplate()

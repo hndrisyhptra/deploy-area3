@@ -5,26 +5,27 @@
 {{-- Header --}}
 <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
     <div>
-        <h1 class="text-xl font-bold text-gray-900 dark:text-white">Program PT 2</h1>
-        <p class="text-sm text-emerald-600 font-semibold mt-1">Modul Khusus Konstruksi PT 2 (1 PID Banyak LOP)</p>
+        <h1 class="text-xl font-bold text-gray-900 dark:text-white">Project {{ $programName }}</h1>
     </div>
     <div class="flex gap-2">
-        <a href="{{ route('admin.import.pid', ['project_type' => 'pt2']) }}" class="h-10 px-4 inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
-            + Import PT 2
+        @if(in_array(auth()->user()->role, ['admin', 'superadmin', 'super_tif'], true))
+        <a href="{{ route('admin.import.pid', ['project_type' => $importCategory]) }}" class="h-10 px-4 inline-flex items-center justify-center rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-semibold shadow-sm transition">
+            + Import {{ $programName }}
         </a>
+        @endif
     </div>
 </div>
 
 {{-- Search & Filter --}}
 <div class="bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-4 mb-6 shadow-sm">
-    <form method="GET" action="{{ route('admin.pt2.index') }}" id="filterForm" class="space-y-4">
+    <form method="GET" action="{{ route($programRoute) }}" id="filterForm" class="space-y-4">
         <div class="flex flex-col lg:flex-row gap-3">
             <div class="relative flex-1">
                 <span class="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400">🔍</span>
                 <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari PID, Nama LOP, STO, Branch..." class="w-full h-11 rounded-2xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white text-sm pl-11 focus:ring-emerald-500 focus:border-emerald-500">
             </div>
             <button class="h-11 px-6 rounded-2xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold">Cari Data</button>
-            <a href="{{ route('admin.pt2.index') }}" class="h-11 px-5 inline-flex items-center justify-center rounded-2xl border border-gray-300 dark:border-gray-700 text-sm font-bold dark:text-white hover:bg-gray-100 dark:hover:bg-gray-800">Reset</a>
+            <a href="{{ route($programRoute) }}" class="h-11 px-5 inline-flex items-center justify-center rounded-2xl border border-gray-300 dark:border-gray-700 text-sm font-bold dark:text-white hover:bg-gray-100 dark:hover:bg-gray-800">Reset</a>
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-3 gap-3 border-t border-gray-100 dark:border-gray-800 pt-4 mt-4">
@@ -120,8 +121,12 @@
                             <span class="text-emerald-600 font-bold transition-transform duration-200" :class="expanded === {{ $project->id_pt2_project }} ? 'rotate-90 inline-block' : 'inline-block'">▶</span>
                         </td>
                         <td class="px-5 py-4">
-                            <p class="font-black text-gray-900 dark:text-white">{{ $project->pid ?? '-' }}</p>
-                            <p class="text-xs text-gray-500 mt-1">SAP: {{ $project->pid_sap ?? '-' }}</p>
+                            <p class="font-black text-gray-900 dark:text-white">{{ $project->project_name ?? $project->pid ?? '-' }}</p>
+                            @if($lopsCount === 1)
+                                <p class="text-xs text-gray-500 mt-1">ID IHLD: {{ $project->lops->first()->id_ihld ?? '-' }}</p>
+                            @elseif($project->pid_sap)
+                                <p class="text-xs text-gray-500 mt-1">PID SAP: {{ $project->pid_sap }}</p>
+                            @endif
                         </td>
                         <td class="px-5 py-4">
                             <p class="font-bold text-gray-800 dark:text-gray-100">{{ $project->branch ?? '-' }}</p>
@@ -267,7 +272,7 @@
                                     </table>
                                     @if($visibleLops->count() < $project->lops->count())
                                         <div class="border-t border-gray-200 px-4 py-3 text-center dark:border-gray-700">
-                                            <a href="{{ route('admin.pt2.index', ['project_id' => $project->id_pt2_project, 'show_all_lops' => 1]) }}"
+                                            <a href="{{ route($programRoute, ['project_id' => $project->id_pt2_project, 'show_all_lops' => 1]) }}"
                                                class="inline-flex h-9 items-center rounded-lg border border-emerald-200 bg-emerald-50 px-4 text-xs font-bold text-emerald-700 hover:bg-emerald-100 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-300">
                                                 Tampilkan seluruh {{ $project->lops->count() }} LOP pada PID ini
                                             </a>
@@ -278,7 +283,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="5" class="px-6 py-10 text-center text-gray-500">Belum ada data PT 2. Silakan Import PID PT 2.</td></tr>
+                    <tr><td colspan="5" class="px-6 py-10 text-center text-gray-500">Belum ada project {{ $programName }}.</td></tr>
                 @endforelse
             </tbody>
         </table>

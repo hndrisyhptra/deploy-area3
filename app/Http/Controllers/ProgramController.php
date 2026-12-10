@@ -4,6 +4,9 @@ namespace App\Http\Controllers;
 
 use App\Models\Project;
 use App\Models\ProjectStage;
+use App\Models\Pt2Lop;
+use App\Models\Pt2Project;
+use App\Models\Pt3Preparation;
 use App\Models\Lop;
 use App\Models\User;
 use App\Models\Designator; // <-- TAMBAHKAN MODEL INI
@@ -13,6 +16,8 @@ use Illuminate\Support\Str;
 
 class ProgramController extends Controller
 {
+    private const PT3_PROGRAMS = ['OSP', 'NODE B', 'HEM', 'OLO'];
+
     /**
      * Daftar Region -> Branch, dipakai untuk filter Region di halaman Project
      * ID (menu baru role TIF/PM) -- disamakan persis dengan daftar yang
@@ -76,8 +81,11 @@ class ProgramController extends Controller
             $relations[] = 'lops.surveyRounds.items';
         }
 
+        $allPt3 = $programName === 'PT 3';
+        $programs = $allPt3 ? self::PT3_PROGRAMS : [$programName];
         $query = Project::with($relations)
-            ->where('program', $programName);
+            ->whereIn('program', $programs)
+            ->when($allPt3, fn ($query) => $query->where(fn ($query) => $query->where('customer_id', 1)->orWhereNull('customer_id')));
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -119,7 +127,9 @@ class ProgramController extends Controller
             });
         }
 
-        $projects = $query->latest('updated_at')->paginate($request->input('per_page', 10))->withQueryString();
+        $perPage = (int) $request->input('per_page', 10);
+        $perPage = in_array($perPage, [10, 20, 50, 100], true) ? $perPage : 10;
+        $projects = $query->latest('updated_at')->paginate($perPage)->withQueryString();
         $projects->getCollection()->each(function (Project $project): void {
             // `lop` adalah kompatibilitas 1-to-1 lama. Gunakan hasil relasi
             // `lops` yang sudah dimuat agar tidak menjalankan query kedua.
@@ -167,8 +177,9 @@ class ProgramController extends Controller
         });
 
         // Ambil unique branch khusus untuk dropdown filter program ini
-        $branches = Lop::whereHas('project', function($q) use ($programName) {
-                $q->where('program', $programName);
+        $branches = Lop::whereHas('project', function ($query) use ($programs, $allPt3) {
+                $query->whereIn('program', $programs)
+                    ->when($allPt3, fn ($query) => $query->where(fn ($query) => $query->where('customer_id', 1)->orWhereNull('customer_id')));
             })
             ->whereNotNull('branch')
             ->where('branch', '!=', '')
@@ -203,6 +214,11 @@ class ProgramController extends Controller
                 ->get(['id_designator', 'designator', 'item_name', 'unit'])
             : collect();
 
+        $preparationLopIds = $allPt3 && $canManage && $projects->isNotEmpty()
+            && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
+            ? Pt3Preparation::whereIn('project_id', $projects->getCollection()->modelKeys())->pluck('lop_id', 'project_id')
+            : collect();
+
         return [
             'projects' => $projects,
             'branches' => $branches,
@@ -213,7 +229,19 @@ class ProgramController extends Controller
             'regions' => $regions,
             'statusOptions' => $this->statusProgressOptions($stages),
             'programName' => $programName,
+            'preparationLopIds' => $preparationLopIds,
         ];
+    }
+
+    public function pt3(Request $request)
+    {
+        if ($request->user()->role === 'admin_tif') {
+            return app(Pt3PreparationController::class)->index($request);
+        }
+
+        return view($this->viewForRole('osp'), $this->getProgramData($request, 'PT 3') + [
+            'programRoute' => 'program.pt3',
+        ]);
     }
 
     public function osp(Request $request)
@@ -332,7 +360,9 @@ class ProgramController extends Controller
     {
         $regions = $this->pidRegions();
 
-        $base = DB::table('projects as p')->where('p.program', $programName);
+        $allPt3 = $programName === 'PT 3';
+        $base = DB::table('projects as p')->whereIn('p.program', $allPt3 ? self::PT3_PROGRAMS : [$programName])
+            ->when($allPt3, fn ($query) => $query->where(fn ($query) => $query->where('p.customer_id', 1)->orWhereNull('p.customer_id')));
         $this->applyProgramExportFilters($base, $request, $regions);
 
         $rows = (clone $base)
@@ -419,6 +449,11 @@ class ProgramController extends Controller
         return $this->exportProgramLop($request, 'OSP');
     }
 
+    public function exportPt3(Request $request)
+    {
+        return $this->exportProgramLop($request, 'PT 3');
+    }
+
     public function exportNodeb(Request $request)
     {
         return $this->exportProgramLop($request, 'NODE B');
@@ -465,20 +500,28 @@ class ProgramController extends Controller
      */
     public function pt2(Request $request)
     {
+        return $this->showPt2Program($request, false);
+    }
+
+    public function pt2Untsel(Request $request)
+    {
+        return $this->showPt2Program($request, true);
+    }
+
+    private function showPt2Program(Request $request, bool $untsel)
+    {
         if (!in_array(auth()->user()?->role, ['tif', 'pm'], true)) {
-            return redirect()->route('admin.pt2.index');
+            return app(AdminPt2Controller::class)->index($request, $untsel);
         }
 
-        $data = $this->getPt2ProgramData($request);
-
-        return view('pm.program.pt2', $data);
+        return view('pm.program.pt2', $this->getPt2ProgramData($request, $untsel));
     }
 
     /**
      * Engine data utk halaman Project ID > PT 2 (lihat pt2() di atas).
      * 1 baris = 1 Pt2Lop (join ke Pt2Project via relasi project()).
      */
-    private function getPt2ProgramData(Request $request): array
+    private function getPt2ProgramData(Request $request, bool $untsel): array
     {
         $search = $request->input('search');
         $branch = $request->input('branch');
@@ -486,7 +529,16 @@ class ProgramController extends Controller
         $statusProgress = $request->input('status_progress', $request->input('status_project'));
         $regions = $this->pidRegions();
 
-        $query = \App\Models\Pt2Lop::with(['project', 'assignment.teknisi', 'boqItems']);
+        $scopeProgram = fn ($query) => $query->forUntsel($untsel);
+        $query = Pt2Lop::with([
+            'project',
+            'assignment.teknisi',
+            'boqItems:pt2_lop_id,designator,item_name,unit,quantity_plan',
+            'evidences:pt2_lop_id,stage',
+            'surveys:pt2_lop_id',
+            'mancores:pt2_lop_id',
+            'dismantles:pt2_lop_id',
+        ])->whereHas('project', $scopeProgram);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -528,9 +580,11 @@ class ProgramController extends Controller
             $query->where('status_progress', $statusProgress);
         }
 
-        $lops = $query->latest('updated_at')->paginate($request->input('per_page', 10))->withQueryString();
+        $perPage = (int) $request->input('per_page', 10);
+        $perPage = in_array($perPage, [10, 20, 50, 100], true) ? $perPage : 10;
+        $lops = $query->latest('updated_at')->paginate($perPage)->withQueryString();
 
-        $branches = \App\Models\Pt2Lop::whereNotNull('branch')
+        $branches = Pt2Lop::whereHas('project', $scopeProgram)->whereNotNull('branch')
             ->where('branch', '!=', '')
             ->distinct()
             ->orderBy('branch')
@@ -541,7 +595,8 @@ class ProgramController extends Controller
             'branches' => $branches,
             'regions' => $regions,
             'statusOptions' => $this->pt2StatusProgressOptions(),
-            'programName' => 'PT 2',
+            'programName' => $untsel ? Pt2Project::PROGRAM_UNTSEL : 'PT 2',
+            'programRoute' => $untsel ? 'program.pt2-untsel' : 'program.pt2',
         ];
     }
 
@@ -571,9 +626,12 @@ class ProgramController extends Controller
     public function exportPt2(Request $request)
     {
         $regions = $this->pidRegions();
+        $untsel = $request->routeIs('program.pt2-untsel.export');
+        $programName = $untsel ? Pt2Project::PROGRAM_UNTSEL : 'PT 2';
 
         $base = DB::table('pt2_lops as l')
-            ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project');
+            ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
+            ->whereIn('p.id_pt2_project', Pt2Project::forUntsel($untsel)->select('id_pt2_project'));
 
         $search = trim((string) $request->input('search', ''));
         if ($search !== '') {
@@ -623,7 +681,7 @@ class ProgramController extends Controller
                 'p.pid',
                 'p.pid_sap',
                 'p.project_name',
-                DB::raw("'PT 2' as program"),
+                'p.program',
                 'l.status_progress',
                 'l.mitra_name',
                 'l.id_ihld',
@@ -635,7 +693,7 @@ class ProgramController extends Controller
 
         $spreadsheet = new \PhpOffice\PhpSpreadsheet\Spreadsheet();
         $sheet = $spreadsheet->getActiveSheet();
-        $sheet->setTitle('Data LOP PT 2');
+        $sheet->setTitle('Data LOP '.$programName);
 
         $headers = [
             'PID', 'PID SAP', 'Nama Project', 'Program', 'Status Progress',
@@ -679,7 +737,7 @@ class ProgramController extends Controller
 
         $writer = new \PhpOffice\PhpSpreadsheet\Writer\Xlsx($spreadsheet);
 
-        $fileName = 'data-lop-pt2-' . now()->format('Y-m-d_His') . '.xlsx';
+        $fileName = 'data-lop-'.($untsel ? 'pt2-untsel' : 'pt2').'-'.now()->format('Y-m-d_His').'.xlsx';
 
         return response()->streamDownload(function () use ($writer) {
             $writer->save('php://output');

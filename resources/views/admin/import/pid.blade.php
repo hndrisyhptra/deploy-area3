@@ -7,11 +7,11 @@
     $dataLinks = [];
     if (isset($categories['internal'])) {
         $templateLinks['internal'] = route('pt3.preparation.template');
-        $dataLinks['internal'] = route('pt3.preparation.index');
+        $dataLinks['internal'] = route('program.pt3');
     }
-    if (isset($categories['pt2'])) {
-        $templateLinks['pt2'] = route('admin.import.pid.template');
-        $dataLinks['pt2'] = route('admin.data-pid', ['type' => 'pt2']);
+    foreach (array_intersect_key($categories, ['pt2' => true, 'pt2_untsel' => true]) as $category => $label) {
+        $templateLinks[$category] = route('admin.import.pid.template', ['project_type' => $category]);
+        $dataLinks[$category] = route($category === 'pt2_untsel' ? 'program.pt2-untsel' : 'program.pt2');
     }
 
     $historyItems = ($importProcesses ?? collect())->take(5);
@@ -57,28 +57,6 @@
 
     $lastUploaderInitials = $makeInitials($lastUploaderName);
 
-    $queueHealth = $queueHealth ?? [
-        'state' => 'normal',
-        'label' => 'Normal',
-        'description' => 'Antrean impor siap menerima file.',
-        'queued_count' => 0,
-        'processing_count' => 0,
-        'driver' => config('queue.default'),
-    ];
-
-    $queueHealthClass = match ($queueHealth['state'] ?? 'normal') {
-        'processing' => 'bg-blue-100 text-blue-700',
-        'waiting' => 'bg-amber-100 text-amber-700',
-        'warning' => 'bg-red-100 text-red-700',
-        default => 'bg-emerald-100 text-emerald-700',
-    };
-
-    $queueDotClass = match ($queueHealth['state'] ?? 'normal') {
-        'processing' => 'bg-blue-500 animate-pulse',
-        'waiting' => 'bg-amber-500',
-        'warning' => 'bg-red-500',
-        default => 'bg-emerald-500',
-    };
 @endphp
 
 <div class="min-h-screen bg-slate-50 dark:bg-slate-950 -m-4 md:-m-6 p-4 md:p-6">
@@ -100,27 +78,17 @@
 
                     <a id="projectImportData" href="{{ $dataLinks[$selectedCategory] }}"
                        class="inline-flex items-center justify-center px-5 py-3 rounded-lg bg-blue-700 text-white text-sm font-black hover:bg-blue-800 shadow-lg shadow-blue-700/20 transition">
-                        {{ $selectedCategory === 'internal' ? 'Master ID IHLD' : 'Data PT2' }}
+                        Project {{ $categories[$selectedCategory] }}
                     </a>
                 </div>
             </div>
 
-            <div class="grid grid-cols-1 md:grid-cols-3 gap-4 mt-6">
-                @if(isset($categories['internal']))
+            <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mt-6">
                 <div class="rounded-lg bg-gray-100 border border-black-100 p-5">
-                    <p class="text-xs text-black-700 font-bold uppercase">Program PT 3</p>
+                    <p class="text-xs text-black-700 font-bold uppercase">Identitas LOP</p>
                     <p class="text-lg font-black text-black-800 mt-1">1 ID IHLD = 1 LOP</p>
                     <p class="text-xs text-black-600 mt-1">ID IHLD yang sama di satu file dianggap duplikat.</p>
                 </div>
-                @endif
-
-                @if(isset($categories['pt2']))
-                <div class="rounded-lg bg-gray-100 border border-black-100 p-5">
-                    <p class="text-xs text-black-700 font-bold uppercase">Program PT 2</p>
-                    <p class="text-lg font-black text-black-800 mt-1">1 PID = Banyak LOP</p>
-                    <p class="text-xs text-black-600 mt-1">LOP dibedakan oleh kombinasi PID SAP + ID IHLD.</p>
-                </div>
-                @endif
 
                 @if($lastHistory?->uuid)
                     <a href="{{ route('admin.import.pid', ['import_uuid' => $lastHistory->uuid, 'project_type' => $lastHistory->project_type]) }}"
@@ -352,7 +320,7 @@
 
                         <fieldset>
                             <legend class="mb-2 block text-sm font-semibold text-slate-700 dark:text-slate-300">Kategori Project <span class="text-red-500">*</span></legend>
-                            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
                                 @foreach($categories as $category => $label)
                                     <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950">
                                         <input type="radio" name="project_type" value="{{ $category }}" required @checked($selectedCategory === $category) onchange="toggleProjectType()">
@@ -362,8 +330,8 @@
                             </div>
                         </fieldset>
 
-                        <div id="projectImportInfo" class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
-                            {{ $selectedCategory === 'internal' ? 'Kolom wajib PT3 bernama id_ihld, nama_lop, dan branch. ID IHLD harus unik.' : 'Kolom wajib PT2 bernama pid_sap, id_ihld, dan nama_lop. Satu PID dapat memiliki banyak LOP.' }}
+                        <div class="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm text-slate-700 dark:border-slate-700 dark:bg-slate-950 dark:text-slate-300">
+                            Kolom wajib bernama id_ihld, nama_lop, dan branch. Gunakan format teks untuk ID IHLD dengan nol di depan.
                         </div>
 
                         <button id="uploadButton"
@@ -381,48 +349,6 @@
 
             {{-- SIDEBAR --}}
             <div class="xl:col-span-4 space-y-5">
-
-                {{-- BACKGROUND QUEUE HEALTH --}}
-                <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-                    <div class="flex items-start justify-between gap-3">
-                        <div>
-                            <p class="text-[10px] font-black uppercase tracking-wider text-slate-400">System Status</p>
-                            <h2 class="text-sm font-black text-slate-900 dark:text-white mt-0.5">Background Queue</h2>
-                        </div>
-
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9px] font-black uppercase {{ $queueHealthClass }}">
-                            <span class="w-1.5 h-1.5 rounded-full {{ $queueDotClass }}"></span>
-                            {{ $queueHealth['label'] ?? 'Normal' }}
-                        </span>
-                    </div>
-
-                    <p class="text-[11px] text-slate-500 mt-3 leading-relaxed">
-                        {{ $queueHealth['description'] ?? '-' }}
-                    </p>
-
-                    <div class="grid grid-cols-3 gap-2 mt-4">
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">Menunggu</p>
-                            <p class="text-lg font-black text-amber-600 mt-0.5">
-                                {{ number_format($queueHealth['queued_count'] ?? 0) }}
-                            </p>
-                        </div>
-
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">Diproses</p>
-                            <p class="text-lg font-black text-blue-600 mt-0.5">
-                                {{ number_format($queueHealth['processing_count'] ?? 0) }}
-                            </p>
-                        </div>
-
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">Driver</p>
-                            <p class="text-[11px] font-black text-slate-700 dark:text-slate-200 mt-1.5 uppercase truncate">
-                                {{ $queueHealth['driver'] ?? '-' }}
-                            </p>
-                        </div>
-                    </div>
-                </div>
 
                 <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
                     <div class="flex items-center justify-between gap-3">
@@ -512,6 +438,7 @@
 <script>
     const importTemplateLinks = @js($templateLinks);
     const importDataLinks = @js($dataLinks);
+    const importCategories = @js($categories);
     const activeImportUuid = @js($activeImportUuid);
     const importStatusUrl = @js(
         $activeImportUuid
@@ -550,20 +477,15 @@
         if (!selected) return;
 
         const category = selected.value;
-        const isPt3 = category === 'internal';
-        const label = isPt3 ? 'PT3' : 'PT2';
-        const hint = isPt3
-            ? 'Kolom wajib PT3 bernama id_ihld, nama_lop, dan branch. ID IHLD harus unik.'
-            : 'Kolom wajib PT2 bernama pid_sap, id_ihld, dan nama_lop. Satu PID dapat memiliki banyak LOP.';
+        const label = importCategories[category];
 
         const template = document.getElementById('projectImportTemplate');
         template.href = importTemplateLinks[category];
         template.textContent = `Unduh Template ${label}`;
-        document.getElementById('projectImportInfo').textContent = hint;
 
         const result = document.getElementById('projectImportData');
         result.href = importDataLinks[category];
-        result.textContent = isPt3 ? 'Master ID IHLD' : 'Data PT2';
+        result.textContent = `Project ${label}`;
     }
 
     function escapeHtml(value) {

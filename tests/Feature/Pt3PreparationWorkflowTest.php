@@ -30,8 +30,14 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE lops (id_lop INTEGER PRIMARY KEY, project_id INTEGER, id_ihld TEXT COLLATE NOCASE, lop_name TEXT,
                 program_sap TEXT, branch TEXT, sto TEXT, package_id INTEGER, start_tgl TEXT, mapping_status TEXT,
                 status_progress TEXT, is_golive BOOL DEFAULT 0, created_at TEXT, updated_at TEXT);
+            CREATE TABLE pt2_projects (id_pt2_project INTEGER PRIMARY KEY, customer_id INTEGER, project_name TEXT,
+                pid TEXT, pid_sap TEXT, program TEXT, branch TEXT, sto TEXT, mitra_name TEXT, created_at TEXT, updated_at TEXT);
+            CREATE TABLE pt2_lops (id_pt2_lop INTEGER PRIMARY KEY, pt2_project_id INTEGER,
+                id_ihld TEXT COLLATE NOCASE, lop_name TEXT, pid_sap TEXT, branch TEXT, sto TEXT, tematik TEXT,
+                batch TEXT, mitra_name TEXT, no_sp TEXT, tgl_sp TEXT, tgl_toc TEXT, status_progress TEXT,
+                created_at TEXT, updated_at TEXT);
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER, quantity_plan INTEGER);
-            CREATE TABLE packages (id_package INTEGER PRIMARY KEY, package_name TEXT);
+            CREATE TABLE packages (id_package INTEGER PRIMARY KEY, package_name TEXT, package_code TEXT, customer_id INTEGER);
             CREATE TABLE evidences (id_evidence INTEGER PRIMARY KEY, project_id INTEGER, status TEXT);
             CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, assigned_by INTEGER,
                 created_at TEXT, updated_at TEXT);
@@ -61,12 +67,13 @@ class Pt3PreparationWorkflowTest extends TestCase
         SQL);
 
         (require database_path('migrations/2026_12_10_100000_create_pt3_preparation_workflow.php'))->up();
+        (require database_path('migrations/2026_12_10_110000_index_pt2_lops_for_ihld_import.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
         ]);
         DB::table('customers')->insert(['id_customer' => 1]);
-        DB::table('packages')->insert(['id_package' => 1, 'package_name' => 'Package PT3']);
+        DB::table('packages')->insert(['id_package' => 1, 'package_name' => 'Package PT3', 'package_code' => 'PKG-1', 'customer_id' => 1]);
         Storage::fake('local');
         Storage::fake('public');
         Queue::fake();
@@ -179,7 +186,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseCount('import_processes', 1);
     }
 
-    public function test_superadmin_can_import_pt3_or_pt2_from_one_page_without_exbis(): void
+    public function test_superadmin_can_import_pt3_pt2_or_pt2_untsel_from_one_page(): void
     {
         $superadmin = $this->account('superadmin');
         $importPage = route('admin.import.pid', ['project_type' => 'internal']);
@@ -187,13 +194,17 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertSee('Bulk Import Project')
             ->assertSee('name="project_type" value="internal"', false)
             ->assertSee('name="project_type" value="pt2"', false)
-            ->assertDontSee('name="project_type" value="external"', false);
+            ->assertSee('name="project_type" value="pt2_untsel"', false)
+            ->assertDontSee('name="project_type" value="external"', false)
+            ->assertDontSee('Background Queue');
         $this->get(route('pt3.preparation.import.index'))->assertRedirect($importPage);
         $this->get(route('pt3.preparation.index'))->assertOk()->assertSee('Master ID IHLD');
         $this->get($importPage)->assertOk()->assertSee('Unduh Template PT3');
         $this->get(route('admin.import.pid', ['project_type' => 'pt2']))->assertOk()->assertSee('Unduh Template PT2');
+        $this->get(route('admin.import.pid', ['project_type' => 'pt2_untsel']))->assertOk()->assertSee('Unduh Template PT2 UNTSEL');
         $this->get(route('pt3.preparation.template'))->assertDownload('template-id-ihld-pt3.csv');
-        $this->get(route('admin.import.pid.template'))->assertDownload('template_import_pt2.csv');
+        $this->get(route('admin.import.pid.template'))->assertDownload('template-id-ihld-pt2.csv');
+        $this->get(route('admin.import.pid.template', ['project_type' => 'pt2_untsel']))->assertDownload('template-id-ihld-pt2-untsel.csv');
 
         $upload = UploadedFile::fake()->createWithContent('ihld.csv', "id_ihld,nama_lop,branch\nIHLD-1,LOP,KUPANG\n");
         $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => 'internal'])->assertSessionHasNoErrors();
@@ -202,15 +213,57 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertSame($superadmin->getKey(), $import->uploaded_by);
         $this->get(route('admin.import.pid.status', $import->uuid))->assertOk();
         $this->get(route('pt3.preparation.import.status', $import->uuid))->assertOk();
-        $pt2 = UploadedFile::fake()->createWithContent('pt2.csv', "pid_sap,id_ihld,nama_lop\nPID-1,IHLD-2,LOP PT2\n");
+        $pt2 = UploadedFile::fake()->createWithContent('pt2.csv', "id_ihld,nama_lop,branch\nIHLD-2,LOP PT2,KUPANG\n");
         $this->post(route('admin.import.pid.upload'), ['file' => $pt2, 'project_type' => 'pt2'])->assertSessionHasNoErrors();
         $pt2Import = ImportProcess::where('project_type', 'pt2')->firstOrFail();
-        $this->assertNull(data_get($pt2Import->summary, 'options.identity'));
+        $this->assertSame('ihld', data_get($pt2Import->summary, 'options.identity'));
         $this->get(route('admin.import.pid.status', $pt2Import->uuid))->assertOk();
         $this->get(route('pt3.preparation.import.status', $pt2Import->uuid))->assertNotFound();
+        $this->post(route('admin.import.pid.upload'), ['file' => $pt2, 'project_type' => 'pt2_untsel'])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('import_processes', ['project_type' => 'pt2_untsel']);
         $this->post(route('admin.import.pid.upload'), ['file' => $pt2, 'project_type' => 'external'])->assertSessionHasErrors('project_type');
-        $this->assertDatabaseCount('import_processes', 2);
+        $this->assertDatabaseCount('import_processes', 3);
         $this->post(route('pt3.preparation.review', 1), ['decision' => 'approve'])->assertForbidden();
+    }
+
+    public function test_pt2_import_keys_by_ihld_and_keeps_untsel_separate(): void
+    {
+        $this->actingAs($this->account('superadmin'));
+        $this->processPt2Import('pt2', "001,LOP Asli,KUPANG,PID-1\n002,LOP Kedua,KUPANG,PID-1\n");
+        DB::table('pt2_lops')->where('id_ihld', '001')->update(['status_progress' => 'survey']);
+        $reimport = $this->processPt2Import('pt2', "001,Judul Baru,MATARAM,PID-9\n");
+        $this->assertSame(1, $reimport->unchanged_count);
+        $untsel = $this->processPt2Import('pt2_untsel', "003,LOP UNTSEL,FLORES,\n001,Konflik,KUPANG,\n");
+        $this->assertSame(1, $untsel->invalid_rows);
+        $this->assertDatabaseHas('import_processes_errors', ['error_code' => 'ihld_category_conflict', 'id_ihld' => '001']);
+        $this->assertDatabaseCount('pt2_lops', 3);
+        $this->assertDatabaseHas('pt2_lops', ['id_ihld' => '001', 'pid_sap' => 'PID-1', 'lop_name' => 'LOP Asli', 'status_progress' => 'survey']);
+        $id = DB::table('pt2_lops')->where('id_ihld', '003')->value('pt2_project_id');
+        $this->assertDatabaseHas('pt2_projects', ['id_pt2_project' => $id, 'program' => 'PT 2 UNTSEL', 'pid_sap' => null]);
+    }
+
+    public function test_boq_form_hides_exbis_and_upload_rejects_it(): void
+    {
+        $this->actingAs($this->account('superadmin'))->get(route('admin.import.boq'))->assertOk()
+            ->assertSee('PKG-1 - Package PT3')
+            ->assertDontSee('value="external"', false)
+            ->assertDontSee('Background Queue');
+        $file = UploadedFile::fake()->create('boq.xlsx', 12, 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+        $this->post(route('admin.import.boq.upload'), [
+            'file' => $file, 'mapping_by' => 'id_ihld', 'project_type' => 'external', 'package_id' => 1,
+        ])->assertSessionHasErrors('project_type');
+        $this->assertDatabaseCount('import_processes', 0);
+    }
+
+    private function processPt2Import(string $category, string $rows): ImportProcess
+    {
+        $file = UploadedFile::fake()->createWithContent('pt2.csv', "id_ihld,nama_lop,branch,pid_sap\n".$rows);
+        $this->post(route('admin.import.pid.upload'), ['file' => $file, 'project_type' => $category])->assertSessionHasNoErrors();
+        $import = ImportProcess::latest('id_import')->firstOrFail();
+        app(PidImportService::class)->process($import);
+        $this->assertSame('completed', $import->fresh()->status);
+
+        return $import->fresh();
     }
 
     public function test_inbox_loads_one_page_without_querying_relationships_per_lop(): void

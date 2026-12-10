@@ -115,7 +115,7 @@
                         <td class="px-5 py-4">
                             <div class="min-w-[220px]">
                                 <p class="font-black text-gray-900 dark:text-white leading-snug">{{ $project->project_name ?? '-' }}</p>
-                                <p class="text-xs text-gray-500 mt-1">PID: {{ $project->pid ?? '-' }} · LOP: {{ $lop->lop_name ?? '-' }}</p>
+                                <p class="text-xs text-gray-500 mt-1">ID IHLD: {{ $lop->id_ihld ?? '-' }} · {{ $lop->lop_name ?? '-' }}</p>
                             </div>
                         </td>
                         <td class="px-5 py-4">

@@ -1126,6 +1126,10 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif,officer'])->group(fu
 | Eksternal) bisa diakses publik tanpa login. Sekarang digembok auth+role.
 |--------------------------------------------------------------------------
 */
+Route::get('/program/pt3', [ProgramController::class, 'pt3'])
+    ->middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer,admin_tif'])
+    ->name('program.pt3');
+
 Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer'])->prefix('program')->name('program.')->group(function () {
     Route::get('/osp', [ProgramController::class, 'osp'])->name('osp');
     Route::get('/node-b', [ProgramController::class, 'nodeb'])->name('nodeb');
@@ -1137,6 +1141,7 @@ Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer'])->p
     // filter yang aktif (search/region/branch/status_progress), atau seluruh
     // data kalau tidak ada filter aktif. Lihat ProgramController::exportProgramLop().
     Route::get('/osp/export', [ProgramController::class, 'exportOsp'])->name('osp.export');
+    Route::get('/pt3/export', [ProgramController::class, 'exportPt3'])->name('pt3.export');
     Route::get('/node-b/export', [ProgramController::class, 'exportNodeb'])->name('nodeb.export');
     Route::get('/hem/export', [ProgramController::class, 'exportHem'])->name('hem.export');
     Route::get('/olo/export', [ProgramController::class, 'exportOlo'])->name('olo.export');
@@ -1146,7 +1151,9 @@ Route::middleware(['auth', 'role:pm,tif,admin,superadmin,super_tif,officer'])->p
     // read-only LOP PT2 utk role pm/tif (role lain di grup ini dialihkan ke
     // admin.pt2.index oleh ProgramController::pt2(), lihat catatan di sana).
     Route::get('/pt2', [ProgramController::class, 'pt2'])->name('pt2');
+    Route::get('/pt2-untsel', [ProgramController::class, 'pt2Untsel'])->name('pt2-untsel');
     Route::get('/pt2/export', [ProgramController::class, 'exportPt2'])->name('pt2.export');
+    Route::get('/pt2-untsel/export', [ProgramController::class, 'exportPt2'])->name('pt2-untsel.export');
 
     // Menu BARU "Download Semua LOP" (permintaan user 2026-09-17) -- 2
     // tombol "Download PT 3" & "Download PT 2" utk role superadmin & tif/pm

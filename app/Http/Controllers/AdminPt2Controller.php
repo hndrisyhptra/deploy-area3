@@ -21,7 +21,7 @@ class AdminPt2Controller extends Controller
     | FUNGSI INDEX (HALAMAN DAFTAR PROJECT & LOP ACCORDION)
     |--------------------------------------------------------------------------
     */
-    public function index(Request $request)
+    public function index(Request $request, ?bool $untsel = null)
     {
         $query = Pt2Project::with([
             'lops.evidences:pt2_lop_id,stage',
@@ -29,6 +29,9 @@ class AdminPt2Controller extends Controller
             'lops.mancores:pt2_lop_id',
             'lops.dismantles:pt2_lop_id',
         ]);
+        if ($untsel !== null) {
+            $query->forUntsel($untsel);
+        }
 
         if ($request->filled('project_id')) {
             $query->where('id_pt2_project', (int) $request->project_id);
@@ -71,7 +74,8 @@ class AdminPt2Controller extends Controller
             $query->whereHas('lops', fn ($lop) => $lop->where('status_progress', $request->status_progress));
         }
 
-        $perPage = $request->input('per_page', 10);
+        $perPage = (int) $request->input('per_page', 10);
+        $perPage = in_array($perPage, [10, 20, 50, 100], true) ? $perPage : 10;
         $projects = $query->latest('updated_at')->paginate($perPage)->onEachSide(1)->withQueryString();
         $showAllLops = $request->boolean('show_all_lops') && $request->filled('project_id');
         $visibleLopsByProject = $projects->getCollection()->mapWithKeys(function (Pt2Project $project) use ($request, $showAllLops): array {
@@ -85,7 +89,9 @@ class AdminPt2Controller extends Controller
             'assignment.teknisi',
         ]);
 
-        $branches = Pt2Lop::whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch')->pluck('branch');
+        $branches = Pt2Lop::query()
+            ->when($untsel !== null, fn ($lops) => $lops->whereHas('project', fn ($project) => $project->forUntsel($untsel)))
+            ->whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch')->pluck('branch');
         $assignableUsers = User::roleCode('teknisi')
             ->with('roleRef')->get(['id_user', 'name', 'role_id']);
         $pt2AssignmentCounts = DB::table('pt2_assignments')
@@ -108,8 +114,17 @@ class AdminPt2Controller extends Controller
             'drop' => 'Drop (Batal)',
         ];
 
+        $programName = $untsel ? Pt2Project::PROGRAM_UNTSEL : 'PT 2';
+        $programRoute = match ($untsel) {
+            true => 'program.pt2-untsel',
+            false => 'program.pt2',
+            null => 'admin.pt2.index',
+        };
+        $importCategory = $untsel ? 'pt2_untsel' : 'pt2';
+
         return view('admin.pt2.index', compact(
-            'projects', 'branches', 'assignableUsers', 'pt2AssignmentCounts', 'statusOptions', 'visibleLopsByProject'
+            'projects', 'branches', 'assignableUsers', 'pt2AssignmentCounts', 'statusOptions', 'visibleLopsByProject',
+            'programName', 'programRoute', 'importCategory'
         ));
     }
 

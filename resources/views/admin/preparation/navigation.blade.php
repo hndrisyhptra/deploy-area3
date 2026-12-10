@@ -3,7 +3,6 @@
         ? [
             ['Master ID IHLD', 'pt3.preparation.index'],
             ['Bulk Import Project', 'admin.import.pid'],
-            ['OSP', 'pt3.preparation.osp'],
             ['Bulk Import BOQ', 'admin.import.boq'],
             ['Data BOQ', 'admin.data-boq'],
         ]
@@ -12,6 +11,18 @@
             ['Approval Eviden', 'admin.evidences.approval'],
         ];
 @endphp
+
+@if(auth()->user()->role === 'admin_tif')
+    <div class="space-y-1" x-data="{ open: {{ request()->routeIs('program.pt3') ? 'true' : 'false' }} }">
+        <button type="button" @click="open = !open" :aria-expanded="open.toString()"
+                class="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">
+            Project
+        </button>
+        <div x-show="open" class="ml-5 border-l border-gray-200 pl-3 dark:border-gray-700">
+            @include('partials.project-menu-links', ['pt3Only' => true])
+        </div>
+    </div>
+@endif
 
 @foreach($preparationNav as [$label, $route])
     <a href="{{ route($route) }}"

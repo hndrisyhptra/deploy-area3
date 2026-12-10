@@ -59,45 +59,6 @@
     $lastUploaderInitials =
         $makeInitials($lastUploaderName);
 
-    $queueHealth = $queueHealth ?? [
-        'state' => 'normal',
-        'label' => 'Normal',
-        'description' => 'Tidak ada antrean BOQ yang tertahan.',
-        'queued_count' => 0,
-        'processing_count' => 0,
-        'driver' => config('queue.default'),
-    ];
-
-    $queueHealthClass =
-        match ($queueHealth['state'] ?? 'normal') {
-            'processing' =>
-                'bg-blue-100 text-blue-700',
-
-            'waiting' =>
-                'bg-amber-100 text-amber-700',
-
-            'warning' =>
-                'bg-red-100 text-red-700',
-
-            default =>
-                'bg-emerald-100 text-emerald-700',
-        };
-
-    $queueDotClass =
-        match ($queueHealth['state'] ?? 'normal') {
-            'processing' =>
-                'bg-blue-500 animate-pulse',
-
-            'waiting' =>
-                'bg-amber-500',
-
-            'warning' =>
-                'bg-red-500',
-
-            default =>
-                'bg-emerald-500',
-        };
-
     $lastStatus = $lastHistory?->status ?? null;
 
     [$lastStatusLabel, $lastStatusClass] =
@@ -153,7 +114,7 @@
                     </h1>
 
                     <p class="text-sm text-slate-500 mt-2 max-w-3xl">
-                        Import BOQ matrix untuk Regular, Exbis, dan Program PT 2 dengan pemetaan LOP, validasi package, dan proses background.
+                        Import BOQ untuk PT3 dan PT2 menggunakan pemetaan LOP dan validasi package.
                     </p>
                 </div>
 
@@ -700,15 +661,15 @@
                                 <span class="text-red-500">*</span>
                             </label>
 
-                            <div class="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
 
                                 <label class="flex items-center gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 dark:bg-slate-950 cursor-pointer">
                                     <input
                                         type="radio"
                                         name="project_type"
                                         value="internal"
-                                        checked
-                                        onchange="toggleCustomerType()"
+                                        @checked(auth()->user()->role === 'admin_tif' || old('project_type', 'internal') !== 'pt2')
+                                        onchange="toggleBoqCategory()"
                                     >
                                     <span class="text-sm font-bold">
                                         Program PT 3
@@ -720,20 +681,9 @@
                                     <input
                                         type="radio"
                                         name="project_type"
-                                        value="external"
-                                        onchange="toggleCustomerType()"
-                                    >
-                                    <span class="text-sm font-bold text-black-700">
-                                        Exbis
-                                    </span>
-                                </label>
-
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-black-200 bg-slate-50 cursor-pointer">
-                                    <input
-                                        type="radio"
-                                        name="project_type"
                                         value="pt2"
-                                        onchange="toggleCustomerType()"
+                                        @checked(old('project_type') === 'pt2')
+                                        onchange="toggleBoqCategory()"
                                     >
                                     <span class="text-sm font-bold text-black-700">
                                         Program PT 2
@@ -746,47 +696,7 @@
                         </div>
 
 
-                        <input
-                            type="hidden"
-                            name="customer_id"
-                            id="final_customer_id"
-                            value="1"
-                        >
-
-
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-
-                            {{-- CUSTOMER EXBIS --}}
-                            <div
-                                id="wrapper_customer_exbis"
-                                class="hidden"
-                            >
-
-                                <label class="block text-xs font-black text-slate-500 uppercase mb-2">
-                                    Customer Exbis
-                                    <span class="text-red-500">*</span>
-                                </label>
-
-                                <select
-                                    id="select_customer_exbis"
-                                    onchange="updateCustomerAndPackages()"
-                                    class="w-full h-12 rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-white text-sm"
-                                >
-                                    <option value="">
-                                        -- Pilih Customer --
-                                    </option>
-
-                                    @foreach($customers as $customer)
-                                        @if((int) $customer->id_customer !== 1)
-                                            <option value="{{ $customer->id_customer }}">
-                                                {{ $customer->customer_name }}
-                                            </option>
-                                        @endif
-                                    @endforeach
-
-                                </select>
-
-                            </div>
 
 
                             {{-- PACKAGE --}}
@@ -809,6 +719,11 @@
                                     <option value="">
                                         -- Pilih Package --
                                     </option>
+                                    @foreach($packages as $package)
+                                        <option value="{{ $package->id_package }}" @selected((string) old('package_id') === (string) $package->id_package)>
+                                            {{ $package->package_code }} - {{ $package->package_name }}
+                                        </option>
+                                    @endforeach
                                 </select>
 
                             </div>
@@ -886,68 +801,6 @@
 
             {{-- SIDEBAR --}}
             <div class="xl:col-span-4 space-y-5">
-
-                {{-- QUEUE HEALTH --}}
-                <div class="bg-white dark:bg-slate-900 rounded-[0.5rem] border border-slate-200 dark:border-slate-800 p-5 shadow-sm">
-
-                    <div class="flex items-start justify-between gap-3">
-
-                        <div>
-                            <p class="text-[10px] font-black uppercase tracking-wider text-slate-400">
-                                System Status
-                            </p>
-
-                            <h2 class="text-sm font-black text-slate-900 dark:text-white mt-0.5">
-                                Background Queue
-                            </h2>
-                        </div>
-
-                        <span class="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[9px] font-black uppercase {{ $queueHealthClass }}">
-                            <span class="w-1.5 h-1.5 rounded-full {{ $queueDotClass }}"></span>
-                            {{ $queueHealth['label'] ?? 'Normal' }}
-                        </span>
-
-                    </div>
-
-                    <p class="text-[11px] text-slate-500 mt-3 leading-relaxed">
-                        {{ $queueHealth['description'] ?? '-' }}
-                    </p>
-
-                    <div class="grid grid-cols-3 gap-2 mt-4">
-
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">
-                                Menunggu
-                            </p>
-
-                            <p class="text-lg font-black text-amber-600 mt-0.5">
-                                {{ number_format($queueHealth['queued_count'] ?? 0) }}
-                            </p>
-                        </div>
-
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">
-                                Diproses
-                            </p>
-
-                            <p class="text-lg font-black text-blue-600 mt-0.5">
-                                {{ number_format($queueHealth['processing_count'] ?? 0) }}
-                            </p>
-                        </div>
-
-                        <div class="rounded-lg bg-slate-50 dark:bg-slate-950 p-2.5">
-                            <p class="text-[9px] uppercase font-bold text-slate-400">
-                                Driver
-                            </p>
-
-                            <p class="text-[11px] font-black text-slate-700 dark:text-slate-200 mt-1.5 uppercase truncate">
-                                {{ $queueHealth['driver'] ?? '-' }}
-                            </p>
-                        </div>
-
-                    </div>
-
-                </div>
 
 
                 {{-- RULES --}}
@@ -1161,8 +1014,6 @@
 <script>
 document.addEventListener('DOMContentLoaded', function () {
 
-    const allPackages = @json($packages);
-
     const activeImportUuid = @js($activeImportUuid);
 
     const statusUrl = @js(
@@ -1245,165 +1096,10 @@ document.addEventListener('DOMContentLoaded', function () {
     };
 
 
-    window.toggleCustomerType = function () {
-
-        const selected =
-            document.querySelector(
-                'input[name="project_type"]:checked'
-            );
-
-        if (!selected) {
-            return;
-        }
-
-        const type =
-            selected.value;
-
-        const wrapperExbis =
-            document.getElementById(
-                'wrapper_customer_exbis'
-            );
-
-        const selectExbis =
-            document.getElementById(
-                'select_customer_exbis'
-            );
-
-        const wrapperPackage =
-            document.getElementById(
-                'wrapper_package'
-            );
-
-        const customerInput =
-            document.getElementById(
-                'final_customer_id'
-            );
-
-        const pt2Info =
-            document.getElementById(
-                'pt2Info'
-            );
-
-        wrapperExbis.classList.add(
-            'hidden'
-        );
-
-        wrapperPackage.classList.add(
-            'md:col-span-2'
-        );
-
-        pt2Info.classList.add(
-            'hidden'
-        );
-
-        selectExbis.required =
-            false;
-
-        selectExbis.value =
-            '';
-
-        customerInput.value =
-            '1';
-
-        if (type === 'external') {
-
-            wrapperExbis.classList.remove(
-                'hidden'
-            );
-
-            wrapperPackage.classList.remove(
-                'md:col-span-2'
-            );
-
-            selectExbis.required =
-                true;
-
-            customerInput.value =
-                '';
-
-        } else if (type === 'pt2') {
-
-            pt2Info.classList.remove(
-                'hidden'
-            );
-        }
-
-        updatePackageDropdown();
+    window.toggleBoqCategory = function () {
+        const selected = document.querySelector('input[name="project_type"]:checked');
+        document.getElementById('pt2Info')?.classList.toggle('hidden', selected?.value !== 'pt2');
     };
-
-
-    window.updateCustomerAndPackages = function () {
-
-        const selectExbis =
-            document.getElementById(
-                'select_customer_exbis'
-            );
-
-        const customerInput =
-            document.getElementById(
-                'final_customer_id'
-            );
-
-        customerInput.value =
-            selectExbis.value;
-
-        updatePackageDropdown();
-    };
-
-
-    function updatePackageDropdown() {
-
-        const customerId =
-            document.getElementById(
-                'final_customer_id'
-            )?.value;
-
-        const packageSelect =
-            document.getElementById(
-                'package_id'
-            );
-
-        if (!packageSelect) {
-            return;
-        }
-
-        packageSelect.innerHTML =
-            '<option value="">-- Pilih Package --</option>';
-
-        if (!customerId) {
-            packageSelect.disabled =
-                true;
-
-            return;
-        }
-
-        packageSelect.disabled =
-            false;
-
-        allPackages
-            .filter(
-                pkg =>
-                    String(pkg.customer_id)
-                    === String(customerId)
-            )
-            .forEach(pkg => {
-
-                const option =
-                    document.createElement(
-                        'option'
-                    );
-
-                option.value =
-                    pkg.id_package;
-
-                option.textContent =
-                    `${pkg.package_code ?? '-'} - ${pkg.package_name ?? '-'}`;
-
-                packageSelect.appendChild(
-                    option
-                );
-            });
-    }
 
 
     function renderStatusBadge(status) {
@@ -2091,7 +1787,7 @@ document.addEventListener('DOMContentLoaded', function () {
     );
 
 
-    toggleCustomerType();
+    toggleBoqCategory();
 
     if (
         activeImportUuid

@@ -3,7 +3,7 @@
 @section('content')
 @php
     $labels = \App\Models\Pt3Preparation::STATUSES;
-    $title = $reviewer ? 'Inbox Go Deploy' : ($osp ? 'Program OSP' : 'Master ID IHLD');
+    $title = $reviewer ? 'Inbox Go Deploy' : ($projectPage ? 'Project PT 3' : 'Master ID IHLD');
     $field = 'w-full rounded-lg border-slate-300 bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white';
     $button = 'inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700';
 @endphp
@@ -65,7 +65,7 @@
                         </td>
                         <td class="px-4 py-3">{{ $labels[$preparation->review_status] }}</td>
                         <td class="px-4 py-3">
-                            @if($osp)
+                            @if($projectPage)
                                 <details class="min-w-36">
                                     <summary class="cursor-pointer font-semibold">Aksi LOP</summary>
                                     <form action="{{ route('pt3.preparation.kml', $preparation->lop_id) }}" method="post" enctype="multipart/form-data" class="my-3 space-y-2">
