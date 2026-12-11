@@ -16,7 +16,7 @@
 # Setelah itu file-file ini tidak dipakai lagi (data hidup di volume dbdata).
 #
 # Akses publik lewat Cloudflare Tunnel (container angkasa-cloudflared):
-#   dompis.solusee.id -> http://10.110.13.17:8130
+#   impact.solusee.id -> http://10.110.13.17:8130
 
 name: dompis
 

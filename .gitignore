@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!.env.docker.example
 .phpactor.json
 .phpunit.result.cache
 /.fleet
@@ -53,3 +54,4 @@ __pycache__/
 # Dokumen internal (RAB proposal) — tidak masuk repo
 /docs/RAB_Proposal_Deployment_Dompis.xlsx
 /docs/build_rab_proposal.py
+/docs/usage/
