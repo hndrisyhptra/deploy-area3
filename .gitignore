@@ -3,6 +3,7 @@
 .env
 .env.*
 !.env.example
+!.env.docker.example
 .phpactor.json
 .phpunit.result.cache
 /.fleet
@@ -36,3 +37,21 @@ __pycache__/
 /.agents/
 /.codex/
 *.md
+
+# Dump database (berisi skema/data produksi) — jangan pernah di-commit
+/docs/*.sql
+/docs/*.sql.gz
+*.sql.gz
+
+# Backup env & file database lokal — jangan di-commit
+.env.bak
+/dompis_cons
+
+# Dokumen proposal/RAB pengadaan (berisi estimasi harga) — jangan di-commit
+/docs/*.xlsx
+/docs/build_rab_proposal.py
+
+# Dokumen internal (RAB proposal) — tidak masuk repo
+/docs/RAB_Proposal_Deployment_Dompis.xlsx
+/docs/build_rab_proposal.py
+/docs/usage/
