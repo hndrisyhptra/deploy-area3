@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Lop;
 use App\Models\LopIhldMetadata;
 use App\Models\Project;
 use App\Models\ProjectStage;
@@ -24,7 +25,7 @@ class IhldData
 
     public function summary(Builder $query, string $category): array
     {
-        $boq = $this->boqExists($category === 'pt3');
+        $boq = $this->boqReadyCondition($category === 'pt3');
         $row = (clone $query)->selectRaw("
             COUNT(*) AS total,
             SUM(CASE WHEN {$boq} THEN 1 ELSE 0 END) AS boq_ready,
@@ -86,7 +87,7 @@ class IhldData
         $pt3 = $category === 'pt3';
         $key = $this->idColumn($category);
         $branch = $this->branchColumn($pt3);
-        $boq = $this->boqExists($pt3);
+        $boq = $this->boqReadyCondition($pt3);
         $query->select("{$key} as lop_id", $pt3 ? 'l.project_id' : 'l.pt2_project_id as project_id',
             'l.id_ihld', 'l.lop_name', 'p.project_name', 'p.program', 'l.sto', 'l.batch', 'l.status_progress')
             ->selectRaw("{$branch} AS branch, CASE WHEN {$boq} THEN 1 ELSE 0 END AS has_boq");
@@ -140,16 +141,12 @@ class IhldData
         return $pt3 ? 'UPPER(TRIM(l.branch))' : "UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))";
     }
 
-    private function boqExists(bool $pt3): string
+    private function boqReadyCondition(bool $pt3): string
     {
         if (! $pt3) {
             return 'EXISTS (SELECT 1 FROM pt2_boq_items b WHERE b.pt2_lop_id = l.id_pt2_lop AND b.quantity_plan IS NOT NULL)';
         }
 
-        // BOQ tanpa lop_id hanya bisa dikaitkan ke project dengan satu LOP.
-        return 'EXISTS (SELECT 1 FROM boq_items b WHERE b.project_id = l.project_id AND b.quantity_plan IS NOT NULL
-            AND (b.lop_id = l.id_lop OR (b.lop_id IS NULL AND NOT EXISTS (
-                SELECT 1 FROM lops sibling WHERE sibling.project_id = l.project_id AND sibling.id_lop <> l.id_lop
-            ))))';
+        return Lop::boqPlanReadySql('l');
     }
 }

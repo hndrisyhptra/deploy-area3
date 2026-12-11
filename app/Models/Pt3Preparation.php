@@ -43,13 +43,14 @@ class Pt3Preparation extends Model
 
     public function scopeForDistrict(Builder $query, User $user): Builder
     {
-        $district = self::districtKey($user->branch);
+        $location = $user->ihldDistrict();
+        $district = $location['branch'] ?? '';
 
         if ($district === '') {
             return $query->whereRaw('1 = 0');
         }
 
-        return $query->whereIn('district', array_unique([$district, IhldLocation::branchKey($district)]))
+        return $query->whereIn('district', $district === 'SURAKARTA' ? [$district, 'SOLO'] : [$district])
             ->when(app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata'),
                 fn (Builder $items) => $items->where(fn (Builder $scope) => $scope->whereDoesntHave('ihldMetadata')
                     ->orWhereHas('ihldMetadata.location', fn (Builder $location) => $location->forUser($user))));

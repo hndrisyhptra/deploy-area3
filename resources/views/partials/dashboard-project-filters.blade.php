@@ -16,6 +16,7 @@
                    gap-4
                    items-end" >
 
+            @unless($branchDashboard ?? false)
             {{-- REGION --}}
             <div class="space-y-1.5">
 
@@ -92,6 +93,7 @@
                     @endforeach
                 </select>
             </div>
+            @endunless
             {{-- PROGRAM --}}
             <div class="space-y-1.5">
                 <label

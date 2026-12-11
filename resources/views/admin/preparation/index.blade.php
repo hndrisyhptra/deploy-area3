@@ -7,12 +7,12 @@
     $field = 'w-full rounded-lg border-slate-300 bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white';
     $button = 'inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700';
 @endphp
-<div class="mx-auto max-w-screen-2xl space-y-5 text-slate-900 dark:text-slate-100">
+<div class="mx-auto max-w-screen-2xl space-y-5 text-slate-900 dark:text-slate-100" x-data>
     <header class="flex flex-wrap items-center justify-between gap-3">
         <div>
             <h1 class="text-2xl font-black">{{ $title }}</h1>
             @if($reviewer)
-                <p class="text-sm text-slate-500 dark:text-slate-400">Area {{ auth()->user()->area_id ?: '—' }} · {{ auth()->user()->region ?: '—' }} · {{ auth()->user()->branch ?: '—' }}</p>
+                <p class="text-sm text-slate-500 dark:text-slate-400">Area {{ $district['area_id'] ?? '—' }} · {{ ($district['region'] ?? '') ?: '—' }} · {{ ($district['branch'] ?? '') ?: '—' }}</p>
             @endif
         </div>
     </header>
@@ -63,7 +63,7 @@
                         <td class="px-4 py-3">{{ $preparation->district }}</td>
                         <td class="px-4 py-3">{{ $metadataAvailable ? ($preparation->ihldMetadata?->status_order ?? '—') : '—' }}</td>
                         <td class="whitespace-nowrap px-4 py-3">
-                            {{ $preparation->lop->has_boq_plan && $preparation->lop->package_id ? 'BOQ siap' : 'BOQ belum siap' }}
+                            {{ $preparation->lop->boq_plan_ready ? 'BOQ siap' : 'BOQ belum siap' }}
                         </td>
                         <td class="px-4 py-3">
                             {{ $labels[$preparation->review_status] }}
@@ -82,10 +82,22 @@
                                     </form>
                                 </details>
                             @endif
-                            @if($reviewer && $preparation->canAssignMitra())
-                                <a class="block font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.show', $preparation->lop_id) }}#assign-mitra">Assign Mitra</a>
+                            @if($reviewer)
+                                @php($verificationStage = in_array($preparation->lop->status_progress, \App\Services\Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true))
+                                @include('admin.preparation.row-actions', [
+                                    'menuId' => 'preparation-menu-'.$preparation->lop_id,
+                                    'detailUrl' => route('pt3.preparation.show', $preparation->lop_id),
+                                    'kmlUrl' => $preparation->lop->project?->kml_file
+                                        ? route('pt3.preparation.view-kml', $preparation->lop_id) : null,
+                                    'verifyUrl' => $verificationStage && $preparation->review_status === 'pending'
+                                        ? route('pt3.preparation.action-form', [$preparation->lop_id, 'review']) : null,
+                                    'assignUrl' => $verificationStage && $preparation->canAssignMitra()
+                                        && $preparation->lop->boq_plan_ready
+                                        ? route('pt3.preparation.action-form', [$preparation->lop_id, 'assign']) : null,
+                                ])
+                            @else
+                                <a class="font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.show', $preparation->lop_id) }}">Detail LOP</a>
                             @endif
-                            <a class="font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.show', $preparation->lop_id) }}">Detail LOP</a>
                         </td>
                     </tr>
                 @empty
@@ -95,5 +107,8 @@
         </table>
     </div>
     {{ $preparations->links() }}
+    @if($reviewer)
+        @include('admin.preparation.action-modal')
+    @endif
 </div>
 @endsection

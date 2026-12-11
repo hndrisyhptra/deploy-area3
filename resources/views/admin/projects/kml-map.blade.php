@@ -10,18 +10,19 @@
                 View KML
             </h1>
             <p class="text-sm text-gray-500">
-                {{ $project->lop_name ?? $project->project_name ?? 'Detail Peta KML' }}
+                {{ $mapTitle ?? $project->lop_name ?? $project->project_name ?? 'Detail Peta KML' }}
             </p>
         </div>
 
-        <a href="{{ route('projects.index') }}"
-           class="h-10 px-4 inline-flex items-center rounded-xl border border-gray-300 text-sm font-bold">
+        <a href="{{ $backUrl ?? route('projects.index') }}"
+           class="h-10 px-4 inline-flex items-center rounded-lg border border-gray-300 text-sm font-bold dark:border-gray-700">
             Kembali
         </a>
     </div>
 
-    <div class="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden">
-        <div id="map" class="w-full" style="height: 650px;"></div>
+    <div class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 overflow-hidden">
+        <p id="kml-map-status" role="status" class="px-4 py-3 text-sm text-slate-600 dark:text-slate-300">Memuat peta…</p>
+        <div id="map" aria-label="Peta KML" class="w-full" style="height: min(650px, 70vh);"></div>
     </div>
 
 </div>
@@ -29,11 +30,15 @@
 <link rel="stylesheet" href="https://unpkg.com/leaflet/dist/leaflet.css">
 
 <script src="https://unpkg.com/leaflet/dist/leaflet.js"></script>
-<script src="https://unpkg.com/leaflet-omnivore/leaflet-omnivore.min.js"></script>
 <script src="https://unpkg.com/togeojson@0.16.0"></script>
 
 <script>
 document.addEventListener('DOMContentLoaded', async function () {
+    const status = document.getElementById('kml-map-status');
+    if (!window.L || !window.toGeoJSON) {
+        status.textContent = 'Komponen peta gagal dimuat. Coba muat ulang halaman.';
+        return;
+    }
     const map = L.map('map').setView([-2.5489, 118.0149], 5);
 
     L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', {
@@ -41,14 +46,19 @@ document.addEventListener('DOMContentLoaded', async function () {
         attribution: '&copy; OpenStreetMap'
     }).addTo(map);
 
-    const kmlUrl = @json($kmlUrl);
-
-    const response = await fetch(kmlUrl);
-    const kmlText = await response.text();
-
-    const parser = new DOMParser();
-    const kml = parser.parseFromString(kmlText, 'text/xml');
-    const geojson = toGeoJSON.kml(kml);
+    let geojson;
+    try {
+        const response = await fetch(@js($kmlUrl));
+        if (!response.ok || response.redirected) throw new Error('KML gagal dimuat');
+        const kml = new DOMParser().parseFromString(await response.text(), 'application/xml');
+        if (kml.querySelector('parsererror') || kml.documentElement.localName !== 'kml') {
+            throw new Error('Format KML tidak valid');
+        }
+        geojson = toGeoJSON.kml(kml);
+    } catch {
+        status.textContent = 'File KML tidak bisa dibuka. Periksa format atau unggahan KML.';
+        return;
+    }
 
     let totalLength = 0;
 
@@ -103,7 +113,7 @@ document.addEventListener('DOMContentLoaded', async function () {
             if (feature.geometry.type === 'LineString') {
                 const length = calculateLineLength(feature.geometry.coordinates);
                 totalLength += length;
-                lengthText = `<br><b>Panjang:</b> ${formatLength(length)}`;
+                lengthText = 'Panjang: ' + formatLength(length);
             }
 
             if (feature.geometry.type === 'MultiLineString') {
@@ -114,24 +124,26 @@ document.addEventListener('DOMContentLoaded', async function () {
                 });
 
                 totalLength += multiLength;
-                lengthText = `<br><b>Panjang:</b> ${formatLength(multiLength)}`;
+                lengthText = 'Panjang: ' + formatLength(multiLength);
             }
 
             const name = props.name || 'Tanpa Nama';
             const description = props.description || '-';
 
-            layer.bindPopup(`
-                <div style="min-width:220px">
-                    <b>${name}</b>
-                    <div style="margin-top:6px;font-size:12px;">
-                        ${description}
-                        ${lengthText}
-                    </div>
-                </div>
-            `);
+            const popup = document.createElement('div');
+            popup.className = 'min-w-[180px]';
+            const title = document.createElement('strong');
+            title.textContent = name;
+            const details = document.createElement('p');
+            details.style.whiteSpace = 'pre-line';
+            details.textContent = lengthText ? description + '\n' + lengthText : description;
+            popup.append(title, details);
+            layer.bindPopup(popup);
 
             if (name && feature.geometry.type !== 'Point') {
-                layer.bindTooltip(name, {
+                const tooltip = document.createElement('span');
+                tooltip.textContent = name;
+                layer.bindTooltip(tooltip, {
                     permanent: false,
                     direction: 'top'
                 });
@@ -143,6 +155,9 @@ document.addEventListener('DOMContentLoaded', async function () {
         map.fitBounds(kmlLayer.getBounds(), {
             padding: [30, 30]
         });
+        status.hidden = true;
+    } else {
+        status.textContent = 'File KML tidak berisi objek yang dapat ditampilkan.';
     }
 
     L.control.layers({

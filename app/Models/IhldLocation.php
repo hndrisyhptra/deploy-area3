@@ -11,9 +11,11 @@ class IhldLocation extends Model
 
     public function scopeForUser(Builder $query, User $user): Builder
     {
-        return $query->where('area_id', $user->area_id)
-            ->where('region', self::regionKey($user->region))
-            ->where('branch', self::branchKey($user->branch));
+        $district = $user->ihldDistrict();
+
+        return $district && $district['area_id'] !== null && $district['region'] !== '' && $district['branch'] !== ''
+            ? $query->where($district)
+            : $query->whereRaw('1 = 0');
     }
 
     public static function key(?string $value): string
@@ -23,10 +25,11 @@ class IhldLocation extends Model
 
     public static function regionKey(?string $value): string
     {
-        $key = self::key(str_replace(['-', '–'], ' ', (string) $value));
+        $key = preg_replace('/^REGION\s+/', '', self::key(str_replace(['-', '–'], ' ', (string) $value)));
 
         return match ($key) {
             'BALI NUSRA', 'BALI NUSA TENGGARA' => 'BALNUS',
+            'JATENGDIY' => 'JATENG DIY',
             default => $key,
         };
     }

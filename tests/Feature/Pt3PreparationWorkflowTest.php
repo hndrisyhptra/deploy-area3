@@ -114,6 +114,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         $show = route('pt3.preparation.show', $id);
         $assign = route('pt3.preparation.assign', $id);
         $review = route('pt3.preparation.review', $id);
+        $verifyModal = route('pt3.preparation.action-form', [$id, 'review']);
+        $assignModal = route('pt3.preparation.action-form', [$id, 'assign']);
         $upload = route('waspang.evidence.upload', $lop->project_id);
 
         $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertDontSee('LOP Kupang');
@@ -122,18 +124,31 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         $this->uploadBoq($admin, $lop->id_ihld, 0);
         $this->assertSame('inisiasi', $lop->fresh()->status_progress);
+        $this->actingAs($admin)->getJson(route('dashboard', ['category' => 'PT 3', 'detail' => 'boq_ready']))
+            ->assertOk()->assertJsonPath('count', 0);
+        $this->get(route('admin.data-ihld'))->assertViewHas('stats', fn ($stats) => $stats['boq_ready'] === 0);
+        $this->get(route('program.pt3'))->assertSee('BOQ belum siap');
         $this->uploadBoq($admin, $lop->id_ihld, 10);
         $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $this->getJson(route('dashboard', ['category' => 'PT 3', 'detail' => 'boq_ready']))
+            ->assertOk()->assertJsonPath('count', 1);
+        $this->get(route('admin.data-ihld'))->assertViewHas('stats', fn ($stats) => $stats['boq_ready'] === 1);
         $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'review_status' => 'pending', 'drm_at' => null]);
         $this->uploadBoq($admin, $lop->id_ihld, 10);
         $this->assertSame(1, $lop->stageHistories()->where('stage_code', 'go_deploy')->count());
 
         $this->actingAs($outside)->get(route('pt3.preparation.index'))->assertOk()->assertDontSee('LOP Kupang');
+        $this->get($verifyModal)->assertNotFound();
+        $this->get($assignModal)->assertNotFound();
         $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertNotFound();
         $this->post($review, ['decision' => 'approve'])->assertNotFound();
         $this->actingAs($admin)->post($review, ['decision' => 'approve'])->assertForbidden();
+        $this->get($verifyModal)->assertForbidden();
 
-        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')->assertSee('Assign Mitra');
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')
+            ->assertSee('Aksi LOP')->assertSee('Verifikasi Go Deploy')->assertSee('Assign Mitra');
+        $this->get($verifyModal)->assertOk()->assertSee('NDE Penunjukan Mitra')->assertSee('Setujui Go Deploy');
+        $this->get($assignModal)->assertOk()->assertSee('Cari Mitra')->assertSee('Penugasan sekaligus menyetujui Go Deploy.');
         $this->get($show)->assertOk()->assertSee('Setujui Go Deploy');
         $this->from($show)->post($review, ['decision' => 'return', 'note' => 'Periksa BOQ'])->assertRedirect()->assertSessionHasNoErrors();
         $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertSessionHasErrors('preparation');
@@ -142,6 +157,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('go_deploy', $lop->fresh()->status_progress);
         $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'review_status' => 'assigned']);
+        $this->get($assignModal)->assertStatus(409);
         $this->assertDatabaseHas('pro_assign', [
             'project_id' => $lop->project_id, 'waspang_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
         ]);
@@ -193,6 +209,13 @@ class Pt3PreparationWorkflowTest extends TestCase
     {
         $admin = $this->account('admin_tif');
         $first = $this->importIhld($admin, "IHLD-1,LOP Asli,KUPANG\nihld-1,Duplikat,MATARAM\n");
+        $firstImport = ImportProcess::query()->latest('id_import')->firstOrFail();
+        $this->assertSame(1, (int) $firstImport->created_count);
+        $this->assertSame(1, $firstImport->summary['project_created']);
+        $this->assertSame(1, $firstImport->summary['lop_created']);
+        $firstImport->update(['created_count' => 2]);
+        $this->actingAs($admin)->getJson(route('admin.import.pid.status', $firstImport->uuid))
+            ->assertOk()->assertJsonPath('data.created_count', 1);
         $this->importIhld($admin, "ihld-1,Nama Baru,MATARAM\n");
 
         $this->assertDatabaseCount('lops', 1);
@@ -201,6 +224,34 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseHas('import_processes_errors', ['error_code' => 'duplicate_data']);
         $this->assertSame('LOP Asli', $first->lop->fresh()->lop_name);
         $this->assertSame('KUPANG', $first->fresh()->district);
+    }
+
+    public function test_waspang_tif_can_view_the_admin_kml_only_in_its_district(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $outside = $this->account('waspang_tif', 'MATARAM');
+        $lop = $this->importIhld($admin, "KML-01,LOP Peta Kupang,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+
+        $viewKml = route('pt3.preparation.view-kml', $lop);
+        $fileKml = route('pt3.preparation.view-kml', ['lop' => $lop->getKey(), 'file' => 1]);
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertDontSee('View KML');
+        $this->get($viewKml)->assertNotFound();
+
+        $kml = '<kml xmlns="http://www.opengis.net/kml/2.2"><Placemark><name>Patok</name><Point><coordinates>123.61,-10.17,0</coordinates></Point></Placemark></kml>';
+        $this->actingAs($admin)->post(route('pt3.preparation.kml', $lop), [
+            'kml_file' => UploadedFile::fake()->createWithContent('desain.kml', $kml),
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        Storage::disk('public')->assertExists($lop->project->fresh()->kml_file);
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('View KML')->assertSee($viewKml);
+        $this->get($viewKml)->assertOk()->assertViewIs('admin.projects.kml-map')
+            ->assertViewHas('kmlUrl', $fileKml)->assertSee('LOP Peta Kupang');
+        $file = $this->get($fileKml)->assertOk()->assertHeader('Content-Type', 'application/vnd.google-earth.kml+xml');
+        $this->assertSame($kml, $file->streamedContent());
+        $this->actingAs($outside)->get($viewKml)->assertNotFound();
+        $this->get($fileKml)->assertNotFound();
+        $this->actingAs($this->account('waspang'))->get($fileKml)->assertForbidden();
     }
 
     public function test_workbook_metadata_and_regional_inbox_for_all_three_categories(): void
@@ -212,6 +263,11 @@ class Pt3PreparationWorkflowTest extends TestCase
         $wrongArea->update(['area_id' => 2, 'region' => 'JATENG DIY']);
         $wrongRegion = $this->account('waspang_tif', 'SURAKARTA');
         $wrongRegion->update(['area_id' => 3, 'region' => 'JATIM']);
+        (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
+        (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
+        $reviewer->refresh();
+        $wrongArea->refresh();
+        $wrongRegion->refresh()->update(['branch_id' => $reviewer->branch_id]);
         $mitra = $this->account('waspang');
         $otherMitra = $this->account('waspang');
 
@@ -244,6 +300,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         }
         $pt2 = Pt2Lop::where('id_ihld', 'PT2-110')->firstOrFail();
         $untsel = Pt2Lop::where('id_ihld', 'PT2-120')->firstOrFail();
+        $outsideProject = DB::table('pt2_projects')->insertGetId(['project_name' => 'PT2 luar branch', 'branch' => 'MATARAM']);
+        DB::table('pt2_lops')->insert(['pt2_project_id' => $outsideProject, 'lop_name' => 'LOP luar branch', 'branch' => 'MATARAM']);
         $this->assertSame(0, $untsel->ihldMetadata->port_plan);
         $this->assertNull($untsel->ihldMetadata->capex_per_port);
 
@@ -276,18 +334,28 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         $inbox = route('pt3.preparation.index');
         $untselInbox = route('pt3.preparation.index', ['category' => 'pt2_untsel']);
+        $untselAssignModal = route('waspang-tif.pt2.assign-form', $untsel);
         foreach ([$wrongArea, $wrongRegion] as $outside) {
             $this->actingAs($outside)->get($inbox)->assertOk()->assertDontSee('Proyek dari Template PT3');
             $this->get($untselInbox)->assertOk()->assertDontSee('PT2-120');
             $this->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])->assertNotFound();
             $this->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])->assertNotFound();
+            $this->get($untselAssignModal)->assertNotFound();
         }
         $this->actingAs($reviewer)->get($inbox)->assertOk()->assertDontSee('Proyek dari Template PT3');
         $this->assertSame('inisiasi', $lop->fresh()->status_progress);
         $this->assertDatabaseCount('pro_assign', 0);
 
+        Pt3Preparation::where('lop_id', $lop->getKey())->update(['review_status' => 'pending']);
+        $this->get($inbox)->assertOk()->assertSee('Proyek dari Template PT3')->assertSee('Area 3');
+        $this->get(route('dashboard'))->assertViewHas('categoryTotals', ['PT 3' => 1, 'PT 2' => 1, 'PT 2 UNTSEL' => 1]);
+        $this->getJson(route('dashboard', ['category' => 'PT 2']))->assertOk()->assertJsonPath('count', 1)
+            ->assertJsonPath('rows.0.pid', 'PT2-110');
+        $this->getJson(route('dashboard', ['branch' => 'KUPANG']))->assertOk()->assertJsonPath('count', 0);
+
         $this->get(route('pt3.preparation.index', ['category' => 'pt2']))->assertOk()->assertSee('PT2-110')->assertDontSee('PT2-120');
         $this->get($untselInbox)->assertOk()->assertSee('PT2-120')->assertDontSee('PT2-110');
+        $this->get($untselAssignModal)->assertOk()->assertSee('Proyek PT2-120')->assertSee('Cari Mitra');
         $this->from($untselInbox)->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])
             ->assertRedirect($untselInbox)->assertSessionHasNoErrors();
         $this->assertSame('survey', $untsel->fresh()->status_progress);
@@ -346,7 +414,9 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         $this->get(route('dashboard'))->assertOk()->assertSee('Dashboard Monitoring')
             ->assertViewIs('admin.dashboard')->assertSee('BOQ Ready')->assertSee('Sudah Assign')
-            ->assertSee('Matriks Progress Project PT 2 UNTSEL')
+            ->assertSee('Matriks Progress per Kategori Project')
+            ->assertDontSee('Matriks Progress Project PT 2')
+            ->assertDontSee('Matriks Progress Project PT 2 UNTSEL')
             ->assertViewHas('categoryTotals', ['PT 3' => 3, 'PT 2' => 1, 'PT 2 UNTSEL' => 1])
             ->assertViewHas('totals', fn ($totals) => $totals['go_deploy'] === 1 && $totals['golive'] === 0);
         $this->get(route('dashboard', ['category' => 'PT 2 UNTSEL', 'branch' => 'KUPANG', 'status' => 'fi_ogp_golive']))
@@ -361,15 +431,27 @@ class Pt3PreparationWorkflowTest extends TestCase
                 ->assertJsonPath('rows.0.status_label', 'Menunggu Verifikasi SDI');
         }
 
-        $this->actingAs($waspangTif)->get(route('dashboard'))->assertRedirect(route('pt3.preparation.index'));
+        $this->actingAs($waspangTif)->get(route('dashboard'))->assertOk()
+            ->assertViewIs('admin.dashboard')->assertViewHas('branchDashboard', true)->assertViewHas('totalLop', 0);
         $this->get(route('program.pt2-untsel'))->assertForbidden();
 
-        DB::table('roles')->insert(['code' => 'pm', 'name' => 'PM']);
+        DB::table('roles')->insertOrIgnore([
+            ['code' => 'pm', 'name' => 'PM'],
+            ['code' => 'tif', 'name' => 'TIF'],
+            ['code' => 'super_tif', 'name' => 'Super TIF'],
+        ]);
         $this->actingAs($this->account('pm'))->get(route('pm.dashboard'))->assertOk()
             ->assertViewIs('pm.dashboard')->assertSee('Report Deployment PT 2 UNTSEL')
+            ->assertDontSee('Matriks Progress Project PT 2')
+            ->assertDontSee('Matriks Progress Project PT 2 UNTSEL')
             ->assertViewHas('categoryTotals', ['PT 3' => 3, 'PT 2' => 1, 'PT 2 UNTSEL' => 1])
             ->assertViewHas('stageCube', fn ($rows) => $rows->firstWhere('program', 'PT 2 UNTSEL')['fi_ogp_golive'] === 1)
             ->assertSee(route('program.pt2-untsel.export'));
+        $this->actingAs($this->account('tif'))->get(route('pm.dashboard'))->assertOk()
+            ->assertSee('Report Deployment PT 2 UNTSEL')->assertDontSee('Matriks Progress Project PT 2');
+        $this->actingAs($this->account('super_tif'))->get(route('dashboard'))->assertOk()
+            ->assertViewIs('super_tif.dashboard')->assertSee('Matriks Progress per Kategori Project')
+            ->assertDontSee('Matriks Progress Project PT 2')->assertDontSee('Matriks Progress Project PT 2 UNTSEL');
     }
 
     public function test_admin_tif_can_use_shared_import_page_only_for_pt3(): void

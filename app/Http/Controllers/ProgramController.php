@@ -266,7 +266,7 @@ class ProgramController extends Controller
             ->when($hasPreparation, fn ($query) => $query->with(['preparation' => fn ($prep) => $prep
                 ->select('id', 'lop_id', 'review_status')
                 ->withCount(['documents as document_categories_count' => fn ($docs) => $docs->select(DB::raw('COUNT(DISTINCT category)'))])]))
-            ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->whereNotNull('quantity_plan')])
+            ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')
             ->when($lopId, fn ($query) => $query->whereKey($lopId))
             ->when($status !== '', fn ($query) => $query->where('status_progress', $status))
             ->when($search !== '', fn ($query) => $query->where(fn ($matches) => $matches

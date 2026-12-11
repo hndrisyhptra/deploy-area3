@@ -780,6 +780,9 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
     });
 
     Route::middleware('role:waspang_tif')->group(function () {
+        Route::get('/lop/{lop}/kml', [Pt3PreparationController::class, 'viewKml'])->whereNumber('lop')->name('view-kml');
+        Route::get('/lop/{lop}/action/{action}', [Pt3PreparationController::class, 'actionForm'])
+            ->whereNumber('lop')->whereIn('action', ['review', 'assign'])->name('action-form');
         Route::post('/lop/{lop}/review', [Pt3PreparationController::class, 'review'])->whereNumber('lop')->name('review');
         Route::post('/lop/{lop}/assign', [Pt3PreparationController::class, 'assign'])->whereNumber('lop')->name('assign');
     });
@@ -787,6 +790,8 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
 
 Route::post('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'assignMitra'])
     ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.assign');
+Route::get('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'assignForm'])
+    ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.assign-form');
 
 /*
 |--------------------------------------------------------------------------

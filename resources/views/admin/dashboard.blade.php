@@ -59,6 +59,14 @@
             <div>
                 <p class="text-xs font-black text-blue-700 uppercase tracking-widest">Analytics Dashboard</p>
                 <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Dashboard Monitoring</h1>
+                @if($branchDashboard ?? false)
+                    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                        {{ !empty($dashboardDistrict['branch']) && !empty($dashboardDistrict['region'])
+                            ? $dashboardDistrict['region'].' · '.$dashboardDistrict['branch']
+                            : 'Lengkapi Area, Region, dan Branch akun untuk melihat LOP.' }}
+                    </p>
+                    <a href="{{ route('pt3.preparation.index') }}" class="mt-3 inline-flex rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">Buka Inbox Waspang TIF</a>
+                @endif
             </div>
             <div class="rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-200 dark:border-slate-800 p-4 min-w-[220px]">
                 <p class="text-xs text-slate-500 font-bold uppercase">Completion Rate</p>
@@ -89,7 +97,7 @@
                         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" class="w-5 h-5 lucide lucide-file-spreadsheet"><path d="M6 22a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h8a2.4 2.4 0 0 1 1.704.706l3.588 3.588A2.4 2.4 0 0 1 20 8v12a2 2 0 0 1-2 2z"/><path d="M14 2v5a1 1 0 0 0 1 1h5"/><path d="M8 13h2"/><path d="M14 13h2"/><path d="M8 17h2"/><path d="M14 17h2"/></svg>
                     </div>
                     <div>
-                        <p class="text-[10px] font-bold uppercase text-slate-400 leading-none">Total LOP PT 3</p>
+                        <p class="text-[10px] font-bold uppercase text-slate-400 leading-none">Total LOP</p>
                         <p class="text-xl font-black text-slate-900 dark:text-white leading-tight mt-1 hover:underline decoration-2 underline-offset-2">{{ number_format($totalLop ?? 0) }}</p>
                     </div>
                 </button>
@@ -739,369 +747,6 @@
                 </table>
             </div>
         </div>
-        @foreach($regularPrograms->reject(fn ($program) => $program === 'PT 3') as $matrixCategory)
-
-        <div class="mt-5 bg-white dark:bg-slate-900 rounded-lg
-                    border border-slate-200 dark:border-slate-800
-                    overflow-hidden shadow-sm">
-
-            <div class="px-5 md:px-6 py-5
-                        border-b border-slate-200 dark:border-slate-800
-                        bg-slate-50/70 dark:bg-slate-900">
-
-                <div class="flex items-center justify-between gap-4">
-
-                    <div>
-                        <h2 class="text-sm font-black uppercase tracking-wider
-                                text-slate-800 dark:text-slate-100">
-                            Matriks Progress Project {{ $matrixCategory }}
-                        </h2>
-
-                        <p class="text-xs text-slate-500 dark:text-slate-400 mt-1">
-                            Rekap progres LOP {{ $matrixCategory }} per wilayah.
-                        </p>
-                    </div>
-
-                    <span class="px-3 py-1.5 rounded-lg
-                                bg-indigo-50 dark:bg-indigo-500/10
-                                text-indigo-700 dark:text-indigo-400
-                                text-[10px] font-black uppercase tracking-wider shrink-0">{{ $matrixCategory }}</span>
-
-                </div>
-            </div>
-
-            <div class="overflow-x-auto pb-3">
-                <table class="w-full min-w-[850px] text-xs border-collapse">
-
-                    <thead>
-                        <tr class="bg-slate-50 dark:bg-slate-800/70
-                                border-b border-slate-200 dark:border-slate-700">
-
-                            <th class="px-6 py-4 text-left
-                                    border-r border-slate-200 dark:border-slate-700
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-slate-500 dark:text-slate-400">
-                                Region / Branch
-                            </th>
-
-                            <th class="px-4 py-4 text-center
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-blue-600 dark:text-blue-400">
-                                Preparation
-                            </th>
-
-                            <th class="px-4 py-4 text-center
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-amber-600 dark:text-amber-400">
-                                Instalasi
-                            </th>
-
-                            <th class="px-4 py-4 text-center
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-emerald-600 dark:text-emerald-400">
-                                Finishing / Go-Live
-                            </th>
-
-                            <th class="px-4 py-4 text-center
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-indigo-600 dark:text-indigo-400">
-                                Total
-                            </th>
-
-                            <th class="px-6 py-4 text-right
-                                    text-[10px] font-black uppercase tracking-wider
-                                    text-slate-500 dark:text-slate-400">
-                                % Finish
-                            </th>
-                        </tr>
-                    </thead>
-
-                    <tbody class="divide-y divide-slate-100 dark:divide-slate-800">
-
-                        @forelse($matrixPt2ByCategory[$matrixCategory] ?? [] as $i => $reg)
-
-                            @php
-                                $regionStats = $reg['stats'] ?? [
-                                    'preparation' => 0,
-                                    'instalasi' => 0,
-                                    'finishing' => 0,
-                                    'total' => 0,
-                                    'percent' => 0,
-                                ];
-
-                                $regionSlug = \Illuminate\Support\Str::slug($matrixCategory.' '.$reg['region']);
-                            @endphp
-
-                            <tr
-                                class="group cursor-pointer
-                                    bg-white dark:bg-slate-900
-                                    hover:bg-indigo-50/40 dark:hover:bg-indigo-500/[0.06]
-                                    transition-colors"
-                                onclick="toggleRegion(
-                                    'matrix-pt2-{{ $regionSlug }}',
-                                    'icon-pt2-{{ $regionSlug }}'
-                                )"
-                            >
-
-                                <td class="px-6 py-4
-                                        border-r border-slate-200 dark:border-slate-700">
-
-                                    <div class="flex items-center gap-3">
-
-                                        <div class="w-8 h-8 shrink-0 flex items-center justify-center rounded-lg
-                                                    bg-indigo-50 dark:bg-indigo-500/10
-                                                    text-indigo-600 dark:text-indigo-400">
-
-                                            <svg
-                                                id="icon-pt2-{{ $regionSlug }}"
-                                                xmlns="http://www.w3.org/2000/svg"
-                                                width="15"
-                                                height="15"
-                                                viewBox="0 0 24 24"
-                                                fill="none"
-                                                stroke="currentColor"
-                                                stroke-width="3"
-                                                stroke-linecap="round"
-                                                stroke-linejoin="round"
-                                                class="transition-transform duration-200"
-                                            >
-                                                <path d="m9 18 6-6-6-6"/>
-                                            </svg>
-
-                                        </div>
-
-                                        <div>
-                                            <p class="font-black text-sm
-                                                    text-slate-800 dark:text-slate-100">
-                                                {{ $reg['region'] }}
-                                            </p>
-                                        </div>
-                                    </div>
-                                </td>
-
-                                <td class="px-4 py-4 text-center">
-                                    <button
-                                        type="button"
-                                        class="min-w-[46px] px-3 py-1.5 rounded-lg
-                                            bg-blue-50 dark:bg-blue-500/10
-                                            text-blue-700 dark:text-blue-400
-                                            font-black
-                                            hover:bg-blue-100 dark:hover:bg-blue-500/20 transition"
-                                        @click.stop="show({
-                                            type:'pt2', category: @js($matrixCategory),
-                                            region:@js($reg['region']),
-                                            branch:'',
-                                            metric:'preparation_phase'
-                                        })"
-                                    >
-                                        {{ $regionStats['preparation'] ?? 0 }}
-                                    </button>
-                                </td>
-
-                                <td class="px-4 py-4 text-center">
-                                    <button
-                                        type="button"
-                                        class="min-w-[46px] px-3 py-1.5 rounded-lg
-                                            bg-amber-50 dark:bg-amber-500/10
-                                            text-amber-700 dark:text-amber-400
-                                            font-black
-                                            hover:bg-amber-100 dark:hover:bg-amber-500/20 transition"
-                                        @click.stop="show({
-                                            type:'pt2', category: @js($matrixCategory),
-                                            region:@js($reg['region']),
-                                            branch:'',
-                                            metric:'installation_phase'
-                                        })"
-                                    >
-                                        {{ $regionStats['instalasi'] ?? 0 }}
-                                    </button>
-                                </td>
-
-                                <td class="px-4 py-4 text-center">
-                                    <button
-                                        type="button"
-                                        class="min-w-[46px] px-3 py-1.5 rounded-lg
-                                            bg-emerald-50 dark:bg-emerald-500/10
-                                            text-emerald-700 dark:text-emerald-400
-                                            font-black
-                                            hover:bg-emerald-100 dark:hover:bg-emerald-500/20 transition"
-                                        @click.stop="show({
-                                            type:'pt2', category: @js($matrixCategory),
-                                            region:@js($reg['region']),
-                                            branch:'',
-                                            metric:'finish_phase'
-                                        })"
-                                    >
-                                        {{ $regionStats['finishing'] ?? 0 }}
-                                    </button>
-                                </td>
-
-                                <td class="px-4 py-4 text-center">
-                                    <button
-                                        type="button"
-                                        class="min-w-[46px] px-3 py-1.5 rounded-lg
-                                            bg-indigo-50 dark:bg-indigo-500/10
-                                            text-indigo-700 dark:text-indigo-400
-                                            font-black
-                                            hover:bg-indigo-100 dark:hover:bg-indigo-500/20 transition"
-                                        @click.stop="show({
-                                            type:'pt2', category: @js($matrixCategory),
-                                            region:@js($reg['region']),
-                                            branch:'',
-                                            metric:'total'
-                                        })"
-                                    >
-                                        {{ $regionStats['total'] ?? 0 }}
-                                    </button>
-                                </td>
-
-                                <td class="px-6 py-4">
-                                    <div class="flex items-center justify-end gap-3">
-
-                                        <div class="w-24 lg:w-28 h-2 rounded-lg
-                                                    bg-slate-100 dark:bg-slate-800 overflow-hidden">
-
-                                            <div
-                                                class="h-full rounded-lg bg-emerald-500 transition-all duration-500"
-                                                style="width: {{ min($regionStats['percent'] ?? 0, 100) }}%">
-                                            </div>
-                                        </div>
-
-                                        <span class="min-w-[42px] text-right
-                                                    font-black text-indigo-700 dark:text-indigo-400">
-                                            {{ $regionStats['percent'] ?? 0 }}%
-                                        </span>
-
-                                    </div>
-                                </td>
-                            </tr>
-
-                            @foreach($reg['branches'] ?? [] as $branch)
-
-                                @php
-                                    $branchStats = $branch['stats'] ?? [
-                                        'preparation' => 0,
-                                        'instalasi' => 0,
-                                        'finishing' => 0,
-                                        'total' => 0,
-                                        'percent' => 0,
-                                    ];
-                                @endphp
-
-                                <tr
-                                    class="hidden matrix-pt2-{{ $regionSlug }}
-                                        bg-slate-50/70 dark:bg-slate-950/40
-                                        hover:bg-slate-100 dark:hover:bg-slate-800/70
-                                        transition-colors"
-                                >
-
-                                    <td class="px-6 py-3 pl-[4.25rem]
-                                            border-r border-slate-200 dark:border-slate-700">
-
-                                        <div class="flex items-center gap-2">
-
-                                            <span class="w-1.5 h-1.5 rounded-lg
-                                                        bg-slate-300 dark:bg-slate-600">
-                                            </span>
-
-                                            <span class="font-bold
-                                                        text-slate-600 dark:text-slate-300">
-                                                {{ $branch['name'] }}
-                                            </span>
-                                        </div>
-                                    </td>
-
-                                    <td class="px-4 py-3 text-center">
-                                        <button
-                                            type="button"
-                                            class="font-black text-blue-600 dark:text-blue-400 hover:underline"
-                                            @click.stop="show({
-                                                type:'pt2', category: @js($matrixCategory),
-                                                region:@js($reg['region']),
-                                                branch:@js($branch['name']),
-                                                metric:'preparation_phase'
-                                            })"
-                                        >
-                                            {{ $branchStats['preparation'] ?? 0 }}
-                                        </button>
-                                    </td>
-
-                                    <td class="px-4 py-3 text-center">
-                                        <button
-                                            type="button"
-                                            class="font-black text-amber-600 dark:text-amber-400 hover:underline"
-                                            @click.stop="show({
-                                                type:'pt2', category: @js($matrixCategory),
-                                                region:@js($reg['region']),
-                                                branch:@js($branch['name']),
-                                                metric:'installation_phase'
-                                            })"
-                                        >
-                                            {{ $branchStats['instalasi'] ?? 0 }}
-                                        </button>
-                                    </td>
-
-                                    <td class="px-4 py-3 text-center">
-                                        <button
-                                            type="button"
-                                            class="font-black text-emerald-600 dark:text-emerald-400 hover:underline"
-                                            @click.stop="show({
-                                                type:'pt2', category: @js($matrixCategory),
-                                                region:@js($reg['region']),
-                                                branch:@js($branch['name']),
-                                                metric:'finish_phase'
-                                            })"
-                                        >
-                                            {{ $branchStats['finishing'] ?? 0 }}
-                                        </button>
-                                    </td>
-
-                                    <td class="px-4 py-3 text-center">
-                                        <button
-                                            type="button"
-                                            class="font-black text-indigo-600 dark:text-indigo-400 hover:underline"
-                                            @click.stop="show({
-                                                type:'pt2', category: @js($matrixCategory),
-                                                region:@js($reg['region']),
-                                                branch:@js($branch['name']),
-                                                metric:'total'
-                                            })"
-                                        >
-                                            {{ $branchStats['total'] ?? 0 }}
-                                        </button>
-                                    </td>
-
-                                    <td class="px-6 py-3 text-right">
-                                        <span class="inline-flex justify-center min-w-[50px]
-                                                    px-2.5 py-1 rounded-lg
-                                                    bg-indigo-50 dark:bg-indigo-500/10
-                                                    text-indigo-600 dark:text-indigo-400
-                                                    font-black">
-                                            {{ $branchStats['percent'] ?? 0 }}%
-                                        </span>
-                                    </td>
-
-                                </tr>
-
-                            @endforeach
-
-                        @empty
-
-                            <tr>
-                                <td colspan="6"
-                                    class="px-6 py-12 text-center
-                                        text-slate-400 dark:text-slate-500 font-medium">
-                                    Tidak ada data {{ $matrixCategory }} berdasarkan filter.
-                                </td>
-                            </tr>
-
-                        @endforelse
-
-                    </tbody>
-                </table>
-            </div>
-        </div>
-        @endforeach
     </div>
 
 
@@ -1174,10 +819,11 @@
                                         <span class="px-2.5 py-1 rounded-lg bg-blue-50 text-blue-700 font-black text-[10px]" x-text="row.status_label"></span>
                                     </td>
                                     <td class="px-4 py-3 text-right">
-                                        <a :href="row.detail_url" target="_blank"
+                                        <a x-show="row.detail_url" :href="row.detail_url" target="_blank" rel="noopener"
                                            class="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-slate-900 text-white text-[10px] font-bold hover:bg-slate-700 transition">
                                             Lihat
                                         </a>
+                                        <span x-show="!row.detail_url" class="text-slate-400">—</span>
                                     </td>
                                 </tr>
                             </template>

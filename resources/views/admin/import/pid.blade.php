@@ -244,8 +244,8 @@
                     ['importProcessedRows', 'Diproses', 'blue'],
                     ['importValid', 'Valid', 'emerald'],
                     ['importInvalid', 'Invalid', 'red'],
-                    ['importCreated', 'Created', 'blue'],
-                    ['importUpdated', 'Updated', 'amber'],
+                    ['importCreated', 'LOP Dibuat', 'blue'],
+                    ['importUpdated', 'LOP Diperbarui', 'amber'],
                     ['importUnchanged', 'Tidak Berubah', 'indigo'],
                     ['importSkipped', 'Skip', 'slate'],
                 ] as [$id, $label, $tone])
@@ -415,8 +415,9 @@
                                 </div>
 
                                 <div class="flex flex-wrap gap-x-3 gap-y-1 mt-2 text-[9px] text-slate-500">
-                                    <span><b class="text-blue-600">{{ number_format($log->created_count ?? 0) }}</b> created</span>
-                                    <span><b class="text-amber-600">{{ number_format($log->updated_count ?? 0) }}</b> updated</span>
+                                    @php($lopCounts = $log->projectImportLopCounts())
+                                    <span><b class="text-blue-600">{{ number_format($lopCounts['created_count']) }}</b> LOP dibuat</span>
+                                    <span><b class="text-amber-600">{{ number_format($lopCounts['updated_count']) }}</b> LOP diperbarui</span>
                                     <span><b class="text-indigo-600">{{ number_format($log->unchanged_count ?? 0) }}</b> unchanged</span>
                                     @if(($log->invalid_rows ?? 0) > 0)
                                         <span><b class="text-red-600">{{ number_format($log->invalid_rows) }}</b> invalid</span>
@@ -634,8 +635,8 @@
                 : 'Import selesai';
 
             text.innerText =
-                `${processed} row diproses, ${valid} valid, ${created} dibuat, ` +
-                `${updated} diperbarui, ${unchanged} tidak berubah, ` +
+                `${processed} baris diproses, ${valid} valid, ${created} LOP dibuat, ` +
+                `${updated} LOP diperbarui, ${unchanged} tidak berubah, ` +
                 `${skipped} dilewati, dan ${invalid} invalid.`;
         } else if (data.status === 'failed') {
             icon.className = 'w-10 h-10 shrink-0 rounded-lg bg-red-100 text-red-700 flex items-center justify-center font-black';

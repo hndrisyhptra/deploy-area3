@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use App\Models\Package;
 
@@ -116,6 +117,21 @@ class Lop extends Model
     public function boqItems()
     {
         return $this->hasMany(BoqItem::class, 'lop_id', 'id_lop');
+    }
+
+    public static function boqPlanReadySql(string $lopTable = 'lops'): string
+    {
+        return "{$lopTable}.package_id > 0 AND EXISTS (
+            SELECT 1 FROM boq_items AS plan
+            WHERE plan.lop_id = {$lopTable}.id_lop
+              AND plan.project_id = {$lopTable}.project_id
+              AND plan.quantity_plan > 0
+        )";
+    }
+
+    public function scopeBoqPlanReady(Builder $query): Builder
+    {
+        return $query->whereRaw(self::boqPlanReadySql());
     }
 
     public function stage()

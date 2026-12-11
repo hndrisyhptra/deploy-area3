@@ -9,7 +9,7 @@
     $branches = $selectedRegion ? $regions[$selectedRegion] : collect($regions)->flatten()->sort();
     $kpis = [
         ['Total ID IHLD', 'total', 'text-slate-900 dark:text-white', 'Jumlah LOP sesuai filter'],
-        ['Match BOQ', 'boq_ready', 'text-indigo-700 dark:text-indigo-300', 'LOP dengan BOQ Plan'],
+        ['BOQ Siap', 'boq_ready', 'text-indigo-700 dark:text-indigo-300', $category === 'pt3' ? 'Package dan volume BOQ Plan positif' : 'LOP dengan BOQ Plan'],
         ['LOP Aktif', 'active_count', 'text-emerald-700 dark:text-emerald-300', 'LOP di luar status GoLive dan Drop'],
         ['LOP Drop', 'drop_count', 'text-red-700 dark:text-red-300', 'LOP dengan status drop'],
     ];

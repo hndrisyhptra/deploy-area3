@@ -25,7 +25,6 @@ class DashboardController extends Controller
     {
         $role = $request->user()->role;
         $destination = match ($role) {
-            'waspang_tif' => 'pt3.preparation.index',
             'waspang' => 'waspang.dashboard',
             'pm', 'tif' => 'pm.dashboard',
             'teknisi' => 'teknisi.pt2.index',
@@ -38,7 +37,7 @@ class DashboardController extends Controller
             return redirect()->route($destination);
         }
 
-        abort_unless(in_array($role, ['admin', 'admin_tif', 'superadmin', 'super_tif', 'officer'], true), 403);
+        abort_unless(in_array($role, ['admin', 'admin_tif', 'superadmin', 'super_tif', 'officer', 'waspang_tif'], true), 403);
 
         $adminTif = $role === 'admin_tif';
 

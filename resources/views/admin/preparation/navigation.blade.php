@@ -12,7 +12,7 @@
         ];
 @endphp
 
-@if(auth()->user()->role === 'admin_tif')
+@if(in_array(auth()->user()->role, ['admin_tif', 'waspang_tif'], true))
     <a href="{{ route('dashboard') }}" @if(request()->routeIs('dashboard')) aria-current="page" @endif
        @class([
            'block rounded-lg px-3 py-2.5 text-sm font-semibold transition',
@@ -21,6 +21,9 @@
        ])>
         Dashboard
     </a>
+@endif
+
+@if(auth()->user()->role === 'admin_tif')
     <div class="space-y-1" x-data="{ open: @js(request()->routeIs('program.pt3', 'program.pt2', 'program.pt2-untsel')) }">
         <button type="button" @click="open = !open" :aria-expanded="open.toString()"
                 class="w-full rounded-lg px-3 py-2.5 text-left text-sm font-semibold text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800">

@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\Lop;
 use App\Models\Project;
 use App\Models\Pt2Project;
 use App\Models\Pt3Preparation;
@@ -60,8 +61,10 @@ class ProjectDashboard
     public function data(Request $request): array
     {
         $filters = $this->filters($request);
+        $scoped = $request->user()->role === 'waspang_tif';
+        $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
         $category = $filters['category'] ?? null;
-        $groups = $this->rows($filters)->select('category', 'branch', 'metric')
+        $groups = $this->rows($filters, $district)->select('category', 'branch', 'metric')
             ->selectRaw('COUNT(*) AS lop_count, SUM(boq_ready) AS boq_count, SUM(assigned) AS assigned_count')
             ->groupBy('category', 'branch', 'metric')
             ->orderBy('branch')
@@ -80,7 +83,7 @@ class ProjectDashboard
         $assignedLop = 0;
 
         foreach ($groups as $group) {
-            $groupRegion = $branchRegions[$group->branch] ?? self::OTHER_REGION;
+            $groupRegion = $district['region'] ?? $branchRegions[$group->branch] ?? self::OTHER_REGION;
             $groupBranch = $group->branch;
             if ($groupRegion === self::OTHER_REGION) {
                 $regionMapping[self::OTHER_REGION][$groupBranch] = $groupBranch;
@@ -113,7 +116,6 @@ class ProjectDashboard
         }
 
         $matrixData = [];
-        $matrixPt2ByCategory = [];
         $percent = static fn ($value, $total) => $total > 0 ? (int) round($value * 100 / $total) : 0;
         $emptyPhases = ['preparation' => 0, 'instalasi' => 0, 'finishing' => 0];
         $regionOrder = array_fill_keys(array_keys($regionMapping), []);
@@ -137,29 +139,13 @@ class ProjectDashboard
             }
             unset($branchStats);
             $matrixData[] = $regionMatrix;
-
-            foreach ($regularPrograms->reject(fn ($program) => $program === 'PT 3') as $program) {
-                $programStats = array_intersect_key($regionMatrix['programs'][$program], $emptyPhases);
-                if (array_sum($programStats) === 0) {
-                    continue;
-                }
-                $branches = [];
-                foreach ($regionMatrix['branches'] as $branchMatrix) {
-                    $counts = array_intersect_key($branchMatrix['programs'][$program], $emptyPhases);
-                    if (array_sum($counts) > 0) {
-                        $branches[] = ['name' => $branchMatrix['name'], 'stats' => $counts + [
-                            'total' => array_sum($counts), 'percent' => $percent($counts['finishing'], array_sum($counts)),
-                        ]];
-                    }
-                }
-                $matrixPt2ByCategory[$program][] = ['region' => $regionName, 'stats' => $programStats + [
-                    'total' => array_sum($programStats), 'percent' => $percent($programStats['finishing'], array_sum($programStats)),
-                ], 'branches' => $branches];
-            }
         }
         unset($stats);
 
         $regionMapping[self::OTHER_REGION] = array_values($regionMapping[self::OTHER_REGION]);
+        if ($scoped) {
+            $regionMapping = $district ? [$district['region'] => [$district['branch']]] : [];
+        }
 
         $statusOptions = array_diff_key(self::METRICS, ['total' => true]);
         $completedApproval = $totals['golive'];
@@ -180,17 +166,20 @@ class ProjectDashboard
             'completionRate' => $percent($completedApproval, $totals['total']),
             'statsByRegion' => array_values($statsByRegion),
             'matrixData' => $matrixData,
-            'matrixPt2ByCategory' => $matrixPt2ByCategory,
             'stageCube' => collect($stageCube)->flatten(2)->values(),
             'dashboardFilters' => $filters,
+            'branchDashboard' => $scoped,
+            'dashboardDistrict' => $district,
         ];
     }
 
     public function details(Request $request, bool $usesReadonlyPt2): array
     {
         $filters = $this->filters($request);
+        $scoped = $request->user()->role === 'waspang_tif';
+        $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
         $metric = $filters['detail'] ?? 'total';
-        $rows = $this->rows($filters);
+        $rows = $this->rows($filters, $district);
         match ($metric) {
             'total' => null,
             'boq_ready' => $rows->where('boq_ready', 1),
@@ -207,7 +196,7 @@ class ProjectDashboard
             default => $rows->where('metric', $metric),
         };
         $page = $rows->orderBy('category')->orderByDesc('lop_id')->paginate(25);
-        $result = $page->getCollection()->values()->map(function (object $lop, int $index) use ($page, $usesReadonlyPt2): array {
+        $result = $page->getCollection()->values()->map(function (object $lop, int $index) use ($page, $usesReadonlyPt2, $scoped): array {
             $params = $lop->category === 'PT 3' || $usesReadonlyPt2
                 ? ['lop_id' => $lop->lop_id]
                 : ['project_id' => $lop->project_id, 'show_all_lops' => 1];
@@ -230,7 +219,7 @@ class ProjectDashboard
                     filled($lop->status_progress) => Str::headline($lop->status_progress),
                     default => self::METRICS[$lop->metric],
                 },
-                'detail_url' => route(self::CATEGORIES[$lop->category], $params),
+                'detail_url' => $scoped ? $this->inboxDetailUrl($lop) : route(self::CATEGORIES[$lop->category], $params),
             ];
         });
 
@@ -267,16 +256,18 @@ class ProjectDashboard
         return $branchRegions;
     }
 
-    private function rows(array $filters): Builder
+    private function rows(array $filters, ?array $district): Builder
     {
         $region = $filters['region'] ?? null;
-        $query = DB::query()->fromSub($this->lopRows(), 'lop_progress')
+        $query = DB::query()->fromSub($this->lopRows($district), 'lop_progress')
             ->when($filters['category'] ?? null, fn (Builder $query, string $category) => $query->where('category', $category))
             ->when($filters['branch'] ?? null, fn (Builder $query, string $branch) => $query->where('branch', $branch))
             ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('metric', $status));
-        if (isset(self::REGIONS[$region])) {
+        if ($district !== null && $region && $region !== ($district['region'] ?? null)) {
+            $query->whereRaw('1 = 0');
+        } elseif ($district === null && isset(self::REGIONS[$region])) {
             $query->whereIn('branch', self::REGIONS[$region]);
-        } elseif ($region === self::OTHER_REGION) {
+        } elseif ($district === null && $region === self::OTHER_REGION) {
             $query->whereNotIn('branch', array_keys($this->branchRegions()));
         }
 
@@ -293,7 +284,7 @@ class ProjectDashboard
         };
     }
 
-    private function lopRows(): Builder
+    private function lopRows(?array $district): Builder
     {
         $hasPreparation = $this->schema->hasTable('pt3_preparations');
         $pt3Lops = DB::table('lops as l')
@@ -302,22 +293,17 @@ class ProjectDashboard
             ->whereIn('p.program', Project::PT3_INTERNAL_PROGRAMS)
             ->where(fn (Builder $query) => $query->where('p.customer_id', 1)->orWhereNull('p.customer_id'))
             ->selectRaw("l.id_lop AS lop_id, p.id_project AS project_id, l.id_ihld, l.lop_name,
-                p.project_name, p.pid, l.sto, l.status_progress, l.sdi_approval_status, 'PT 3' AS category,
-                COALESCE(NULLIF(UPPER(TRIM(l.branch)), ''), '—') AS branch");
+                p.project_name, p.pid, l.sto, l.status_progress, l.sdi_approval_status, 'PT 3' AS category");
 
         $reviewStatus = $hasPreparation ? 'prep.review_status' : 'NULL';
         $assignment = 'EXISTS (SELECT 1 FROM pro_assign a WHERE a.project_id = l.project_id)';
         if ($hasPreparation) {
             $assignment = "CASE WHEN prep.lop_id IS NOT NULL THEN prep.mitra_id IS NOT NULL ELSE {$assignment} END";
         }
+        $pt3BoqReady = Lop::boqPlanReadySql('l');
         $pt3Lops->selectRaw("{$reviewStatus} AS review_status,
             CASE WHEN {$assignment} THEN 1 ELSE 0 END AS assigned,
-            CASE WHEN EXISTS (
-                SELECT 1 FROM boq_items b WHERE b.project_id = l.project_id AND b.quantity_plan IS NOT NULL
-                AND (b.lop_id = l.id_lop OR (b.lop_id IS NULL AND NOT EXISTS (
-                    SELECT 1 FROM lops other WHERE other.project_id = l.project_id AND other.id_lop <> l.id_lop
-                )))
-            ) THEN 1 ELSE 0 END AS boq_ready,
+            CASE WHEN {$pt3BoqReady} THEN 1 ELSE 0 END AS boq_ready,
             CASE
                 WHEN l.status_progress IN ('hold', 'drop') THEN LOWER(l.status_progress)
                 WHEN l.is_golive = 1 OR l.status_progress = 'golive' THEN 'golive'
@@ -332,7 +318,6 @@ class ProjectDashboard
             ->selectRaw("l.id_pt2_lop AS lop_id, p.id_pt2_project AS project_id, l.id_ihld, l.lop_name,
                 p.project_name, p.pid, l.sto, l.status_progress, l.sdi_approval_status,
                 CASE WHEN p.program = ? THEN ? ELSE 'PT 2' END AS category,
-                COALESCE(NULLIF(UPPER(TRIM(l.branch)), ''), NULLIF(UPPER(TRIM(p.branch)), ''), '—') AS branch,
                 NULL AS review_status,
                 CASE WHEN EXISTS (SELECT 1 FROM pt2_assignments a WHERE a.pt2_lop_id = l.id_pt2_lop) THEN 1 ELSE 0 END AS assigned,
                 CASE WHEN EXISTS (
@@ -348,7 +333,56 @@ class ProjectDashboard
                     ELSE 'preparation'
                 END AS metric", [Pt2Project::PROGRAM_UNTSEL, Pt2Project::PROGRAM_UNTSEL]);
 
+        $this->applyDistrict($pt3Lops, $district, 'lop_id', 'l.id_lop', "UPPER(TRIM(l.branch))");
+        $this->applyDistrict($pt2Lops, $district, 'pt2_lop_id', 'l.id_pt2_lop', "UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))");
+
+        // The branch column must occupy the same position in both sides of the UNION.
         return $this->normalizeTextColumns($pt3Lops)->unionAll($this->normalizeTextColumns($pt2Lops));
+    }
+
+    private function applyDistrict(Builder $rows, ?array $district, string $metadataKey, string $lopKey, string $legacyBranch): void
+    {
+        if ($district === null) {
+            $rows->selectRaw("COALESCE(NULLIF({$legacyBranch}, ''), '—') AS branch");
+
+            return;
+        }
+
+        $branch = $district['branch'] ?? '';
+        $rows->selectRaw('? AS branch', [$branch]);
+        if ($branch === '' || empty($district['area_id']) || empty($district['region'])) {
+            $rows->whereRaw('1 = 0');
+
+            return;
+        }
+
+        $branches = $branch === 'SURAKARTA' ? [$branch, 'SOLO'] : [$branch];
+        $hasMetadata = $this->schema->hasTables(['lop_ihld_metadata', 'ihld_locations']);
+        $rows->where(function (Builder $scope) use ($district, $branches, $hasMetadata, $metadataKey, $lopKey, $legacyBranch): void {
+            $metadata = DB::table('lop_ihld_metadata as meta')->selectRaw('1')->whereColumn("meta.{$metadataKey}", $lopKey);
+            if ($hasMetadata) {
+                $scope->whereExists((clone $metadata)->join('ihld_locations as location', 'location.id', '=', 'meta.ihld_location_id')
+                    ->where('location.area_id', $district['area_id'])->where('location.region', $district['region'])
+                    ->where('location.branch', $district['branch']));
+            }
+
+            $scope->orWhere(fn (Builder $legacy) => $legacy->whereIn(DB::raw($legacyBranch), $branches)
+                ->when($hasMetadata, fn (Builder $query) => $query->whereNotExists($metadata)));
+        });
+    }
+
+    private function inboxDetailUrl(object $lop): ?string
+    {
+        if ($lop->category === 'PT 3') {
+            return in_array($lop->review_status, ['pending', 'returned', 'verified', 'assigned'], true)
+                ? route('pt3.preparation.show', $lop->lop_id)
+                : null;
+        }
+
+        return $lop->id_ihld ? route('pt3.preparation.index', [
+            'category' => $lop->category === Pt2Project::PROGRAM_UNTSEL ? 'pt2_untsel' : 'pt2',
+            'search' => $lop->id_ihld,
+        ]) : null;
     }
 
     private function normalizeTextColumns(Builder $rows): Builder

@@ -301,7 +301,8 @@ class PidImportService
                     $counters,
                     $processedRows,
                     $progress,
-                    "Memproses row {$processedRows} / {$totalRows}"
+                    "Memproses row {$processedRows} / {$totalRows}",
+                    $byIhld,
                 );
 
                 // Bersihkan cycle/unused objects dari PhpSpreadsheet per chunk.
@@ -327,8 +328,8 @@ class PidImportService
                 $summary['options'] = ['identity' => 'ihld'];
             }
 
-            $totalCreated = $counters['project_created'] + $counters['lop_created'];
-            $totalUpdated = $counters['project_updated'] + $counters['lop_updated'];
+            $totalCreated = $counters['lop_created'] + ($byIhld ? 0 : $counters['project_created']);
+            $totalUpdated = $counters['lop_updated'] + ($byIhld ? 0 : $counters['project_updated']);
 
             $import->update([
                 'status' => ImportProcess::STATUS_COMPLETED,
@@ -1128,7 +1129,8 @@ class PidImportService
         array $counters,
         int $processedRows,
         int $progress,
-        string $stage
+        string $stage,
+        bool $byIhld,
     ): void {
         $import->update([
             'current_stage' => $stage,
@@ -1136,8 +1138,8 @@ class PidImportService
             'processed_rows' => $processedRows,
             'valid_rows' => $counters['valid_rows'],
             'invalid_rows' => $counters['invalid_rows'],
-            'created_count' => $counters['project_created'] + $counters['lop_created'],
-            'updated_count' => $counters['project_updated'] + $counters['lop_updated'],
+            'created_count' => $counters['lop_created'] + ($byIhld ? 0 : $counters['project_created']),
+            'updated_count' => $counters['lop_updated'] + ($byIhld ? 0 : $counters['project_updated']),
             'unchanged_count' => $counters['unchanged'],
             'skipped_count' => $counters['skipped'],
             'summary' => array_filter([

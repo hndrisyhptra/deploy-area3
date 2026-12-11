@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Lop;
 use App\Models\ProjectActivityLog;
 use App\Models\Pt3Preparation;
 use App\Models\User;
@@ -52,12 +53,15 @@ class Pt3PreparationController extends Controller
             })
             ->with(['lop' => fn ($lop) => $lop
                 ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'package_id', 'program_sap'])
-                ->withExists(['boqItems as has_boq_plan' => fn ($boq) => $boq->where('quantity_plan', '>', 0)])])
+                ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')
+                ->when($reviewer, fn ($query) => $query->with('project:id_project,kml_file'))])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
             ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name'))
             ->latest('id')->simplePaginate(20)->withQueryString();
 
-        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable'));
+        $district = $reviewer ? $request->user()->ihldDistrict() : null;
+
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable', 'district'));
     }
 
     public function importIndex()
@@ -69,18 +73,16 @@ class Pt3PreparationController extends Controller
     {
         $preparation = $this->find($request, $lop);
         $preparation->load(['lop.package', 'lop.project:id_project,kml_file', 'mitra:id_user,name']);
-        $boqReady = $preparation->lop->package_id
-            && $preparation->lop->boqItems()->where('quantity_plan', '>', 0)->exists();
+        $boqReady = Lop::whereKey($lop)->boqPlanReady()->exists();
         $documents = $preparation->documents()->latest('id')->simplePaginate(15)->withQueryString();
         $categories = $preparation->documents()->distinct()->pluck('category');
         $history = ProjectActivityLog::query()->where('lop_id', $lop)
             ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned', 'pt3_mitra_assigned'])
             ->latest('id_project_activity')->limit(10)
             ->get(['id_project_activity', 'title', 'description', 'created_at']);
-        $canAssign = $request->user()->role === 'waspang_tif' && $boqReady && $preparation->canAssignMitra()
-            && in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
+        $canAssign = $request->user()->role === 'waspang_tif' && $boqReady && $this->canAssign($preparation);
         $mitraOptions = $canAssign
-            ? User::roleCode('waspang')->where('status', 'active')->select(['id_user', 'name', 'branch'])->orderBy('name')->get()
+            ? User::activeMitraOptions()
             : collect();
 
         $ihldMetadata = app(DatabaseSchemaInspector::class)->hasTable('lop_ihld_metadata')
@@ -88,6 +90,33 @@ class Pt3PreparationController extends Controller
             : null;
 
         return view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions', 'canAssign', 'ihldMetadata'));
+    }
+
+    public function actionForm(Request $request, int $lop, string $action)
+    {
+        $preparation = $this->find($request, $lop)->load(['lop' => fn ($query) => $query
+            ->select(['id_lop', 'lop_name', 'package_id', 'status_progress'])
+            ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')]);
+        $boqReady = (bool) $preparation->lop->boq_plan_ready;
+
+        if ($action === 'assign') {
+            abort_unless($boqReady && $this->canAssign($preparation), 409);
+
+            return view('admin.preparation.assign-form', [
+                'assignUrl' => route('pt3.preparation.assign', $lop),
+                'lopName' => $preparation->lop->lop_name,
+                'approvesGoDeploy' => $preparation->review_status === 'pending',
+                'mitraOptions' => User::activeMitraOptions(),
+            ]);
+        }
+
+        abort_unless($preparation->review_status === 'pending'
+            && in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true), 409);
+        $latestDocumentIds = $preparation->documents()->selectRaw('MAX(id)')->groupBy('category');
+        $documents = $preparation->documents()->whereIn('id', $latestDocumentIds)
+            ->get(['id', 'category', 'original_name'])->keyBy('category');
+
+        return view('admin.preparation.review-form', compact('preparation', 'boqReady', 'documents'));
     }
 
     public function upload(Request $request, int $lop)
@@ -150,11 +179,39 @@ class Pt3PreparationController extends Controller
         return $projects->uploadKml($request, $preparation->project_id, $preparation->lop_id);
     }
 
+    public function viewKml(Request $request, int $lop)
+    {
+        $preparation = $this->find($request, $lop)->load('lop.project:id_project,project_name,kml_file');
+        $project = $preparation->lop->project;
+        $disk = Storage::disk('public');
+        abort_unless($project?->kml_file && $disk->exists($project->kml_file), 404, 'File KML belum tersedia.');
+
+        if ($request->boolean('file')) {
+            return $disk->response($project->kml_file, null, [
+                'Content-Type' => 'application/vnd.google-earth.kml+xml',
+                'Cache-Control' => 'private, no-store',
+            ]);
+        }
+
+        return view('admin.projects.kml-map', [
+            'project' => $project,
+            'mapTitle' => $preparation->lop->lop_name,
+            'kmlUrl' => route('pt3.preparation.view-kml', ['lop' => $lop, 'file' => 1]),
+            'backUrl' => route('pt3.preparation.index'),
+        ]);
+    }
+
     private function find(Request $request, int $lop): Pt3Preparation
     {
         return Pt3Preparation::where('lop_id', $lop)
             ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user())
                 ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
             ->firstOrFail();
+    }
+
+    private function canAssign(Pt3Preparation $preparation): bool
+    {
+        return $preparation->canAssignMitra()
+            && in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
     }
 }

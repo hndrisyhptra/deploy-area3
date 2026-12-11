@@ -247,8 +247,7 @@ class ImportController extends Controller
                 'valid_rows' => (int) $import->valid_rows,
                 'invalid_rows' => (int) $import->invalid_rows,
 
-                'created_count' => (int) $import->created_count,
-                'updated_count' => (int) $import->updated_count,
+                ...$import->projectImportLopCounts(),
                 'unchanged_count' => (int) $import->unchanged_count,
                 'skipped_count' => (int) $import->skipped_count,
 

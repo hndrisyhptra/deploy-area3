@@ -184,6 +184,15 @@ class ImportProcess extends Model
             true
         );
     }
+    /** @return array{created_count: int, updated_count: int} */
+    public function projectImportLopCounts(): array
+    {
+        return [
+            'created_count' => (int) ($this->summary['lop_created'] ?? $this->created_count ?? 0),
+            'updated_count' => (int) ($this->summary['lop_updated'] ?? $this->updated_count ?? 0),
+        ];
+    }
+
     public function uploader(): BelongsTo
     {
         return $this->belongsTo(

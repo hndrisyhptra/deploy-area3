@@ -39,11 +39,22 @@ class Pt2AssignmentController extends Controller
             ->when($assignment === 'assigned', fn (Builder $query) => $query->whereHas('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
             ->when($assignment === 'unassigned', fn (Builder $query) => $query->whereDoesntHave('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
             ->orderByDesc('id_pt2_lop')->simplePaginate(20)->withQueryString();
-        $mitraOptions = $lops->getCollection()->contains(fn (Pt2Lop $lop) => $lop->canAssignImportedMitra())
-            ? User::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch'])
-            : collect();
+        $district = $request->user()->ihldDistrict();
 
-        return view('admin.preparation.pt2-inbox', compact('lops', 'category', 'assignment', 'search', 'mitraOptions'));
+        return view('admin.preparation.pt2-inbox', compact('lops', 'category', 'assignment', 'search', 'district'));
+    }
+
+    public function assignForm(Request $request, int $lop)
+    {
+        $item = $this->regionalLops($request->user())->with('assignment')->findOrFail($lop);
+        abort_unless($item->canAssignImportedMitra(), 409);
+
+        return view('admin.preparation.assign-form', [
+            'assignUrl' => route('waspang-tif.pt2.assign', $item),
+            'lopName' => $item->lop_name,
+            'approvesGoDeploy' => false,
+            'mitraOptions' => User::activeMitraOptions(),
+        ]);
     }
 
     public function assignMitra(Request $request, int $lop)

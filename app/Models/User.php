@@ -25,6 +25,9 @@ class User extends Authenticatable
         'role',
         'role_id',
         'area_id',
+        'region_id',
+        'branch_id',
+        'legacy_area_code',
         'branch',
         'region',
         'status'
@@ -66,6 +69,55 @@ class User extends Authenticatable
     public function roleRef(): BelongsTo
     {
         return $this->belongsTo(Role::class, 'role_id', 'id_roles');
+    }
+
+    public function area(): BelongsTo
+    {
+        return $this->belongsTo(Area::class, 'area_id');
+    }
+
+    public function regionMaster(): BelongsTo
+    {
+        return $this->belongsTo(Region::class, 'region_id');
+    }
+
+    public function branchMaster(): BelongsTo
+    {
+        return $this->belongsTo(Branch::class, 'branch_id');
+    }
+
+    public static function activeMitraOptions(): \Illuminate\Database\Eloquent\Collection
+    {
+        return self::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch']);
+    }
+
+    /** @return array{area_id: int|string|null, region: string, branch: string}|null */
+    public function ihldDistrict(): ?array
+    {
+        if (! array_key_exists('region_id', $this->attributes)) {
+            return [
+                'area_id' => $this->area_id,
+                'region' => IhldLocation::regionKey($this->region),
+                'branch' => IhldLocation::branchKey($this->branch),
+            ];
+        }
+
+        if (! $this->area_id || ! $this->region_id || ! $this->branch_id) {
+            return null;
+        }
+
+        $this->loadMissing(['area', 'regionMaster', 'branchMaster']);
+        if (! $this->area?->is_active || ! $this->regionMaster?->is_active || ! $this->branchMaster?->is_active
+            || (int) $this->regionMaster->area_id !== (int) $this->area_id
+            || (int) $this->branchMaster->region_id !== (int) $this->region_id) {
+            return null;
+        }
+
+        return [
+            'area_id' => $this->area->code,
+            'region' => IhldLocation::regionKey($this->regionMaster->name),
+            'branch' => IhldLocation::branchKey($this->branchMaster->name),
+        ];
     }
 
     /**

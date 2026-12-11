@@ -29,7 +29,11 @@
             <div><dt class="font-bold">Mitra</dt><dd>{{ $preparation->mitra?->name ?? 'Belum ditugaskan' }}</dd></div>
         </dl>
         @if($preparation->lop->project?->kml_file)
-            <a class="mt-4 inline-block text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ asset('storage/'.$preparation->lop->project->kml_file) }}">Unduh KML</a>
+            @if($editor)
+                <a class="mt-4 inline-block text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ asset('storage/'.$preparation->lop->project->kml_file) }}">Unduh KML</a>
+            @else
+                <a class="mt-4 inline-block text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.view-kml', $lopId) }}">View KML</a>
+            @endif
         @endif
         @if($preparation->review_note)
             <p class="mt-4 whitespace-pre-line border-t border-slate-200 pt-3 text-sm dark:border-slate-700"><strong>Catatan verifikasi</strong><br>{{ $preparation->review_note }}</p>
@@ -89,17 +93,11 @@
         </section>
     @endif
 
-    @if(! $editor && $preparation->review_status === 'pending')
+    @if(! $editor && $preparation->review_status === 'pending'
+        && in_array($preparation->lop->status_progress, \App\Services\Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true))
         <section class="{{ $card }}">
             <h2 class="mb-3 font-bold">Verifikasi Go Deploy</h2>
-            <form method="post" action="{{ route('pt3.preparation.review', $lopId) }}" class="space-y-3">
-                @csrf
-                <label class="block text-sm font-semibold">Catatan verifikasi (wajib saat dikembalikan)
-                    <textarea class="mt-1 {{ $field }}" rows="3" maxlength="3000" name="note">{{ old('note') }}</textarea>
-                </label>
-                <button class="{{ $button }}" name="decision" value="approve">Setujui Go Deploy</button>
-                <button class="rounded-lg border border-slate-300 px-4 py-2.5 text-sm font-bold dark:border-slate-700" name="decision" value="return">Kembalikan untuk Perbaikan</button>
-            </form>
+            @include('admin.preparation.review-decision')
         </section>
     @endif
 

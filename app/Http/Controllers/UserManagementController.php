@@ -2,13 +2,15 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\Area;
+use App\Models\IhldLocation;
 use App\Models\Role;
-use App\Models\Pt3Preparation;
 use App\Models\User;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\ValidationException;
 
 class UserManagementController extends Controller
 {
@@ -65,7 +67,18 @@ class UserManagementController extends Controller
         $roles = Role::when(! $isSuperAdmin, fn ($query) => $query->whereNotIn('code', ['admin_tif', 'waspang_tif']))
             ->orderBy('name')->get();
 
-        return view('admin.users.index', compact('users', 'search', 'roles', 'isSuperAdmin'));
+        $locations = $isSuperAdmin
+            ? Area::where('is_active', 1)->orderBy('name')
+                ->with([
+                    'regions' => fn ($query) => $query->where('is_active', 1)->orderBy('name')
+                        ->select(['id_region', 'area_id', 'name']),
+                    'regions.branches' => fn ($query) => $query->where('is_active', 1)->orderBy('name')
+                        ->select(['id_branch', 'region_id', 'name']),
+                ])->get(['id_area', 'name'])
+                ->keyBy('id_area')
+            : collect();
+
+        return view('admin.users.index', compact('users', 'search', 'roles', 'isSuperAdmin', 'locations'));
     }
 
     public function store(Request $request)
@@ -83,6 +96,8 @@ class UserManagementController extends Controller
             'password' => 'required|string|min:6',
         ]);
 
+        $location = auth()->user()->role === 'superadmin' ? $this->validatedLocation($request) : [];
+
         User::create([
             'nik' => $request->nik,
             'name' => $request->name,
@@ -91,7 +106,7 @@ class UserManagementController extends Controller
             'status' => 'active',
             // Update: Pastikan password di-hash agar user bisa login
             'password' => Hash::make($request->password),
-        ] + (auth()->user()->role === 'superadmin' ? $this->validatedRegion($request) : []));
+        ] + $location);
 
         return back()->with('success', 'User berhasil ditambahkan');
     }
@@ -144,7 +159,7 @@ class UserManagementController extends Controller
             $data['password'] = Hash::make($request->password);
         }
 
-        $user->update($data + $this->validatedRegion($request));
+        $user->update($data + $this->validatedLocation($request, $user));
 
         return back()->with('success', 'User berhasil di Update');
     }
@@ -157,32 +172,45 @@ class UserManagementController extends Controller
         }
     }
 
-    private function validatedRegion(Request $request): array
+    private function validatedLocation(Request $request, ?User $user = null): array
     {
+        // Optional legacy assignments can be kept until a new district is selected.
+        if ($user && $request->input('role') !== 'waspang_tif'
+            && ($request->input('area_id') === 'legacy' || ! $request->hasAny(['area_id', 'region_id', 'branch_id']))) {
+            return [];
+        }
+
         $data = $request->validate([
-            'area_id' => 'required_if:role,waspang_tif|nullable|integer|min:1',
-            'branch' => 'required_if:role,waspang_tif|nullable|string|max:100',
-            'region' => 'required_if:role,waspang_tif|nullable|string|max:100',
-        ]);
+            'area_id' => 'required_if:role,waspang_tif|required_with:region_id,branch_id|nullable|integer|min:1',
+            'region_id' => 'required_if:role,waspang_tif|required_with:branch_id|nullable|integer|min:1',
+            'branch_id' => 'required_if:role,waspang_tif|nullable|integer|min:1',
+        ]) + ['area_id' => null, 'region_id' => null, 'branch_id' => null];
 
-        if ($request->input('role') === 'waspang_tif' && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('ihld_locations')) {
-            $data['branch'] = \App\Models\IhldLocation::branchKey($data['branch']);
-            $data['region'] = \App\Models\IhldLocation::regionKey($data['region']);
-            if (! \App\Models\IhldLocation::where([
-                'area_id' => $data['area_id'], 'region' => $data['region'], 'branch' => $data['branch'],
-            ])->exists()) {
-                throw \Illuminate\Validation\ValidationException::withMessages([
-                    'branch' => 'Kombinasi Area, Region dan Branch tidak ditemukan di master wilayah IHLD.',
-                ]);
-            }
+        $area = isset($data['area_id']) ? Area::where('is_active', 1)->find($data['area_id']) : null;
+        $region = isset($data['region_id']) ? $area?->regions()->where('is_active', 1)->find($data['region_id']) : null;
+        $branch = isset($data['branch_id']) ? $region?->branches()->where('is_active', 1)->find($data['branch_id']) : null;
+
+        if (isset($data['area_id']) && ! $area) {
+            throw ValidationException::withMessages([
+                'area_id' => 'Pilih Area yang aktif dari master wilayah.',
+            ]);
         }
-        foreach (['branch', 'region'] as $field) {
-            if (isset($data[$field])) {
-                $data[$field] = Pt3Preparation::districtKey($data[$field]);
-            }
+        if (isset($data['region_id']) && ! $region) {
+            throw ValidationException::withMessages([
+                'region_id' => 'Pilih Region aktif yang berada di Area tersebut.',
+            ]);
+        }
+        if (isset($data['branch_id']) && ! $branch) {
+            throw ValidationException::withMessages([
+                'branch_id' => 'Pilih Branch aktif yang berada di Region tersebut.',
+            ]);
         }
 
-        return $data;
+        return $data + [
+            'legacy_area_code' => ctype_digit((string) $area?->code) ? $area->code : null,
+            'region' => $region ? IhldLocation::regionKey($region->name) : null,
+            'branch' => $branch ? IhldLocation::branchKey($branch->name) : null,
+        ];
     }
 
     /**

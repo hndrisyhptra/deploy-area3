@@ -35,8 +35,7 @@ class Pt3PreparationWorkflow
                     return 0;
                 }
                 $lops = Lop::whereKey($preparations->keys()->all())
-                    ->where('status_progress', 'inisiasi')->where('is_golive', false)->whereNotNull('package_id')
-                    ->whereHas('boqItems', fn ($boq) => $boq->where('quantity_plan', '>', 0))
+                    ->where('status_progress', 'inisiasi')->where('is_golive', false)->boqPlanReady()
                     ->orderBy('id_lop')->lockForUpdate()->get();
                 foreach ($lops as $lop) {
                     $this->queueReview($preparations[$lop->getKey()], $lop, $actorId);
@@ -226,7 +225,7 @@ class Pt3PreparationWorkflow
 
     private function requireBoq(Lop $lop): void
     {
-        if (! $lop->package_id || ! $lop->boqItems()->where('quantity_plan', '>', 0)->exists()) {
+        if (! Lop::whereKey($lop->getKey())->boqPlanReady()->exists()) {
             throw ValidationException::withMessages(['preparation' => 'Hubungkan BOQ Plan dengan volume positif dan package ke ID IHLD ini.']);
         }
     }

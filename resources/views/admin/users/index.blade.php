@@ -176,8 +176,11 @@
                                             username: @js($user->username),
                                             role: @js($roleCode),
                                             areaId: @js($user->area_id),
-                                            branch: @js($user->branch),
-                                            region: @js($user->region)
+                                            regionId: @js($user->region_id),
+                                            branchId: @js($user->branch_id),
+                                            legacyLocation: @js(($user->legacy_area_code && !$user->area_id)
+                                                || ($user->region && !$user->region_id)
+                                                || ($user->branch && !$user->branch_id))
                                         })"
                                         class="w-8 h-8 rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-100 transition inline-flex items-center justify-center um-tooltip"
                                         data-tooltip="Edit User">
@@ -361,8 +364,17 @@
         <form id="userForm" method="POST" action="{{ route('admin.users.store') }}">
             @csrf
             <input type="hidden" name="_method" id="userMethod" value="POST">
+            <input type="hidden" name="editing_user" id="editingUser" value="">
 
             <div class="p-5 space-y-4">
+
+                @if ($errors->any())
+                    <ul role="alert" class="list-disc rounded-lg bg-red-50 px-6 py-3 text-sm text-red-700 dark:bg-red-950 dark:text-red-200">
+                        @foreach ($errors->all() as $error)
+                            <li>{{ $error }}</li>
+                        @endforeach
+                    </ul>
+                @endif
 
                 <div id="nikField">
                     <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">NIK</label>
@@ -411,17 +423,34 @@
                 </div>
 
                 @if($isSuperAdmin)
-                    <div class="grid gap-3 sm:grid-cols-3">
-                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Area ID
-                            <input type="number" min="1" name="area_id" id="user_area_id" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
-                        </label>
-                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">District / Branch
-                            <input type="text" maxlength="100" name="branch" id="user_branch" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
-                        </label>
-                        <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Region
-                            <input type="text" maxlength="100" name="region" id="user_region" class="mt-1 w-full rounded-lg border-gray-300 dark:border-gray-700 dark:bg-gray-800 text-sm">
-                        </label>
-                    </div>
+                    <fieldset aria-describedby="user-location-help">
+                        <div class="grid gap-3 sm:grid-cols-3">
+                            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Area
+                                <select name="area_id" id="user_area_id"
+                                        class="mt-1 w-full rounded-lg border-gray-300 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white">
+                                    <option value="">Pilih Area</option>
+                                    @foreach ($locations as $area)
+                                        <option value="{{ $area->id_area }}">{{ $area->name }}</option>
+                                    @endforeach
+                                </select>
+                            </label>
+                            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Region
+                                <select name="region_id" id="user_region" disabled
+                                        class="mt-1 w-full rounded-lg border-gray-300 text-sm disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
+                                    <option value="">Pilih Region</option>
+                                </select>
+                            </label>
+                            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Branch
+                                <select name="branch_id" id="user_branch" disabled
+                                        class="mt-1 w-full rounded-lg border-gray-300 text-sm disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
+                                    <option value="">Pilih Branch</option>
+                                </select>
+                            </label>
+                        </div>
+                        <p id="user-location-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
+                            {{ $locations->isEmpty() ? 'Master wilayah belum tersedia.' : 'Area, Region, dan Branch wajib dipilih untuk Waspang TIF.' }}
+                        </p>
+                    </fieldset>
                 @endif
 
                 <div id="passwordField">
@@ -539,6 +568,61 @@
 // field nik/username/password serta tombol reset password.
 const IS_SUPERADMIN = @json($isSuperAdmin);
 
+@if ($isSuperAdmin)
+const userLocations = @js($locations);
+const userAreaSelect = document.getElementById('user_area_id');
+const userRegionSelect = document.getElementById('user_region');
+const userBranchSelect = document.getElementById('user_branch');
+const userRoleSelect = document.getElementById('user_role');
+
+function setLocationOptions(select, placeholder, options, idField, value)
+{
+    select.replaceChildren(new Option(placeholder, ''), ...options.map(option => new Option(option.name, option[idField])));
+    select.disabled = options.length === 0;
+    select.value = options.some(option => String(option[idField]) === String(value)) ? value : '';
+}
+
+function updateUserLocation(regionId = '', branchId = '')
+{
+    const regions = userLocations[userAreaSelect.value]?.regions ?? [];
+    setLocationOptions(userRegionSelect, 'Pilih Region', regions, 'id_region', regionId);
+    const region = regions.find(option => String(option.id_region) === userRegionSelect.value);
+    setLocationOptions(userBranchSelect, 'Pilih Branch', region?.branches ?? [], 'id_branch', branchId);
+    updateUserLocationRequired();
+}
+
+function updateUserLocationRequired()
+{
+    const required = userRoleSelect.value === 'waspang_tif';
+    [userAreaSelect, userRegionSelect, userBranchSelect].forEach(select => select.required = required);
+    userAreaSelect.setCustomValidity(required && userAreaSelect.value === 'legacy'
+        ? 'Pilih area yang terdaftar untuk Waspang TIF.'
+        : '');
+}
+
+function setUserLocation(user = {}, editing = false)
+{
+    userAreaSelect.querySelector('option[value="legacy"]')?.remove();
+
+    const { areaId, regionId, branchId, legacyLocation } = user;
+    const area = userLocations[areaId];
+    const region = area?.regions?.find(option => String(option.id_region) === String(regionId));
+    const unavailable = (areaId && !area) || (regionId && !region)
+        || (branchId && !region?.branches.some(option => String(option.id_branch) === String(branchId)));
+    if (legacyLocation || areaId === 'legacy' || (editing && unavailable)) {
+        userAreaSelect.add(new Option('Wilayah lama (pertahankan)', 'legacy'));
+        userAreaSelect.value = 'legacy';
+    } else {
+        userAreaSelect.value = areaId ?? '';
+    }
+    updateUserLocation(regionId, branchId);
+}
+
+userAreaSelect.addEventListener('change', () => updateUserLocation());
+userRegionSelect.addEventListener('change', () => updateUserLocation(userRegionSelect.value));
+userRoleSelect.addEventListener('change', updateUserLocationRequired);
+@endif
+
 function openUserModal()
 {
     document.getElementById('userModal').classList.remove('hidden');
@@ -549,6 +633,9 @@ function openUserModal()
     document.getElementById('userMethod').value = 'POST';
 
     document.getElementById('userForm').reset();
+    @if ($isSuperAdmin)
+    setUserLocation();
+    @endif
 
     // Tambah User: field lengkap selalu ditampilkan untuk siapa pun yang
     // berhak buka User Management (superadmin ATAU officer) -- officer
@@ -565,7 +652,7 @@ function openUserModal()
     document.getElementById('resetPasswordBtn').classList.add('hidden');
 }
 
-function editUser(user)
+function editUser(user, restoring = false)
 {
     document.getElementById('userModal').classList.remove('hidden');
     document.getElementById('userModal').classList.add('flex');
@@ -573,14 +660,13 @@ function editUser(user)
     document.getElementById('userModalTitle').innerText = 'Edit User';
     document.getElementById('userForm').action = `/admin/users/${user.id}`;
     document.getElementById('userMethod').value = 'PUT';
+    document.getElementById('editingUser').value = user.id;
 
     document.getElementById('user_name').value = user.name;
     document.getElementById('user_role').value = user.role;
 
     if (IS_SUPERADMIN) {
-        document.getElementById('user_area_id').value = user.areaId ?? '';
-        document.getElementById('user_branch').value = user.branch ?? '';
-        document.getElementById('user_region').value = user.region ?? '';
+        setUserLocation(user, !restoring);
         // Superadmin: boleh ubah semua field + tombol reset password muncul.
         document.getElementById('nikField').classList.remove('hidden');
         document.getElementById('usernameField').classList.remove('hidden');
@@ -635,6 +721,34 @@ function closeActivityModal()
     document.getElementById('activityModal').classList.add('hidden');
     document.getElementById('activityModal').classList.remove('flex');
 }
+
+@if ($errors->any() && in_array(old('_method'), ['POST', 'PUT'], true))
+{
+    const user = @js([
+        'id' => (int) old('editing_user'),
+        'nik' => old('nik'),
+        'name' => old('name'),
+        'username' => old('username'),
+        'role' => old('role'),
+        'areaId' => old('area_id'),
+        'regionId' => old('region_id'),
+        'branchId' => old('branch_id'),
+    ]);
+
+    if (@js(old('_method')) === 'PUT' && user.id > 0) {
+        editUser(user, true);
+    } else {
+        openUserModal();
+        document.getElementById('user_nik').value = user.nik ?? '';
+        document.getElementById('user_name').value = user.name ?? '';
+        document.getElementById('user_username').value = user.username ?? '';
+        document.getElementById('user_role').value = user.role ?? '';
+        @if ($isSuperAdmin)
+        setUserLocation(user);
+        @endif
+    }
+}
+@endif
 </script>
 
 @endsection
