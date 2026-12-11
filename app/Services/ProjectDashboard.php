@@ -6,6 +6,7 @@ use App\Models\Lop;
 use App\Models\Project;
 use App\Models\Pt2Project;
 use App\Models\Pt3Preparation;
+use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -64,7 +65,7 @@ class ProjectDashboard
         $scoped = $request->user()->role === 'waspang_tif';
         $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
         $category = $filters['category'] ?? null;
-        $groups = $this->rows($filters, $district)->select('category', 'branch', 'metric')
+        $groups = $this->rows($filters, $district, $request->user())->select('category', 'branch', 'metric')
             ->selectRaw('COUNT(*) AS lop_count, SUM(boq_ready) AS boq_count, SUM(assigned) AS assigned_count')
             ->groupBy('category', 'branch', 'metric')
             ->orderBy('branch')
@@ -170,6 +171,7 @@ class ProjectDashboard
             'dashboardFilters' => $filters,
             'branchDashboard' => $scoped,
             'dashboardDistrict' => $district,
+            'adminAreaCode' => $request->user()->role === 'admin_tif' ? $request->user()->ihldAreaCode() : null,
         ];
     }
 
@@ -179,7 +181,7 @@ class ProjectDashboard
         $scoped = $request->user()->role === 'waspang_tif';
         $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
         $metric = $filters['detail'] ?? 'total';
-        $rows = $this->rows($filters, $district);
+        $rows = $this->rows($filters, $district, $request->user());
         match ($metric) {
             'total' => null,
             'boq_ready' => $rows->where('boq_ready', 1),
@@ -256,16 +258,16 @@ class ProjectDashboard
         return $branchRegions;
     }
 
-    private function rows(array $filters, ?array $district): Builder
+    private function rows(array $filters, ?array $district, User $user): Builder
     {
         $region = $filters['region'] ?? null;
-        $query = DB::query()->fromSub($this->lopRows($district), 'lop_progress')
+        $query = DB::query()->fromSub($this->lopRows($district, $user), 'lop_progress')
             ->when($filters['category'] ?? null, fn (Builder $query, string $category) => $query->where('category', $category))
             ->when($filters['branch'] ?? null, fn (Builder $query, string $branch) => $query->where('branch', $branch))
             ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('metric', $status));
         if ($district !== null && $region && $region !== ($district['region'] ?? null)) {
             $query->whereRaw('1 = 0');
-        } elseif ($district === null && isset(self::REGIONS[$region])) {
+        } elseif ($district === null && $region !== null && isset(self::REGIONS[$region])) {
             $query->whereIn('branch', self::REGIONS[$region]);
         } elseif ($district === null && $region === self::OTHER_REGION) {
             $query->whereNotIn('branch', array_keys($this->branchRegions()));
@@ -284,7 +286,7 @@ class ProjectDashboard
         };
     }
 
-    private function lopRows(?array $district): Builder
+    private function lopRows(?array $district, User $user): Builder
     {
         $hasPreparation = $this->schema->hasTable('pt3_preparations');
         $pt3Lops = DB::table('lops as l')
@@ -335,6 +337,9 @@ class ProjectDashboard
 
         $this->applyDistrict($pt3Lops, $district, 'lop_id', 'l.id_lop', "UPPER(TRIM(l.branch))");
         $this->applyDistrict($pt2Lops, $district, 'pt2_lop_id', 'l.id_pt2_lop', "UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))");
+        $areaScope = app(AdminTifAreaScope::class);
+        $areaScope->apply($pt3Lops, $user, 'l');
+        $areaScope->apply($pt2Lops, $user, 'l', true, 'p');
 
         // The branch column must occupy the same position in both sides of the UNION.
         return $this->normalizeTextColumns($pt3Lops)->unionAll($this->normalizeTextColumns($pt2Lops));

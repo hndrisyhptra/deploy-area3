@@ -85,7 +85,7 @@
                             default => 'bg-slate-100 text-slate-600',
                         };
 
-                        $boqItemsForModal = $lop->boqItems->map(fn ($boq) => [
+                        $boqItemsForModal = $adminTif ? [] : $lop->boqItems->map(fn ($boq) => [
                             'designator' => $boq->designator ?? '-',
                             'item_name' => $boq->item_name ?? '-',
                             'unit' => $boq->unit ?? '-',
@@ -125,6 +125,9 @@
                         <td class="px-5 py-4">
                             @if($teknisi)
                                 <p class="font-bold text-gray-900 dark:text-white">{{ $teknisi->name }}</p>
+                                @if($adminTif && $teknisi->mitra_name)
+                                    <p class="break-words text-xs text-gray-500 dark:text-gray-400">{{ $teknisi->mitra_name }}</p>
+                                @endif
                                 <p class="text-xs text-green-600 font-bold">Assigned</p>
                             @else
                                 <span class="px-3 py-1 rounded-full bg-gray-100 text-gray-500 text-xs font-bold">Belum diassign</span>
@@ -144,6 +147,12 @@
                         </td>
 
                         <td class="px-5 py-4 text-center whitespace-nowrap">
+                            @if($adminTif)
+                                @include('admin.preparation.row-actions', [
+                                    'menuId' => 'pt2-actions-'.$lop->id_pt2_lop,
+                                    'detailModalUrl' => route($programRoute, ['lop_id' => $lop->id_pt2_lop, 'modal' => 1]),
+                                ])
+                            @else
                             <button type="button"
                                     @click="open(@js($detailPayload))"
                                     class="w-8 h-8 rounded-lg border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 transition inline-flex items-center justify-center pm-tooltip"
@@ -153,7 +162,6 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
                                 </svg>
                             </button>
-                            @unless($adminTif)
                             <a href="{{ route('pt2.timeline', $lop->id_pt2_lop) }}"
                                class="w-8 h-8 rounded-lg border border-indigo-200 bg-indigo-50 text-indigo-700 hover:bg-indigo-100 transition inline-flex items-center justify-center pm-tooltip"
                                data-tooltip="Timeline">
@@ -161,7 +169,7 @@
                                     <path stroke-linecap="round" stroke-linejoin="round" d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/>
                                 </svg>
                             </a>
-                            @endunless
+                            @endif
                         </td>
                     </tr>
                 @empty

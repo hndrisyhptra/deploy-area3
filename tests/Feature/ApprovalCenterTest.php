@@ -60,6 +60,90 @@ class ApprovalCenterTest extends TestCase
         }
     }
 
+    public function test_tif_main_monitoring_applies_area_and_branch_to_both_tabs(): void
+    {
+        [$adminTif, $waspangTif] = $this->prepareTifMonitoring();
+        DB::table('pt3_preparations')->insert(['lop_id' => 100, 'review_status' => 'assigned', 'mitra_id' => 10]);
+        DB::table('lops')->insert(['id_lop' => 101, 'project_id' => 10, 'lop_name' => 'LOP BERSAMA', 'branch' => 'MATARAM']);
+        Schema::table('evidences', fn (Blueprint $table) => $table->unsignedBigInteger('lop_id')->nullable());
+        DB::table('evidences')->where('project_id', 10)->where('status', 'pending')->update(['lop_id' => 100]);
+        DB::table('evidences')->insert(['project_id' => 10, 'stage' => 'finishing', 'evidence_type' => 'unmapped', 'status' => 'pending']);
+
+        $this->actingAs($adminTif)->get(route('approval-center.index'))->assertOk()
+            ->assertSee('LOP ADMIN A')->assertSee('LOP PT2 ADMIN A')->assertDontSee('LOP ADMIN B')
+            ->assertDontSee(route('admin.evidences.review.project', 10))
+            ->assertViewHas('summary', fn ($summary) => $summary['evidence_count'] === 2);
+
+        DB::table('lop_ihld_metadata')->where('lop_id', 200)->delete();
+        foreach ([$adminTif, $waspangTif] as $viewer) {
+            $this->actingAs($viewer)->get(route('approval-center.index', ['tab' => 'operational']))->assertOk()
+                ->assertSee('LOP ADMIN A')->assertSee('LOP PT2 ADMIN A')->assertDontSee('LOP ADMIN B')
+                ->assertViewHas('summary', fn ($summary) => $summary['pending_count'] === 2);
+        }
+
+        $this->actingAs($waspangTif)->get(route('approval-center.index', ['branch' => 'MATARAM']))
+            ->assertOk()->assertViewHas('summary', fn ($summary) => $summary['evidence_count'] === 0);
+        $this->get(route('approval-center.index'))->assertOk()
+            ->assertSee(route('admin.evidences.review.project', 10))->assertDontSee(route('admin.pt2.review', 300));
+    }
+
+    public function test_monitoring_assign_lists_current_mitra_and_phone_within_the_admin_tif_area(): void
+    {
+        [$adminTif, $waspangTif] = $this->prepareTifMonitoring();
+        (require database_path('migrations/2026_12_11_100000_add_phone_number_to_users.php'))->up();
+        (require database_path('migrations/2026_12_11_110000_add_mitra_name_to_users.php'))->up();
+        DB::table('users')->where('id_user', 10)->update([
+            'phone_number' => '081200000010', 'mitra_name' => 'PT Jaringan Selatan',
+        ]);
+        DB::table('pro_assign')->where('project_id', 20)->update(['waspang_id' => 10]);
+        DB::table('pt3_preparations')->insert(['lop_id' => 100, 'review_status' => 'assigned', 'mitra_id' => 10, 'assigned_by' => $waspangTif->id_user]);
+        DB::table('pt2_projects')->where('id_pt2_project', 30)->update(['program' => 'PT 2 UNTSEL']);
+        DB::table('pt2_assignments')->where('pt2_lop_id', 300)->update(['teknisi_id' => 10]);
+
+        $route = route('monitoring-assign.index');
+        $this->actingAs($adminTif)->get($route)->assertOk()
+            ->assertSee('Monitoring Assign')->assertSee('Nomor HP Mitra')->assertSee('081200000010')->assertSee('PT Jaringan Selatan')
+            ->assertSee('LOP ADMIN A')->assertSee('LOP PT2 ADMIN A')->assertDontSee('LOP ADMIN B')
+            ->assertDontSee('Survey Lapangan')
+            ->assertViewHas('items', fn ($items) => $items->total() === 2);
+        $this->get(route('monitoring-assign.index', ['category' => 'PT 2 UNTSEL', 'search' => 'Jaringan Selatan']))->assertOk()
+            ->assertSee('LOP PT2 ADMIN A')->assertDontSee('LOP ADMIN A');
+        $this->actingAs($waspangTif)->get($route)->assertForbidden();
+        $this->actingAs(User::findOrFail(7))->get($route)->assertOk()
+            ->assertSee('LOP ADMIN B')->assertDontSee('Assign Waspang');
+        $this->get(route('assign-waspang.index'))->assertRedirect($route);
+    }
+
+    private function prepareTifMonitoring(): array
+    {
+        Schema::table('users', function (Blueprint $table): void {
+            $table->unsignedBigInteger('area_id')->nullable();
+            $table->string('region')->nullable();
+            $table->string('branch')->nullable();
+        });
+        Schema::create('pt3_preparations', function (Blueprint $table): void {
+            $table->id();
+            $table->unsignedBigInteger('lop_id');
+            $table->string('review_status');
+            $table->unsignedBigInteger('mitra_id')->nullable();
+            $table->unsignedBigInteger('assigned_by')->nullable();
+            $table->timestamp('assigned_at')->nullable();
+        });
+        (require database_path('migrations/2026_12_10_120000_create_project_ihld_import_metadata.php'))->up();
+        $outside = DB::table('ihld_locations')->insertGetId(['area_id' => 4, 'region' => 'BALI TIMUR', 'branch' => 'MATARAM']);
+        DB::table('lop_ihld_metadata')->insert(['lop_id' => 200, 'ihld_location_id' => $outside]);
+        DB::table('roles')->insert([
+            ['id_roles' => 11, 'code' => 'admin_tif', 'name' => 'Admin TIF'],
+            ['id_roles' => 12, 'code' => 'waspang_tif', 'name' => 'Waspang TIF'],
+        ]);
+        $admin = User::create(['name' => 'Admin Area 3', 'username' => 'admin-area3', 'role' => 'admin_tif',
+            'password' => 'test-password', 'area_id' => 3]);
+        $reviewer = User::create(['name' => 'Waspang Kupang', 'username' => 'waspang-kupang', 'role' => 'waspang_tif',
+            'password' => 'test-password', 'area_id' => 3, 'region' => 'BALNUS', 'branch' => 'KUPANG']);
+
+        return [$admin, $reviewer];
+    }
+
     public function test_operational_monitoring_summarizes_aging_assignment_and_approval(): void
     {
         DB::table('projects')->insert([

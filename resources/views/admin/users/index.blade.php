@@ -73,6 +73,10 @@
         </button>
     </div>
 
+    @if($isSuperAdmin)
+        @include('admin.users.partials.tabs')
+    @endif
+
     <form method="GET" action="{{ route('admin.users.index') }}"
       class="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 p-4">
 
@@ -81,7 +85,7 @@
             <input type="text"
                 name="search"
                 value="{{ $search ?? '' }}"
-                placeholder="Cari NIK, nama, username, atau role..."
+                placeholder="Cari nama pengguna, perusahaan Mitra, NIK, atau role..."
                 class="flex-1 h-11 rounded-xl border-gray-300 text-sm">
 
             <div class="flex gap-2">
@@ -108,6 +112,8 @@
                 <tr>
                     <th class="px-4 py-3 text-left">User</th>
                     <th class="px-4 py-3 text-left">Username</th>
+                    <th scope="col" class="px-4 py-3 text-left">Nomor HP</th>
+                    <th scope="col" class="px-4 py-3 text-left">Nama Mitra</th>
                     <th class="px-4 py-3 text-left">Role</th>
                     <th class="px-4 py-3 text-left">Status</th>
                     <th class="px-4 py-3 text-center">Aksi</th>
@@ -145,6 +151,12 @@
                         <td class="px-4 py-3 text-gray-600 dark:text-gray-400">
                             {{ $user->username }}
                         </td>
+                        <td class="whitespace-nowrap px-4 py-3 text-gray-600 dark:text-gray-400">
+                            {{ $user->phone_number ?: '—' }}
+                        </td>
+                        <td class="min-w-36 break-words px-4 py-3 text-gray-600 dark:text-gray-400">
+                            {{ $user->mitra_name ?: '—' }}
+                        </td>
 
                         <td class="px-4 py-3">
                             <span class="px-2.5 py-1 rounded-lg {{ $roleBadgeClass }} text-xs font-bold whitespace-nowrap">
@@ -168,12 +180,15 @@
                             <div class="flex items-center justify-center gap-1.5">
 
                                 {{-- Edit --}}
+                                @if($isSuperAdmin || ! in_array($roleCode, \App\Models\Role::SUPERADMIN_ONLY_ASSIGNMENTS, true))
                                 <button type="button"
                                         onclick="editUser({
                                             id: '{{ $user->id_user }}',
                                             nik: @js($user->nik),
                                             name: @js($user->name),
                                             username: @js($user->username),
+                                            phoneNumber: @js($user->phone_number),
+                                            mitraName: @js($user->mitra_name),
                                             role: @js($roleCode),
                                             areaId: @js($user->area_id),
                                             regionId: @js($user->region_id),
@@ -188,6 +203,7 @@
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                     </svg>
                                 </button>
+                                @endif
 
                                 {{-- Log Activity: hanya superadmin (officer tidak menampilkan
                                      tombol ini sesuai permintaan) --}}
@@ -208,7 +224,9 @@
                                 @endif
 
                                 {{-- Nonaktifkan / Aktifkan (toggle status, tetap dipertahankan) --}}
-                                @if($user->status === 'active')
+                                @if(! $isSuperAdmin && $roleCode === 'superadmin')
+                                    <span class="text-xs text-gray-500 dark:text-gray-400">Khusus Superadmin</span>
+                                @elseif($user->status === 'active')
                                     <form method="POST"
                                           action="{{ route('admin.users.destroy', $user->id_user) }}"
                                           class="inline"
@@ -262,7 +280,7 @@
                 @empty
 
                     <tr>
-                        <td colspan="5" class="px-4 py-8 text-center text-gray-500">
+                        <td colspan="7" class="px-4 py-8 text-center text-gray-500">
                             Belum ada data user.
                         </td>
                     </tr>
@@ -407,6 +425,22 @@
                 </div>
 
                 <div>
+                    <label for="user_phone_number" class="mb-1 block text-xs font-bold text-gray-700 dark:text-gray-300">Nomor HP</label>
+                    <input type="tel" name="phone_number" id="user_phone_number" maxlength="30" autocomplete="tel"
+                           placeholder="Contoh 081234567890"
+                           class="h-11 w-full rounded-lg border-gray-300 text-sm read-only:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:read-only:bg-gray-950">
+                </div>
+
+                <div>
+                    <label for="user_mitra_name" class="mb-1 block text-xs font-bold text-gray-700 dark:text-gray-300">
+                        Nama Mitra <span class="font-normal text-gray-500 dark:text-gray-400">(opsional)</span>
+                    </label>
+                    <input type="text" name="mitra_name" id="user_mitra_name" maxlength="255" autocomplete="organization"
+                           placeholder="Nama perusahaan Mitra"
+                           class="h-11 w-full rounded-lg border-gray-300 text-sm read-only:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:read-only:bg-gray-950">
+                </div>
+
+                <div>
                     <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-1">Role / Hak Akses</label>
                     <select name="role"
                             id="user_role"
@@ -448,7 +482,7 @@
                             </label>
                         </div>
                         <p id="user-location-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
-                            {{ $locations->isEmpty() ? 'Master wilayah belum tersedia.' : 'Area, Region, dan Branch wajib dipilih untuk Waspang TIF.' }}
+                            {{ $locations->isEmpty() ? 'Master wilayah belum tersedia.' : '' }}
                         </p>
                     </fieldset>
                 @endif
@@ -574,6 +608,8 @@ const userAreaSelect = document.getElementById('user_area_id');
 const userRegionSelect = document.getElementById('user_region');
 const userBranchSelect = document.getElementById('user_branch');
 const userRoleSelect = document.getElementById('user_role');
+const userLocationHelp = document.getElementById('user-location-help');
+const masterLocationMessage = userLocationHelp.textContent.trim();
 
 function setLocationOptions(select, placeholder, options, idField, value)
 {
@@ -584,20 +620,21 @@ function setLocationOptions(select, placeholder, options, idField, value)
 
 function updateUserLocation(regionId = '', branchId = '')
 {
+    const areaWide = userRoleSelect.value === 'admin_tif';
+    const districtOnly = userRoleSelect.value === 'waspang_tif';
     const regions = userLocations[userAreaSelect.value]?.regions ?? [];
-    setLocationOptions(userRegionSelect, 'Pilih Region', regions, 'id_region', regionId);
+    setLocationOptions(userRegionSelect, areaWide ? 'Semua Region' : 'Pilih Region', areaWide ? [] : regions, 'id_region', regionId);
     const region = regions.find(option => String(option.id_region) === userRegionSelect.value);
-    setLocationOptions(userBranchSelect, 'Pilih Branch', region?.branches ?? [], 'id_branch', branchId);
-    updateUserLocationRequired();
-}
-
-function updateUserLocationRequired()
-{
-    const required = userRoleSelect.value === 'waspang_tif';
-    [userAreaSelect, userRegionSelect, userBranchSelect].forEach(select => select.required = required);
-    userAreaSelect.setCustomValidity(required && userAreaSelect.value === 'legacy'
-        ? 'Pilih area yang terdaftar untuk Waspang TIF.'
+    setLocationOptions(userBranchSelect, areaWide ? 'Semua Branch' : 'Pilih Branch', areaWide ? [] : region?.branches ?? [], 'id_branch', branchId);
+    userAreaSelect.required = areaWide || districtOnly;
+    userRegionSelect.required = districtOnly;
+    userBranchSelect.required = districtOnly;
+    userAreaSelect.setCustomValidity(userAreaSelect.required && userAreaSelect.value === 'legacy'
+        ? 'Pilih Area yang terdaftar.'
         : '');
+    userLocationHelp.textContent = masterLocationMessage || (areaWide
+        ? 'Admin TIF dapat melihat LOP dari semua Region dan Branch dalam Area pilihan.'
+        : (districtOnly ? 'Area, Region, dan Branch wajib dipilih untuk Waspang TIF.' : ''));
 }
 
 function setUserLocation(user = {}, editing = false)
@@ -607,9 +644,10 @@ function setUserLocation(user = {}, editing = false)
     const { areaId, regionId, branchId, legacyLocation } = user;
     const area = userLocations[areaId];
     const region = area?.regions?.find(option => String(option.id_region) === String(regionId));
-    const unavailable = (areaId && !area) || (regionId && !region)
-        || (branchId && !region?.branches.some(option => String(option.id_branch) === String(branchId)));
-    if (legacyLocation || areaId === 'legacy' || (editing && unavailable)) {
+    const areaWide = userRoleSelect.value === 'admin_tif';
+    const unavailable = (areaId && !area) || (!areaWide && ((regionId && !region)
+        || (branchId && !region?.branches.some(option => String(option.id_branch) === String(branchId)))));
+    if ((!areaWide && legacyLocation) || areaId === 'legacy' || (editing && unavailable)) {
         userAreaSelect.add(new Option('Wilayah lama (pertahankan)', 'legacy'));
         userAreaSelect.value = 'legacy';
     } else {
@@ -620,7 +658,7 @@ function setUserLocation(user = {}, editing = false)
 
 userAreaSelect.addEventListener('change', () => updateUserLocation());
 userRegionSelect.addEventListener('change', () => updateUserLocation(userRegionSelect.value));
-userRoleSelect.addEventListener('change', updateUserLocationRequired);
+userRoleSelect.addEventListener('change', () => updateUserLocation(userRegionSelect.value, userBranchSelect.value));
 @endif
 
 function openUserModal()
@@ -648,6 +686,8 @@ function openUserModal()
     document.getElementById('user_nik').required = true;
     document.getElementById('user_username').required = true;
     document.getElementById('user_password').required = true;
+    document.getElementById('user_phone_number').readOnly = false;
+    document.getElementById('user_mitra_name').readOnly = false;
 
     document.getElementById('resetPasswordBtn').classList.add('hidden');
 }
@@ -664,6 +704,10 @@ function editUser(user, restoring = false)
 
     document.getElementById('user_name').value = user.name;
     document.getElementById('user_role').value = user.role;
+    document.getElementById('user_phone_number').value = user.phoneNumber ?? '';
+    document.getElementById('user_phone_number').readOnly = !IS_SUPERADMIN;
+    document.getElementById('user_mitra_name').value = user.mitraName ?? '';
+    document.getElementById('user_mitra_name').readOnly = !IS_SUPERADMIN;
 
     if (IS_SUPERADMIN) {
         setUserLocation(user, !restoring);
@@ -729,6 +773,8 @@ function closeActivityModal()
         'nik' => old('nik'),
         'name' => old('name'),
         'username' => old('username'),
+        'phoneNumber' => old('phone_number'),
+        'mitraName' => old('mitra_name'),
         'role' => old('role'),
         'areaId' => old('area_id'),
         'regionId' => old('region_id'),
@@ -742,6 +788,8 @@ function closeActivityModal()
         document.getElementById('user_nik').value = user.nik ?? '';
         document.getElementById('user_name').value = user.name ?? '';
         document.getElementById('user_username').value = user.username ?? '';
+        document.getElementById('user_phone_number').value = user.phoneNumber ?? '';
+        document.getElementById('user_mitra_name').value = user.mitraName ?? '';
         document.getElementById('user_role').value = user.role ?? '';
         @if ($isSuperAdmin)
         setUserLocation(user);

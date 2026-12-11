@@ -2,7 +2,7 @@
 
 @section('content')
 
-<div x-data="pmPt2DetailModal()">
+<div @unless($adminTif) x-data="pmPt2DetailModal()" @endunless>
 
     {{-- Header --}}
     <div class="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-6">
@@ -18,7 +18,11 @@
 
     @include('pm.program.partials.pt2-table', ['lops' => $lops, 'programName' => $programName, 'statusOptions' => $statusOptions])
 
-    @include('pm.program.partials.pt2-detail-modal')
+    @if($adminTif)
+        @include('admin.preparation.action-modal', ['wide' => true])
+    @else
+        @include('pm.program.partials.pt2-detail-modal')
+    @endif
 
 </div>
 

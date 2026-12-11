@@ -1,7 +1,8 @@
-<div x-data="preparationActionModal()" @preparation-action.window="show($event.detail)">
+<div x-data="preparationActionModal(@js($wide ?? false))" @preparation-action.window="show($event.detail)">
     <dialog x-ref="dialog" @click.self="$refs.dialog.close()" @close="requestId++"
             aria-labelledby="preparation-action-title"
-            class="m-auto w-[calc(100%-2rem)] max-w-lg rounded-lg border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-white">
+            class="m-auto max-h-[90dvh] w-[calc(100%-2rem)] rounded-lg border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
+            :class="wide && title === 'Detail LOP' ? 'max-w-4xl' : 'max-w-lg'">
         <div>
             <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-700">
                 <h2 id="preparation-action-title" class="text-lg font-bold" x-text="title"></h2>
@@ -10,7 +11,7 @@
             </header>
             <p x-show="loading" role="status" class="p-5 text-sm text-slate-500 dark:text-slate-400">Memuat data LOP…</p>
             <p x-show="error" role="alert" x-text="error" class="p-5 text-sm text-slate-600 dark:text-slate-300"></p>
-            <div x-html="content"></div>
+            <div x-html="content" @click="paginate($event)"></div>
         </div>
     </dialog>
 </div>
@@ -32,13 +33,21 @@
                 });
             }
 
-            function preparationActionModal() {
+            function preparationActionModal(wide) {
                 return {
+                    wide,
                     requestId: 0,
                     title: '',
                     content: '',
                     error: '',
                     loading: false,
+
+                    paginate(event) {
+                        const link = event.target.closest('[data-modal-pagination] a[href]');
+                        if (!link || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+                        event.preventDefault();
+                        this.show({ url: link.href, title: this.title });
+                    },
 
                     async show({ url, title }) {
                         const requestId = ++this.requestId;

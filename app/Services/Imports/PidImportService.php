@@ -2,6 +2,7 @@
 
 namespace App\Services\Imports;
 
+use App\Models\IhldLocation;
 use App\Models\ImportLog;
 use App\Models\ImportProcess;
 use App\Models\ImportProcessError;
@@ -12,6 +13,7 @@ use App\Models\Project;
 use App\Models\Pt2Lop;
 use App\Models\Pt2Project;
 use App\Models\Pt3Preparation;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use DateTimeImmutable;
 use Illuminate\Support\Facades\DB;
@@ -42,6 +44,14 @@ class PidImportService
         $isPt2 = in_array($import->project_type, ['pt2', 'pt2_untsel'], true);
         $byIhld = $import->project_type === 'pt2_untsel'
             || (($isPt2 || $import->project_type === 'internal') && data_get($import->summary, 'options.identity') === 'ihld');
+        $uploader = $import->uploader;
+        $adminTif = $uploader?->role === 'admin_tif';
+        $adminArea = $adminTif ? $uploader->ihldAreaCode() : null;
+        if ($adminTif && ($adminArea === null || ! $byIhld || $import->project_type !== 'internal')) {
+            return $this->failValidation($import, 'Impor Admin TIF memerlukan Area dan kategori PT3.');
+        }
+        $allowedLocationIds = $adminTif ? IhldLocation::where('area_id', $adminArea)->pluck('id')->flip() : collect();
+        $allowedLegacyBranches = $adminTif ? app(AdminTifAreaScope::class)->legacyBranches($adminArea)->pluck('branch')->flip() : collect();
         // PT 3 (dulu label "TIF / Regular", project_type = internal) pakai aturan
         // input lebih longgar: minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP)
         // wajib terisi -- BUKAN pid_sap & nama_lop selalu wajib seperti sebelumnya.
@@ -232,6 +242,15 @@ class PidImportService
                         ? $this->parseRow($mapped, $rowNumber, $isPt2, $relaxedRequiredFields, $seenKeys, $byIhld)
                         : ['row' => $mapped, 'errors' => $mappingErrors, 'error_code' => 'invalid_ihld_data'];
                     $parsed['row']['ihld_metadata'] = $metadata;
+                    if ($adminTif && $parsed['errors'] === []) {
+                        $allowed = $metadata
+                            ? $allowedLocationIds->has($metadata['ihld_location_id'])
+                            : $allowedLegacyBranches->has(IhldLocation::branchKey($parsed['row']['branch'] ?? null));
+                        if (! $allowed) {
+                            $parsed['errors'][] = 'Wilayah LOP berada di luar Area akun Admin TIF.';
+                            $parsed['error_code'] = 'ihld_area_mismatch';
+                        }
+                    }
 
                     if (!empty($parsed['errors'])) {
                         $counters['invalid_rows']++;

@@ -1,3 +1,7 @@
+@php
+    $canManagePreparationKml = request()->routeIs('program.pt3') && auth()->user()->role === 'superadmin';
+@endphp
+
 <div class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 shadow-sm overflow-hidden">
     <div class="px-5 py-4 border-b border-gray-200 dark:border-gray-800 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
         <div>
@@ -77,6 +81,9 @@
                         <td class="px-5 py-4">
                             @if($assignedUser)
                                 <p class="font-bold text-gray-900 dark:text-white">{{ $assignedUser->name }}</p>
+                                @if($assignedUser->mitra_name)
+                                    <p class="break-words text-xs text-gray-500 dark:text-gray-400">{{ $assignedUser->mitra_name }}</p>
+                                @endif
                                 <p class="text-xs text-green-600 font-bold">Assigned ({{ $assignedRoleBadge }})</p>
                             @else
                                 <span class="px-3 py-1 rounded-lg bg-gray-100 text-gray-500 text-xs font-bold">Belum diassign</span>
@@ -153,12 +160,23 @@
                                     @endif
 
                                     @if(! $preparationLopId || auth()->user()->role === 'superadmin')
-                                    <button type="button" onclick="openKmlModal('{{ $project->id_project }}', @js($project->project_name), @js($preparationLopId ? route('pt3.preparation.kml', $preparationLopId) : null))"
+                                    @php
+                                        $preparationKmlUrl = $canManagePreparationKml && $preparationLopId
+                                            ? route('pt3.preparation.kml-form', $preparationLopId)
+                                            : null;
+                                        $kmlLabel = $preparationKmlUrl && $project->kml_file ? 'Kelola KML' : 'Upload KML';
+                                    @endphp
+                                    <button type="button"
+                                            @if($preparationKmlUrl)
+                                                @click="$dispatch('preparation-action', { url: @js($preparationKmlUrl), title: @js($kmlLabel) })"
+                                            @else
+                                                onclick="openKmlModal('{{ $project->id_project }}', @js($project->project_name), @js($preparationLopId ? route('pt3.preparation.kml', $preparationLopId) : null))"
+                                            @endif
                                             class="w-full px-4 py-2 text-left text-sm flex items-center gap-3 text-gray-700 dark:text-gray-300 hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors">
                                         <svg class="w-4 h-4 text-gray-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                             <path stroke-linecap="round" stroke-linejoin="round" d="M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z" />
                                         </svg>
-                                        <span class="font-semibold">Upload KML</span>
+                                        <span class="font-semibold">{{ $kmlLabel }}</span>
                                     </button>
                                     @endif
                                     @if($preparationLopId && auth()->user()->role === 'superadmin')

@@ -27,13 +27,16 @@
     {{-- Mobile Overlay --}}
     <div x-show="sidebarOpen"
          x-transition.opacity
+         style="display: none;"
          @click="sidebarOpen = false"
          class="fixed inset-0 bg-black/40 z-40 lg:hidden">
     </div>
 
     {{-- Mobile Sidebar --}}
-    <div x-show="sidebarOpen"
+    <div id="mobile-sidebar" x-show="sidebarOpen"
          x-transition
+         style="display: none;"
+         @keydown.escape.window="sidebarOpen = false"
          class="fixed inset-y-0 left-0 z-50 w-64 lg:hidden">
         @include('admin.components.sidebar-mobile')
     </div>

@@ -93,7 +93,7 @@ class AdminPt2Controller extends Controller
             ->when($untsel !== null, fn ($lops) => $lops->whereHas('project', fn ($project) => $project->forUntsel($untsel)))
             ->whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch')->pluck('branch');
         $assignableUsers = User::roleCode('teknisi')
-            ->with('roleRef')->get(['id_user', 'name', 'role_id']);
+            ->with('roleRef')->get(['id_user', 'name', 'role_id', 'mitra_name']);
         $pt2AssignmentCounts = DB::table('pt2_assignments')
             ->whereIn('teknisi_id', $assignableUsers->pluck('id_user'))
             ->selectRaw('teknisi_id, COUNT(*) AS assignment_count')

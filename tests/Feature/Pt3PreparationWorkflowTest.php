@@ -49,7 +49,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price REAL);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
-            CREATE TABLE pt2_boq_items (pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
+            CREATE TABLE pt2_boq_items (id_pt2_boq INTEGER PRIMARY KEY, pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
             CREATE TABLE pt2_evidences (pt2_lop_id INTEGER, stage TEXT);
             CREATE TABLE surveys_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE mancores_pt2 (pt2_lop_id INTEGER);
@@ -89,6 +89,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         (require database_path('migrations/2026_12_10_110000_index_pt2_lops_for_ihld_import.php'))->up();
         (require database_path('migrations/2026_12_10_120000_create_project_ihld_import_metadata.php'))->up();
         (require database_path('migrations/2026_12_10_130000_add_go_deploy_project_stage.php'))->up();
+        (require database_path('migrations/2026_12_11_110000_add_mitra_name_to_users.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
@@ -108,6 +109,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         $reviewer = $this->account('waspang_tif', 'KUPANG');
         $outside = $this->account('waspang_tif', 'MATARAM');
         $mitra = $this->account('waspang');
+        $mitra->update(['mitra_name' => 'PT Fiber Kupang']);
         $otherMitra = $this->account('waspang');
         $lop = $this->importIhld($admin, "001-LOP,LOP Kupang,KUPANG\n")->lop;
         $id = $lop->getKey();
@@ -148,7 +150,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('LOP Kupang')
             ->assertSee('Aksi LOP')->assertSee('Verifikasi Go Deploy')->assertSee('Assign Mitra');
         $this->get($verifyModal)->assertOk()->assertSee('NDE Penunjukan Mitra')->assertSee('Setujui Go Deploy');
-        $this->get($assignModal)->assertOk()->assertSee('Cari Mitra')->assertSee('Penugasan sekaligus menyetujui Go Deploy.');
+        $this->get($assignModal)->assertOk()->assertSee('Cari Mitra')->assertSee('PT Fiber Kupang')
+            ->assertSee('Penugasan sekaligus menyetujui Go Deploy.');
         $this->get($show)->assertOk()->assertSee('Setujui Go Deploy');
         $this->from($show)->post($review, ['decision' => 'return', 'note' => 'Periksa BOQ'])->assertRedirect()->assertSessionHasNoErrors();
         $this->post($assign, ['mitra_id' => $mitra->getKey()])->assertSessionHasErrors('preparation');
@@ -157,6 +160,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertRedirect()->assertSessionHasNoErrors();
         $this->assertSame('go_deploy', $lop->fresh()->status_progress);
         $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'review_status' => 'assigned']);
+        $this->get($show)->assertOk()->assertSee('PT Fiber Kupang');
         $this->get($assignModal)->assertStatus(409);
         $this->assertDatabaseHas('pro_assign', [
             'project_id' => $lop->project_id, 'waspang_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
@@ -254,6 +258,84 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->actingAs($this->account('waspang'))->get($fileKml)->assertForbidden();
     }
 
+    public function test_admin_tif_can_replace_and_remove_the_active_kml_without_losing_history(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $lop = $this->importIhld($admin, "KML-MANAGE,LOP Desain,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $project = $lop->project;
+        $index = route('program.pt3');
+        $form = route('pt3.preparation.kml-form', $lop);
+        $upload = route('pt3.preparation.kml', $lop);
+        $remove = route('pt3.preparation.kml.destroy', $lop);
+        $file = route('pt3.preparation.view-kml', ['lop' => $lop->getKey(), 'file' => 1]);
+        $design = '<k:kml xmlns:k="http://www.opengis.net/kml/2.2"><k:Placemark><k:Point><k:coordinates>123.61,-10.17,0</k:coordinates></k:Point></k:Placemark></k:kml>';
+        $replacement = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Versi baru</name></Document></kml>';
+
+        $this->actingAs($admin)->get($form)->assertOk()->assertSee('Unggah KML')->assertDontSee('Hapus KML');
+        $this->from($index)->post($upload, ['kml_file' => UploadedFile::fake()->createWithContent('lama.kml', $design)])
+            ->assertRedirect($index)->assertSessionHasNoErrors();
+        $original = $project->refresh()->kml_file;
+        $this->assertEquals(-10.17, $project->kml_lat);
+        $this->assertEquals(123.61, $project->kml_lng);
+        $this->get($index)->assertSee('Kelola KML');
+        $this->get($form)->assertSee('lama.kml')->assertSee('Ganti KML')->assertSee('Hapus KML');
+        $this->post($upload, ['kml_file' => UploadedFile::fake()->createWithContent('salah.xml', '<order>invalid</order>')])
+            ->assertSessionHasErrors('kml_file');
+        $this->assertSame($original, $project->refresh()->kml_file);
+
+        $this->from($index)->post($upload, ['kml_file' => UploadedFile::fake()->createWithContent('baru.kml', $replacement)])
+            ->assertRedirect($index)->assertSessionHasNoErrors();
+        $active = $project->refresh()->kml_file;
+        $this->assertNotSame($original, $active);
+        $this->assertNull($project->kml_lat);
+        $this->assertNull($project->kml_lng);
+        $this->delete($remove, ['kml_version' => hash('sha256', $original)])->assertSessionHasErrors('kml_version');
+        $this->assertSame($active, $project->refresh()->kml_file);
+        $this->assertSame($replacement, $this->actingAs($reviewer)->get($file)->assertOk()->streamedContent());
+        $this->delete($remove, ['kml_version' => hash('sha256', $active)])->assertForbidden();
+
+        $version = ['kml_version' => hash('sha256', $active)];
+        $this->actingAs($admin)->from($index)->delete($remove, $version)->assertRedirect($index)->assertSessionHasNoErrors();
+        $this->delete($remove, $version)->assertRedirect($index)->assertSessionHasNoErrors();
+        $this->assertNull($project->refresh()->kml_file);
+        Storage::disk('public')->assertExists([$original, $active]);
+        $archives = \App\Models\ProjectActivityLog::where('lop_id', $lop->getKey())
+            ->where('activity_type', 'survey_admin_kml_archived')->oldest('id_project_activity')->pluck('meta');
+        $this->assertSame([
+            ['kml_path' => $original, 'reason' => 'replaced'],
+            ['kml_path' => $active, 'reason' => 'removed'],
+        ], $archives->all());
+        $this->get($form)->assertSee('Unggah KML')->assertDontSee('Hapus KML');
+        $this->actingAs($reviewer)->get($file)->assertNotFound();
+    }
+
+    public function test_superadmin_opens_the_shared_kml_modal_from_the_pt3_project_actions(): void
+    {
+        $superadmin = $this->account('superadmin');
+        $lop = $this->importIhld($superadmin, "KML-SUPER,LOP Kelola Peta,KUPANG\n")->lop;
+        $this->uploadBoq($superadmin, $lop->id_ihld, 10);
+        $index = route('program.pt3');
+        $form = route('pt3.preparation.kml-form', $lop);
+        $upload = route('pt3.preparation.kml', $lop);
+        $remove = route('pt3.preparation.kml.destroy', $lop);
+
+        $this->actingAs($superadmin)->get($index)->assertOk()
+            ->assertSee('Upload KML')->assertSee(\Illuminate\Support\Js::from($form)->toHtml(), false)
+            ->assertSee('x-ref="dialog"', false);
+        $kml = '<kml xmlns="http://www.opengis.net/kml/2.2"><Document><name>Peta</name></Document></kml>';
+        $this->from($index)->post($upload, ['kml_file' => UploadedFile::fake()->createWithContent('desain.kml', $kml)])
+            ->assertRedirect($index)->assertSessionHasNoErrors();
+        $active = $lop->project->fresh()->kml_file;
+        $this->get($index)->assertOk()->assertSee('Kelola KML');
+        $this->get($form)->assertOk()->assertViewIs('admin.preparation.kml-form')
+            ->assertSee('desain.kml')->assertSee('Ganti KML')->assertSee('Hapus KML')->assertSee($remove);
+        $this->delete($remove, ['kml_version' => hash('sha256', $active)])->assertRedirect($index)->assertSessionHasNoErrors();
+        $this->assertNull($lop->project->fresh()->kml_file);
+        Storage::disk('public')->assertExists($active);
+    }
+
     public function test_workbook_metadata_and_regional_inbox_for_all_three_categories(): void
     {
         $admin = $this->account('superadmin');
@@ -269,6 +351,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         $wrongArea->refresh();
         $wrongRegion->refresh()->update(['branch_id' => $reviewer->branch_id]);
         $mitra = $this->account('waspang');
+        $mitra->update(['mitra_name' => 'PT Jaringan Solo']);
         $otherMitra = $this->account('waspang');
 
         $row = [
@@ -354,12 +437,17 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->getJson(route('dashboard', ['branch' => 'KUPANG']))->assertOk()->assertJsonPath('count', 0);
 
         $this->get(route('pt3.preparation.index', ['category' => 'pt2']))->assertOk()->assertSee('PT2-110')->assertDontSee('PT2-120');
-        $this->get($untselInbox)->assertOk()->assertSee('PT2-120')->assertDontSee('PT2-110');
-        $this->get($untselAssignModal)->assertOk()->assertSee('Proyek PT2-120')->assertSee('Cari Mitra');
+        $this->get($untselInbox)->assertOk()->assertSee('PT2-120')->assertDontSee('PT2-110')
+            ->assertSee('Inbox Waspang TIF')->assertSee('Approval Eviden')
+            ->assertSee('aria-current="page"', false)
+            ->assertDontSee('Bulk Import Data');
+        $this->get(route('waspang-tif.pt2.assign-form', $pt2))->assertOk()->assertSee('PT Jaringan Solo');
+        $this->get($untselAssignModal)->assertOk()->assertSee('Proyek PT2-120')->assertSee('Cari Mitra')->assertSee('PT Jaringan Solo');
         $this->from($untselInbox)->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $mitra->getKey()])
             ->assertRedirect($untselInbox)->assertSessionHasNoErrors();
         $this->assertSame('survey', $untsel->fresh()->status_progress);
         $this->assertSame('inisiasi', $pt2->fresh()->status_progress);
+        $this->get($untselInbox)->assertOk()->assertSee('PT Jaringan Solo');
         $this->assertDatabaseHas('pt2_assignments', [
             'pt2_lop_id' => $untsel->getKey(), 'teknisi_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
         ]);
@@ -399,16 +487,32 @@ class Pt3PreparationWorkflowTest extends TestCase
             'sdi_approval_status' => 'pending',
         ]);
         DB::table('pt2_assignments')->insert(['pt2_lop_id' => $untselLop, 'teknisi_id' => $waspangTif->getKey()]);
-        DB::table('pt2_boq_items')->insert(['pt2_lop_id' => $untselLop, 'quantity_plan' => 5]);
+        DB::table('pt2_boq_items')->insert(['pt2_lop_id' => $untselLop, 'designator' => 'BOQ-UNTSEL-MODAL', 'quantity_plan' => 5]);
 
         $this->actingAs($admin)->get(route('program.pt3'))->assertOk()
             ->assertSee('LOP Legacy HEM')->assertSee('Upload KML')->assertSee('LOP Waiting Verification')
-            ->assertSee(route('program.pt2'))->assertSee(route('program.pt2-untsel'));
-        $this->get(route('program.pt3', ['lop_id' => $legacyLop]))->assertOk()
-            ->assertSee('BOQ-DASH-01')->assertDontSee('BOQ-SIBLING')->assertDontSee('LOP Legacy Sibling');
+            ->assertSee('popovertarget="pt3-actions-'.$managed->lop_id.'"', false)
+            ->assertSee('x-ref="dialog"', false)
+            ->assertSee(route('program.pt2'))->assertSee(route('program.pt2-untsel'))
+            ->assertSee('Bulk Import Data')->assertSee('Master Data')
+            ->assertSee('aria-current="page"', false)
+            ->assertDontSee('Inbox Waspang TIF');
+        $this->get(route('pt3.preparation.show', ['lop' => $managed->lop_id, 'modal' => 1]))->assertOk()
+            ->assertSee('Berkas Pendukung')->assertSee('LOP Waiting Verification')->assertDontSee('<html', false);
+        $this->get(route('pt3.preparation.kml-form', $managed->lop_id))->assertOk()
+            ->assertSee(route('pt3.preparation.kml', $managed->lop_id))->assertSee('name="kml_file"', false);
+        $this->get(route('program.pt3', ['lop_id' => $legacyLop, 'modal' => 1]))->assertOk()
+            ->assertSee('BOQ-DASH-01')->assertDontSee('BOQ-SIBLING')->assertDontSee('LOP Legacy Sibling')->assertDontSee('<html', false);
         $this->get(route('program.pt2'))->assertOk()->assertSee('LOP from Regular PT2')
             ->assertDontSee('LOP from UNTSEL')->assertDontSee(route('pt2.timeline', $regularLop));
-        $this->get(route('program.pt2-untsel'))->assertOk()->assertSee('LOP from UNTSEL')->assertDontSee('LOP from Regular PT2');
+        $this->get(route('program.pt2-untsel'))->assertOk()->assertSee('LOP from UNTSEL')->assertDontSee('LOP from Regular PT2')
+            ->assertSee('popovertarget="pt2-actions-'.$untselLop.'"', false)->assertDontSee('BOQ-UNTSEL-MODAL')
+            ->assertViewHas('lops', fn ($lops) => ! $lops->getCollection()->sole()->relationLoaded('boqItems'));
+        $this->get(route('program.pt2', ['lop_id' => $regularLop, 'modal' => 1]))->assertOk()
+            ->assertSee('LOP from Regular PT2')->assertDontSee('<html', false);
+        $this->get(route('program.pt2-untsel', ['lop_id' => $untselLop, 'modal' => 1]))->assertOk()
+            ->assertSee('BOQ-UNTSEL-MODAL')->assertSee('LOP from UNTSEL');
+        $this->get(route('program.pt2', ['lop_id' => $untselLop, 'modal' => 1]))->assertNotFound();
         $this->get(route('admin.pt2.review', $untselLop))->assertForbidden();
         $this->get(route('pt2.timeline', $untselLop))->assertForbidden();
 
@@ -433,6 +537,7 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         $this->actingAs($waspangTif)->get(route('dashboard'))->assertOk()
             ->assertViewIs('admin.dashboard')->assertViewHas('branchDashboard', true)->assertViewHas('totalLop', 0);
+        $this->get(route('pt3.preparation.kml-form', $managed->lop_id))->assertForbidden();
         $this->get(route('program.pt2-untsel'))->assertForbidden();
 
         DB::table('roles')->insertOrIgnore([
@@ -469,6 +574,54 @@ class Pt3PreparationWorkflowTest extends TestCase
         Queue::assertPushed(\App\Jobs\ProcessPidImportJob::class, fn ($job) => $job->importId === $import->getKey());
         $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => 'pt2'])->assertSessionHasErrors('project_type');
         $this->assertDatabaseCount('import_processes', 1);
+    }
+
+    public function test_admin_tif_can_see_all_branches_in_its_area_and_cannot_access_another_area(): void
+    {
+        (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
+        (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
+        DB::table('areas')->insert(['id_area' => 2, 'code' => '4', 'name' => 'Area 4']);
+        DB::table('ihld_locations')->insert(['area_id' => 4, 'region' => 'JABAR', 'branch' => 'BANDUNG']);
+        $admin = User::create([
+            'name' => 'Admin Area 3', 'username' => 'admin-area-3', 'role' => 'admin_tif', 'area_id' => 1,
+        ])->fresh();
+        $superadmin = $this->account('superadmin');
+        $kupang = ['Open', 'PT3-AERIAL', 'LOP Kupang Area 3', 'AREA3-KPG', 'TIF', 'JPP', '1',
+            'REGIONAL III', 'WITEL', 'WITEL LAMA', 'KPN', 1000, 8, 'AREA 3', 'BALNUS', 'KUPANG'];
+        $surabaya = array_replace($kupang, [2 => 'LOP Surabaya Area 3', 3 => 'AREA3-SBY', 10 => 'SBY', 14 => 'JATIM', 15 => 'SURABAYA']);
+        $bandung = array_replace($kupang, [2 => 'LOP Bandung Area 4', 3 => 'AREA4-BDG', 10 => 'BDG', 13 => 'AREA 4', 14 => 'JABAR', 15 => 'BANDUNG']);
+        $this->importWorkbook($superadmin, 'internal', [$kupang, $surabaya, $bandung]);
+        $outside = Lop::where('id_ihld', 'AREA4-BDG')->sole();
+
+        // The imported Area remains authoritative when the legacy branch text is stale.
+        $outside->update(['branch' => 'KUPANG']);
+        foreach (['pt2', 'pt2_untsel'] as $category) {
+            $this->importWorkbook($superadmin, $category, [
+                array_replace($kupang, [1 => 'PT2-AERIAL', 2 => "Kupang {$category}", 3 => "AREA3-{$category}"]),
+                array_replace($bandung, [1 => 'PT2-AERIAL', 2 => "Bandung {$category}", 3 => "AREA4-{$category}"]),
+            ]);
+        }
+
+        $this->actingAs($admin)->get(route('program.pt3'))->assertOk()
+            ->assertSee('LOP Kupang Area 3')->assertSee('LOP Surabaya Area 3')->assertDontSee('LOP Bandung Area 4');
+        $this->get(route('program.pt2'))->assertOk()->assertSee('Kupang pt2')->assertDontSee('Bandung pt2');
+        $this->get(route('program.pt2-untsel'))->assertOk()->assertSee('Kupang pt2_untsel')->assertDontSee('Bandung pt2_untsel');
+        $this->get(route('dashboard'))->assertOk()->assertSee('Semua Region dan Branch')
+            ->assertViewHas('categoryTotals', ['PT 3' => 2, 'PT 2' => 1, 'PT 2 UNTSEL' => 1]);
+        $this->getJson(route('dashboard', ['detail' => 'total']))->assertOk()->assertJsonPath('count', 4);
+        $this->get(route('admin.data-ihld.show', ['pt3', $outside->getKey()]))->assertNotFound();
+        $this->get(route('pt3.preparation.show', $outside->getKey()))->assertNotFound();
+        $this->get(route('pt3.preparation.kml-form', $outside->getKey()))->assertNotFound();
+        $this->delete(route('pt3.preparation.kml.destroy', $outside->getKey()), ['kml_version' => str_repeat('a', 64)])->assertNotFound();
+        $outsidePt2 = \App\Models\Pt2Lop::where('id_ihld', 'AREA4-pt2')->sole();
+        $this->get(route('program.pt2', ['lop_id' => $outsidePt2->getKey(), 'modal' => 1]))->assertNotFound();
+
+        $blocked = array_replace($bandung, [3 => 'AREA4-BLOCKED']);
+        $import = $this->importWorkbook($admin, 'internal', [$blocked]);
+        $this->assertSame(1, $import->invalid_rows);
+        $this->assertDatabaseMissing('lops', ['id_ihld' => 'AREA4-BLOCKED']);
+        $this->uploadBoq($admin, 'AREA4-BDG', 10);
+        $this->assertDatabaseMissing('boq_items', ['lop_id' => $outside->getKey()]);
     }
 
     public function test_superadmin_can_import_pt3_pt2_or_pt2_untsel_from_one_page(): void
@@ -609,10 +762,12 @@ class Pt3PreparationWorkflowTest extends TestCase
 
     private function account(string $role, ?string $district = null): User
     {
+        $area = DB::getSchemaBuilder()->hasColumn('users', 'region_id') ? 1 : 3;
+
         return User::create([
             'name' => $role, 'username' => uniqid($role), 'role' => $role,
             'branch' => $district, 'status' => 'active',
-        ]);
+        ] + ($role === 'admin_tif' ? ['area_id' => $area] : []))->refresh();
     }
 
 }

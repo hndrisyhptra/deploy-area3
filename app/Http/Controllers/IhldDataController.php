@@ -20,7 +20,7 @@ class IhldDataController extends Controller
     {
         $filters = $this->filters($request);
         $category = $filters['category'] ?? 'pt3';
-        $base = $this->data->query($category, $filters);
+        $base = $this->data->query($category, $filters, $request->user());
         $stats = $this->data->summary($base, $category);
         $page = LengthAwarePaginator::resolveCurrentPage();
         $perPage = (int) ($filters['per_page'] ?? 10);
@@ -54,7 +54,7 @@ class IhldDataController extends Controller
 
     public function show(Request $request, string $category, int $lop)
     {
-        $detail = $this->data->detail($category, $lop);
+        $detail = $this->data->detail($category, $lop, $request->user());
         $item = $detail['item'];
         $role = $request->user()->role;
         $projectRoutes = ['pt3' => 'program.pt3', 'pt2' => 'program.pt2', 'pt2_untsel' => 'program.pt2-untsel'];

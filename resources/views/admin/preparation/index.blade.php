@@ -69,6 +69,9 @@
                             {{ $labels[$preparation->review_status] }}
                             @if($reviewer && $preparation->mitra)
                                 <span class="block text-xs text-slate-500 dark:text-slate-400">Mitra · {{ $preparation->mitra->name }}</span>
+                                @if($preparation->mitra->mitra_name)
+                                    <span class="block break-words text-xs text-slate-500 dark:text-slate-400">{{ $preparation->mitra->mitra_name }}</span>
+                                @endif
                             @endif
                         </td>
                         <td class="px-4 py-3">

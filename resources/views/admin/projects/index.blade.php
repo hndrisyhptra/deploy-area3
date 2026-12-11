@@ -131,6 +131,9 @@
                         <td class="px-5 py-4">
                             @if($assignedUser)
                                 <p class="font-bold text-gray-900 dark:text-white">{{ $assignedUser->name }}</p>
+                                @if($assignedUser->mitra_name)
+                                    <p class="break-words text-xs text-gray-500 dark:text-gray-400">{{ $assignedUser->mitra_name }}</p>
+                                @endif
                                 <p class="text-xs text-green-600 font-bold">Assigned ({{ $assignedRoleBadge }})</p>
                             @else
                                 <span class="px-3 py-1 rounded-full bg-gray-100 text-gray-500 text-xs font-bold">Belum diassign</span>

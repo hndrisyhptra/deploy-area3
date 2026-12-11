@@ -21,6 +21,8 @@ class User extends Authenticatable
         'nik',
         'name',
         'username',
+        'phone_number',
+        'mitra_name',
         'password',
         'role',
         'role_id',
@@ -36,6 +38,8 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'phone_number',
+        'mitra_name',
     ];
 
     protected $casts = [
@@ -88,7 +92,24 @@ class User extends Authenticatable
 
     public static function activeMitraOptions(): \Illuminate\Database\Eloquent\Collection
     {
-        return self::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch']);
+        return self::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch', 'mitra_name']);
+    }
+
+    public function ihldAreaCode(): ?int
+    {
+        if (! $this->area_id) {
+            return null;
+        }
+
+        // Accounts read from the schema before the master-area migration store the IHLD code directly.
+        if (! array_key_exists('region_id', $this->attributes)) {
+            return (int) $this->area_id;
+        }
+
+        $this->loadMissing('area');
+        $code = (string) $this->area?->code;
+
+        return $this->area?->is_active && ctype_digit($code) ? (int) $code : null;
     }
 
     /** @return array{area_id: int|string|null, region: string, branch: string}|null */

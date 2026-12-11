@@ -59,6 +59,11 @@
             <div>
                 <p class="text-xs font-black text-blue-700 uppercase tracking-widest">Analytics Dashboard</p>
                 <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Dashboard Monitoring</h1>
+                @if(auth()->user()->role === 'admin_tif')
+                    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
+                        {{ ($adminAreaCode ?? null) ? 'Area '.$adminAreaCode.' · Semua Region dan Branch' : 'Tetapkan Area akun di User Management untuk melihat LOP.' }}
+                    </p>
+                @endif
                 @if($branchDashboard ?? false)
                     <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
                         {{ !empty($dashboardDistrict['branch']) && !empty($dashboardDistrict['region'])

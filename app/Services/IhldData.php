@@ -7,6 +7,7 @@ use App\Models\LopIhldMetadata;
 use App\Models\Project;
 use App\Models\ProjectStage;
 use App\Models\Pt2Project;
+use App\Models\User;
 use Illuminate\Database\Query\Builder;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -36,7 +37,7 @@ class IhldData
         return array_map('intval', (array) $row);
     }
 
-    public function query(string $category, array $filters = []): Builder
+    public function query(string $category, array $filters = [], ?User $user = null): Builder
     {
         $pt3 = $category === 'pt3';
         $branch = $this->branchColumn($pt3);
@@ -44,6 +45,7 @@ class IhldData
             ? DB::table('lops as l')->join('projects as p', 'p.id_project', '=', 'l.project_id')
             : DB::table('pt2_lops as l')->join('pt2_projects as p', 'p.id_pt2_project', '=', 'l.pt2_project_id');
         $query->whereNotNull('l.id_ihld')->where('l.id_ihld', '!=', '');
+        app(AdminTifAreaScope::class)->apply($query, $user, 'l', ! $pt3, 'p');
 
         if ($pt3) {
             $query->whereIn('p.program', Project::PT3_INTERNAL_PROGRAMS)
@@ -102,9 +104,9 @@ class IhldData
         return $query;
     }
 
-    public function detail(string $category, int $lop): array
+    public function detail(string $category, int $lop, ?User $user = null): array
     {
-        $item = $this->selectRows($this->query($category), $category)
+        $item = $this->selectRows($this->query($category, user: $user), $category)
             ->where($this->idColumn($category), $lop)->first();
         abort_if(! $item, 404);
         $pt3 = $category === 'pt3';

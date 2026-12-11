@@ -1,5 +1,5 @@
 @php
-    $itemClass = 'block w-full px-4 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-blue-50 dark:text-slate-200 dark:hover:bg-slate-800';
+    $itemClass = 'flex w-full items-center gap-3 px-4 py-2 text-left text-sm font-semibold text-slate-700 hover:bg-blue-50 dark:text-slate-200 dark:hover:bg-slate-800';
 @endphp
 <button type="button" popovertarget="{{ $menuId }}" onclick="positionPreparationMenu(this)"
         aria-label="Aksi LOP" title="Aksi LOP"
@@ -21,6 +21,20 @@
     @if(!empty($kmlUrl))
         <a href="{{ $kmlUrl }}" class="{{ $itemClass }}">View KML</a>
     @endif
+    @foreach([
+        'Detail LOP' => [$detailModalUrl ?? null, 'M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12zm13 0a3 3 0 11-6 0 3 3 0 016 0z'],
+        ($kmlActionLabel ?? 'Upload KML') => [$uploadKmlUrl ?? null, 'M12 16.5V9.75m0 0l3 3m-3-3l-3 3M6.75 19.5a4.5 4.5 0 01-1.41-8.775 5.25 5.25 0 0110.233-2.33 3 3 0 013.758 3.848A3.752 3.752 0 0118 19.5H6.75z'],
+    ] as $label => [$url, $icon])
+        @if($url)
+            <button type="button" class="{{ $itemClass }}"
+                    @click="$el.closest('[popover]').hidePopover(); $dispatch('preparation-action', { url: @js($url), title: @js($label) })">
+                <svg aria-hidden="true" class="h-4 w-4 shrink-0 text-gray-500" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="{{ $icon }}"/>
+                </svg>
+                {{ $label }}
+            </button>
+        @endif
+    @endforeach
     @foreach([
         'Verifikasi Go Deploy' => $verifyUrl ?? null,
         'Assign Mitra' => $assignUrl ?? null,

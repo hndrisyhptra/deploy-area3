@@ -10,6 +10,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 
 class UserManagementController extends Controller
@@ -51,6 +52,8 @@ class UserManagementController extends Controller
                     $q->where('nik', 'like', "%{$search}%")
                     ->orWhere('name', 'like', "%{$search}%")
                     ->orWhere('username', 'like', "%{$search}%")
+                    ->orWhere('phone_number', 'like', "%{$search}%")
+                    ->orWhere('mitra_name', 'like', "%{$search}%")
                     ->orWhereHas('roleRef', function ($rq) use ($search) {
                         $rq->where('code', 'like', "%{$search}%")
                            ->orWhere('name', 'like', "%{$search}%");
@@ -61,10 +64,9 @@ class UserManagementController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        // Daftar role diambil dari tabel roles (dulu hardcode di Blade) supaya
-        // dropdown form tambah/edit user otomatis ikut kalau ada role baru.
         $isSuperAdmin = auth()->user()?->role === 'superadmin';
-        $roles = Role::when(! $isSuperAdmin, fn ($query) => $query->whereNotIn('code', ['admin_tif', 'waspang_tif']))
+        $roles = Role::whereIn('code', Role::SYSTEM_CODES)
+            ->when(! $isSuperAdmin, fn ($query) => $query->whereNotIn('code', Role::SUPERADMIN_ONLY_ASSIGNMENTS))
             ->orderBy('name')->get();
 
         $locations = $isSuperAdmin
@@ -84,15 +86,15 @@ class UserManagementController extends Controller
     public function store(Request $request)
     {
         $this->ensureUserManagementAccess();
-        $this->authorizePreparationRole($request);
+        $this->authorizeRoleAssignment($request);
+        $phone = $this->validatedPhoneNumber($request);
 
-        $request->validate([
+        $validated = $request->validate([
             'nik' => 'required|string|max:30|unique:users,nik',
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:100|unique:users,username',
-            // Daftar role divalidasi dinamis ke tabel roles (bukan hardcode
-            // lagi) -- tambah role baru cukup insert baris baru di tabel ini.
-            'role' => 'required|exists:roles,code',
+            'mitra_name' => 'nullable|string|max:255',
+            'role' => $this->assignableRoleRules(),
             'password' => 'required|string|min:6',
         ]);
 
@@ -102,6 +104,8 @@ class UserManagementController extends Controller
             'nik' => $request->nik,
             'name' => $request->name,
             'username' => $request->username,
+            'phone_number' => $phone,
+            'mitra_name' => $validated['mitra_name'] ?? null,
             'role' => $request->role,
             'status' => 'active',
             // Update: Pastikan password di-hash agar user bisa login
@@ -116,7 +120,7 @@ class UserManagementController extends Controller
         $this->ensureUserManagementAccess();
 
         $user = User::where('id_user', $id)->firstOrFail();
-        $this->authorizePreparationRole($request, $user);
+        $this->authorizeRoleAssignment($request, $user);
 
         $isSuperAdmin = auth()->user()?->role === 'superadmin';
 
@@ -126,7 +130,7 @@ class UserManagementController extends Controller
             // supaya tidak bisa "dipaksa" lewat request mentah dari luar UI.
             $request->validate([
                 'name' => 'required|string|max:255',
-                'role' => 'required|exists:roles,code',
+                'role' => $this->assignableRoleRules(),
             ]);
 
             $user->update([
@@ -137,13 +141,12 @@ class UserManagementController extends Controller
             return back()->with('success', 'User berhasil di Update');
         }
 
-        $request->validate([
+        $validated = $request->validate([
             'nik' => 'required|string|max:30|unique:users,nik,' . $user->id_user . ',id_user',
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:100|unique:users,username,' . $user->id_user . ',id_user',
-            // Daftar role divalidasi dinamis ke tabel roles (bukan hardcode
-            // lagi) -- tambah role baru cukup insert baris baru di tabel ini.
-            'role' => 'required|exists:roles,code',
+            'mitra_name' => 'nullable|string|max:255',
+            'role' => $this->assignableRoleRules(),
             'password' => 'nullable|string|min:6',
         ]);
 
@@ -159,31 +162,44 @@ class UserManagementController extends Controller
             $data['password'] = Hash::make($request->password);
         }
 
+        if ($request->has('phone_number')) {
+            $data['phone_number'] = $this->validatedPhoneNumber($request);
+        }
+
+        if (array_key_exists('mitra_name', $validated)) {
+            $data['mitra_name'] = $validated['mitra_name'];
+        }
+
         $user->update($data + $this->validatedLocation($request, $user));
 
         return back()->with('success', 'User berhasil di Update');
     }
 
-    private function authorizePreparationRole(Request $request, ?User $target = null): void
+    private function assignableRoleRules(): array
+    {
+        return ['bail', 'required', 'string', Rule::exists('roles', 'code')->whereIn('code', Role::SYSTEM_CODES)];
+    }
+
+    private function authorizeRoleAssignment(Request $request, ?User $target = null): void
     {
         if (auth()->user()->role !== 'superadmin') {
-            abort_if(in_array($request->input('role'), ['admin_tif', 'waspang_tif'], true)
-                || in_array($target?->role, ['admin_tif', 'waspang_tif'], true), 403);
+            abort_if(in_array($request->input('role'), Role::SUPERADMIN_ONLY_ASSIGNMENTS, true)
+                || in_array($target?->role, Role::SUPERADMIN_ONLY_ASSIGNMENTS, true), 403);
         }
     }
 
     private function validatedLocation(Request $request, ?User $user = null): array
     {
         // Optional legacy assignments can be kept until a new district is selected.
-        if ($user && $request->input('role') !== 'waspang_tif'
+        if ($user && ! in_array($request->input('role'), ['waspang_tif', 'admin_tif'], true)
             && ($request->input('area_id') === 'legacy' || ! $request->hasAny(['area_id', 'region_id', 'branch_id']))) {
             return [];
         }
 
         $data = $request->validate([
-            'area_id' => 'required_if:role,waspang_tif|required_with:region_id,branch_id|nullable|integer|min:1',
-            'region_id' => 'required_if:role,waspang_tif|required_with:branch_id|nullable|integer|min:1',
-            'branch_id' => 'required_if:role,waspang_tif|nullable|integer|min:1',
+            'area_id' => 'required_if:role,waspang_tif,admin_tif|required_with:region_id,branch_id|nullable|integer|min:1',
+            'region_id' => 'required_if:role,waspang_tif|required_with:branch_id|prohibited_if:role,admin_tif|nullable|integer|min:1',
+            'branch_id' => 'required_if:role,waspang_tif|prohibited_if:role,admin_tif|nullable|integer|min:1',
         ]) + ['area_id' => null, 'region_id' => null, 'branch_id' => null];
 
         $area = isset($data['area_id']) ? Area::where('is_active', 1)->find($data['area_id']) : null;
@@ -213,6 +229,20 @@ class UserManagementController extends Controller
         ];
     }
 
+    private function validatedPhoneNumber(Request $request): ?string
+    {
+        $phone = $request->input('phone_number');
+        if (is_string($phone)) {
+            $phone = preg_replace('/[\s()\-]+/', '', $phone) ?: null;
+        }
+
+        return Validator::make(
+            ['phone_number' => $phone],
+            ['phone_number' => ['nullable', 'string', 'regex:/^\+?[0-9]{7,15}$/D']],
+            ['phone_number.regex' => 'Nomor HP harus 7–15 digit. Tanda + dapat digunakan di awal.'],
+        )->validate()['phone_number'];
+    }
+
     /**
      * Reset password user ke default (= username user itu sendiri).
      * Superadmin only -- password adalah data sensitif.
@@ -235,6 +265,9 @@ class UserManagementController extends Controller
         $this->ensureUserManagementAccess();
 
         $user = User::where('id_user', $id)->firstOrFail();
+        if ($user->role === 'superadmin') {
+            $this->ensureSuperAdmin();
+        }
 
         $user->update([
             'status' => 'inactive',
@@ -248,6 +281,9 @@ class UserManagementController extends Controller
         $this->ensureUserManagementAccess();
 
         $user = User::where('id_user', $id)->firstOrFail();
+        if ($user->role === 'superadmin') {
+            $this->ensureSuperAdmin();
+        }
 
         $user->update([
             'status' => 'active',
@@ -351,7 +387,7 @@ class UserManagementController extends Controller
                 'nik' => 'required|string|max:30',
                 'name' => 'required|string|max:255',
                 'username' => 'required|string|max:100',
-                'role' => 'required|exists:roles,code',
+                'role' => $this->assignableRoleRules(),
                 'password' => 'required|string|min:6',
             ]);
 

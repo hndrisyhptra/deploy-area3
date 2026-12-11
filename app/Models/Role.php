@@ -13,6 +13,14 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  */
 class Role extends Model
 {
+    /** Codes used by the application's route and workflow guards. */
+    public const SYSTEM_CODES = [
+        'superadmin', 'admin', 'admin_tif', 'officer', 'waspang', 'waspang_tif',
+        'teknisi', 'sdi', 'sdi_surveyor', 'pm', 'tif', 'super_tif',
+    ];
+
+    public const SUPERADMIN_ONLY_ASSIGNMENTS = ['superadmin', 'admin_tif', 'waspang_tif'];
+
     protected $table = 'roles';
 
     protected $primaryKey = 'id_roles';
@@ -26,6 +34,11 @@ class Role extends Model
     public function users(): HasMany
     {
         return $this->hasMany(User::class, 'role_id', 'id_roles');
+    }
+
+    public function isSystemRole(): bool
+    {
+        return in_array($this->code, self::SYSTEM_CODES, true);
     }
 
     public function permissions(): HasMany

@@ -5,7 +5,8 @@
         <div class="flex items-center gap-3">
 
             {{-- Mobile Button --}}
-            <button @click="sidebarOpen = true"
+            <button type="button" @click="sidebarOpen = true" aria-label="Buka sidebar"
+                    :aria-expanded="sidebarOpen.toString()" aria-controls="mobile-sidebar"
                     class="lg:hidden w-10 h-10 rounded-lg border border-gray-200 dark:border-gray-700 flex items-center justify-center">
                 ☰
             </button>

@@ -32,7 +32,7 @@ class Pt2AssignmentController extends Controller
 
         $lops = $this->regionalLops($request->user())
             ->whereHas('project', fn (Builder $project) => $project->forUntsel($untsel))
-            ->with(['project:id_pt2_project,project_name,program', 'assignment.teknisi:id_user,name'])
+            ->with(['project:id_pt2_project,project_name,program', 'assignment.teknisi:id_user,name,mitra_name'])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata.location'))
             ->when($search !== '', fn (Builder $query) => $query->where(fn (Builder $match) => $match
                 ->where('id_ihld', 'like', "{$search}%")->orWhere('lop_name', 'like', "%{$search}%")))

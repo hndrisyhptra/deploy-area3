@@ -9,7 +9,7 @@ use Illuminate\Support\Facades\DB;
 
 class OperationalMonitoringService
 {
-    private ?Collection $rowsCache = null;
+    private array $rowsCache = [];
 
     public function __construct(
         private readonly ApprovalCenterService $approvalCenter,
@@ -17,10 +17,10 @@ class OperationalMonitoringService
     ) {}
 
     /** @return array<string, mixed> */
-    public function dashboard(int $thresholdDays = 7): array
+    public function dashboard(int $thresholdDays = 7, ?User $viewer = null): array
     {
         $thresholdDays = in_array($thresholdDays, [1, 3, 7, 14, 30], true) ? $thresholdDays : 7;
-        $rows = $this->rows()->map(function (array $row) use ($thresholdDays): array {
+        $rows = $this->rows($viewer)->map(function (array $row) use ($thresholdDays): array {
             $row['is_bottleneck'] = $row['is_active'] && $row['stage_age_days'] >= $thresholdDays;
 
             return $row;
@@ -53,15 +53,18 @@ class OperationalMonitoringService
         ];
     }
 
-    public function rows(): Collection
+    public function rows(?User $viewer = null): Collection
     {
-        return $this->rowsCache ??= $this->attachApprovalQueue(
-            $this->regularRows()->concat($this->pt2Rows())
+        $key = $viewer ? $viewer->role.':'.$viewer->getKey() : 'all';
+
+        return $this->rowsCache[$key] ??= $this->attachApprovalQueue(
+            $this->regularRows($viewer)->concat($this->pt2Rows($viewer)),
+            $viewer,
         )->sortByDesc(fn (array $row) => [$row['stage_age_days'], $row['idle_days'], $row['pending_count']])
             ->values();
     }
 
-    private function regularRows(): Collection
+    private function regularRows(?User $viewer): Collection
     {
         if (! $this->schema->hasTables(['lops', 'projects', 'pro_assign'])) {
             return collect();
@@ -78,6 +81,9 @@ class OperationalMonitoringService
             ->leftJoin('users as admin_user', 'admin_user.id_user', '=', 'pa.assigned_by')
             ->leftJoin('users as waspang_user', 'waspang_user.id_user', '=', 'pa.waspang_id')
             ->leftJoin('users as teknisi_user', 'teknisi_user.id_user', '=', 'pa.teknisi_id');
+        if ($viewer) {
+            app(AdminTifAreaScope::class)->apply($query, $viewer, 'l', includeWaspang: true);
+        }
 
         if ($this->schema->hasColumn('lops', 'is_golive')) {
             $query->where(fn ($active) => $active->whereNull('l.is_golive')->orWhere('l.is_golive', 0));
@@ -115,13 +121,15 @@ class OperationalMonitoringService
         $lopIds = $baseRows->pluck('id_lop');
         $projectIds = $baseRows->pluck('project_id');
         $historyMap = $this->openStageHistoryMap($lopIds);
-        $evidenceMap = $this->latestTimestampMap('evidences', 'project_id', $projectIds);
+        $evidenceMap = $viewer
+            ? $this->latestTimestampMap('evidences', 'lop_id', $lopIds)
+            : $this->latestTimestampMap('evidences', 'project_id', $projectIds);
         $activityByLop = $this->activityTimestampMap('lop_id', $lopIds, false);
-        $activityByProject = $this->activityTimestampMap('project_id', $projectIds, false);
+        $activityByProject = $viewer ? collect() : $this->activityTimestampMap('project_id', $projectIds, false);
         $stageLabels = $this->stageLabels();
         [$adminsByNik, $adminsByName] = $this->adminIdentityMaps();
 
-        return $baseRows->map(function ($row) use ($historyMap, $evidenceMap, $activityByLop, $activityByProject, $stageLabels, $adminsByNik, $adminsByName): array {
+        return $baseRows->map(function ($row) use ($viewer, $historyMap, $evidenceMap, $activityByLop, $activityByProject, $stageLabels, $adminsByNik, $adminsByName): array {
             $status = strtolower((string) ($row->status_progress ?? 'inisiasi')) ?: 'inisiasi';
             $importedNik = trim((string) ($row->nik_admin ?? ''));
             $importedName = trim((string) ($row->nama_admin ?? ''));
@@ -136,7 +144,7 @@ class OperationalMonitoringService
             $lastMovementAt = $this->latestDate([
                 $row->updated_at,
                 $row->assignment_updated_at,
-                $evidenceMap->get($row->project_id),
+                $evidenceMap->get($viewer ? $row->id_lop : $row->project_id),
                 $activityByLop->get($row->id_lop),
                 $activityByProject->get($row->project_id),
             ]) ?? $stageEnteredAt;
@@ -168,7 +176,7 @@ class OperationalMonitoringService
         });
     }
 
-    private function pt2Rows(): Collection
+    private function pt2Rows(?User $viewer): Collection
     {
         if (! $this->schema->hasTables(['pt2_lops', 'pt2_projects', 'pt2_assignments'])) {
             return collect();
@@ -188,6 +196,9 @@ class OperationalMonitoringService
             ->where(fn ($active) => $active->whereNull('l.sdi_approval_status')->orWhere('l.sdi_approval_status', '!=', 'approved'))
             ->where(fn ($active) => $active->whereNull('l.status_progress')
                 ->orWhereNotIn(DB::raw('LOWER(l.status_progress)'), ['golive', 'drop']));
+        if ($viewer) {
+            app(AdminTifAreaScope::class)->apply($query, $viewer, 'l', true, 'p', includeWaspang: true);
+        }
 
         $baseRows = $query->select([
             'l.id_pt2_lop', 'l.pt2_project_id', 'l.lop_name', 'l.id_ihld', 'l.branch', 'l.sto',
@@ -262,9 +273,9 @@ class OperationalMonitoringService
         });
     }
 
-    private function attachApprovalQueue(Collection $rows): Collection
+    private function attachApprovalQueue(Collection $rows, ?User $viewer): Collection
     {
-        $queue = $this->approvalCenter->queue();
+        $queue = $this->approvalCenter->queue(viewer: $viewer);
         $queueByKey = $queue->keyBy('group_key');
         $seen = collect();
 
@@ -404,7 +415,7 @@ class OperationalMonitoringService
 
     private function latestTimestampMap(string $table, string $key, Collection $ids): Collection
     {
-        if (! $this->schema->hasTable($table) || $ids->isEmpty()) {
+        if ($ids->isEmpty() || ! $this->schema->hasColumn($table, $key)) {
             return collect();
         }
 

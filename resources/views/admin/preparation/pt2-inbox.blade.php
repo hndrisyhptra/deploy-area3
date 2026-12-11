@@ -60,7 +60,12 @@
                         </td>
                         <td class="px-4 py-3">{{ $lop->branch }}</td>
                         <td class="px-4 py-3">{{ $lop->ihldMetadata->status_order ?? '—' }}</td>
-                        <td class="px-4 py-3">{{ $lop->assignment?->teknisi?->name ?? 'Belum ditugaskan' }}</td>
+                        <td class="px-4 py-3">
+                            {{ $lop->assignment?->teknisi?->name ?? 'Belum ditugaskan' }}
+                            @if($lop->assignment?->teknisi?->mitra_name)
+                                <span class="block break-words text-xs text-slate-500 dark:text-slate-400">{{ $lop->assignment->teknisi->mitra_name }}</span>
+                            @endif
+                        </td>
                         <td class="px-4 py-3">
                             @include('admin.preparation.row-actions', [
                                 'menuId' => 'pt2-preparation-menu-'.$lop->getKey(),

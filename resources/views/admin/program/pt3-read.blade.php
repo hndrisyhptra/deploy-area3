@@ -69,19 +69,14 @@
                             @endif
                         </td>
                         <td class="px-4 py-3">
-                            @if($preparation)
-                                <a class="whitespace-nowrap font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.show', $lop->id_lop) }}">Detail LOP</a>
-                                <details class="min-w-36">
-                                    <summary class="cursor-pointer whitespace-nowrap text-xs font-semibold">Upload KML</summary>
-                                    <form action="{{ route('pt3.preparation.kml', $lop->id_lop) }}" method="post" enctype="multipart/form-data" class="my-3 space-y-2">
-                                        @csrf
-                                        <input type="file" name="kml_file" aria-label="Pilih KML untuk {{ $lop->lop_name }}" accept=".kml,.xml" required class="block w-44 text-xs">
-                                        <button class="{{ $button }}">Upload</button>
-                                    </form>
-                                </details>
-                            @else
-                                <a class="whitespace-nowrap font-semibold text-blue-700 dark:text-blue-400" href="{{ route('program.pt3', ['lop_id' => $lop->id_lop]) }}#detail-pt3">Detail LOP</a>
-                            @endif
+                            @include('admin.preparation.row-actions', [
+                                'menuId' => 'pt3-actions-'.$lop->id_lop,
+                                'detailModalUrl' => $preparation
+                                    ? route('pt3.preparation.show', ['lop' => $lop->id_lop, 'modal' => 1])
+                                    : route('program.pt3', ['lop_id' => $lop->id_lop, 'modal' => 1]),
+                                'uploadKmlUrl' => $preparation ? route('pt3.preparation.kml-form', $lop->id_lop) : null,
+                                'kmlActionLabel' => $lop->project->kml_file ? 'Kelola KML' : 'Upload KML',
+                            ])
                         </td>
                     </tr>
                 @empty
@@ -92,40 +87,18 @@
     </div>
     {{ $lops->links() }}
 
+    @fragment('legacy-boq-detail')
     @if($legacyBoq)
         <section id="detail-pt3" class="scroll-mt-4 rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900">
             <header class="border-b border-slate-200 p-4 dark:border-slate-700">
                 <h2 class="font-semibold">BOQ Plan · {{ $selectedLop->lop_name ?: $selectedLop->project->project_name }}</h2>
                 <p class="text-sm text-slate-500 dark:text-slate-400">Package {{ $selectedLop->package?->package_name ?? '—' }}</p>
             </header>
-            <div class="overflow-x-auto">
-                <table class="w-full text-left text-sm">
-                    <thead class="bg-slate-50 text-xs dark:bg-slate-800">
-                        <tr>
-                            <th scope="col" class="px-4 py-3">Designator</th>
-                            <th scope="col" class="px-4 py-3">Item</th>
-                            <th scope="col" class="px-4 py-3">Satuan</th>
-                            <th scope="col" class="px-4 py-3">Volume Plan</th>
-                        </tr>
-                    </thead>
-                    <tbody class="divide-y divide-slate-200 dark:divide-slate-700">
-                        @forelse($legacyBoq as $item)
-                            <tr>
-                                <td class="px-4 py-3">{{ $item->designator }}</td>
-                                <td class="px-4 py-3">{{ $item->item_name }}</td>
-                                <td class="px-4 py-3">{{ $item->unit }}</td>
-                                <td class="px-4 py-3">{{ $item->quantity_plan ?? '—' }}</td>
-                            </tr>
-                        @empty
-                            <tr><td colspan="4" class="px-4 py-8 text-center text-slate-500 dark:text-slate-400">Belum ada BOQ Plan untuk LOP ini.</td></tr>
-                        @endforelse
-                    </tbody>
-                </table>
-            </div>
-            @if($legacyBoq->hasPages())
-                <div class="p-4">{{ $legacyBoq->fragment('detail-pt3')->links() }}</div>
-            @endif
+            @include('admin.program.partials.lop-boq-plan', ['items' => $legacyBoq->fragment('detail-pt3')])
         </section>
     @endif
+    @endfragment
 </div>
+
+@include('admin.preparation.action-modal', ['wide' => true])
 @endsection

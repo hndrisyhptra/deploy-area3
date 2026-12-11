@@ -8,6 +8,7 @@ use App\Http\Controllers\ProjectController;
 use App\Http\Controllers\DesignatorController;
 use App\Http\Controllers\WaspangController;
 use App\Http\Controllers\UserManagementController;
+use App\Http\Controllers\RoleManagementController;
 use App\Http\Controllers\ImportController;
 use App\Http\Controllers\IhldDataController;
 use App\Http\Controllers\PackageController;
@@ -28,6 +29,7 @@ use App\Http\Controllers\KendalaCategoryController;
 use App\Http\Controllers\PermitCategoryController;
 use App\Http\Controllers\LopSCurveController;
 use App\Http\Controllers\ApprovalCenterController;
+use App\Http\Controllers\MonitoringAssignController;
 
 /*
 |--------------------------------------------------------------------------
@@ -85,8 +87,11 @@ Route::middleware(['auth'])->group(function () {
     // Main Monitoring: approval + operational aging/bottleneck. Akses
     // dibatasi untuk role monitoring/manajemen yang ditetapkan pemilik.
     Route::get('/approval-center', [ApprovalCenterController::class, 'index'])
-        ->middleware('role:superadmin,admin,tif,officer,super_tif,pm')
+        ->middleware('role:superadmin,admin,tif,officer,super_tif,pm,admin_tif,waspang_tif')
         ->name('approval-center.index');
+
+    Route::get('/monitoring-assign', [MonitoringAssignController::class, 'index'])
+        ->middleware('role:superadmin,admin_tif')->name('monitoring-assign.index');
 });
 
 /*
@@ -642,6 +647,14 @@ Route::middleware(['auth', 'role:superadmin'])->group(function () {
         ->name('admin.users.force-delete');
 });
 
+Route::middleware(['auth', 'role:superadmin'])->prefix('admin/users/roles')->name('admin.users.roles.')
+    ->controller(RoleManagementController::class)->group(function () {
+        Route::get('/', 'index')->name('index');
+        Route::post('/', 'store')->name('store');
+        Route::put('/{role}', 'update')->whereNumber('role')->name('update');
+        Route::delete('/{role}', 'destroy')->whereNumber('role')->name('destroy');
+    });
+
 /*
 |--------------------------------------------------------------------------
 | IMPORT PID & BOQ (role: admin, superadmin, super_tif -- OFFICER
@@ -774,7 +787,9 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
         Route::post('/import', [ImportController::class, 'importPid'])->name('import');
         Route::get('/import/{uuid}', [ImportController::class, 'importPidStatus'])->name('import.status');
         Route::get('/import/{uuid}/errors', [ImportController::class, 'downloadPidImportErrors'])->name('import.errors');
+        Route::get('/lop/{lop}/kml/upload', [Pt3PreparationController::class, 'kmlForm'])->whereNumber('lop')->name('kml-form');
         Route::post('/lop/{lop}/kml', [Pt3PreparationController::class, 'uploadKml'])->whereNumber('lop')->name('kml');
+        Route::delete('/lop/{lop}/kml', [Pt3PreparationController::class, 'removeKml'])->whereNumber('lop')->name('kml.destroy');
         Route::post('/lop/{lop}/documents', [Pt3PreparationController::class, 'upload'])->whereNumber('lop')->name('upload');
         Route::post('/lop/{lop}/submit', [Pt3PreparationController::class, 'submit'])->whereNumber('lop')->name('submit');
     });

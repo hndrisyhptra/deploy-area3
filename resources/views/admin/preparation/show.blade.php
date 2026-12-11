@@ -10,9 +10,12 @@
     $field = 'w-full rounded-lg border-slate-300 bg-white text-sm dark:border-slate-700 dark:bg-slate-900 dark:text-white';
     $button = 'inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-bold text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50';
 @endphp
-<div class="mx-auto max-w-5xl space-y-5 text-slate-900 dark:text-slate-100">
+@fragment('preparation-detail')
+<div class="mx-auto max-w-5xl space-y-5 text-slate-900 dark:text-slate-100 {{ request()->boolean('modal') ? 'p-5' : '' }}">
     <header>
-        <a class="text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ route($editor ? 'admin.data-ihld' : 'pt3.preparation.index') }}">Kembali ke {{ $editor ? 'Data ID IHLD' : 'Inbox Waspang TIF' }}</a>
+        @unless(request()->boolean('modal'))
+            <a class="text-sm font-semibold text-blue-700 dark:text-blue-400" href="{{ route($editor ? 'admin.data-ihld' : 'pt3.preparation.index') }}">Kembali ke {{ $editor ? 'Data ID IHLD' : 'Inbox Waspang TIF' }}</a>
+        @endunless
         <h1 class="mt-1 text-2xl font-black">{{ $preparation->lop->lop_name }}</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400">{{ $preparation->ihld_key }} · {{ $preparation->district }}</p>
     </header>
@@ -26,7 +29,13 @@
             <div><dt class="font-bold">Status Pengajuan</dt><dd>{{ \App\Models\Pt3Preparation::STATUSES[$preparation->review_status] }}</dd></div>
             <div><dt class="font-bold">BOQ / Package</dt><dd>{{ $boqReady ? ($preparation->lop->package?->package_name ?? 'Siap') : 'Belum lengkap' }}</dd></div>
             <div><dt class="font-bold">Masuk Verifikasi</dt><dd>{{ $preparation->submitted_at?->format('d M Y H:i') ?? '—' }}</dd></div>
-            <div><dt class="font-bold">Mitra</dt><dd>{{ $preparation->mitra?->name ?? 'Belum ditugaskan' }}</dd></div>
+            <div>
+                <dt class="font-bold">Mitra</dt>
+                <dd>{{ $preparation->mitra?->name ?? 'Belum ditugaskan' }}</dd>
+                @if($preparation->mitra?->mitra_name)
+                    <dd class="break-words text-xs text-slate-500 dark:text-slate-400">{{ $preparation->mitra->mitra_name }}</dd>
+                @endif
+            </div>
         </dl>
         @if($preparation->lop->project?->kml_file)
             @if($editor)
@@ -82,7 +91,7 @@
                     </li>
                 @endforeach
             </ul>
-            {{ $documents->links() }}
+            <div data-modal-pagination>{{ $documents->links() }}</div>
         @endif
     </section>
 
@@ -113,7 +122,7 @@
                     <select class="mt-1 {{ $field }}" name="mitra_id" required>
                         <option value="">Pilih akun Mitra</option>
                         @foreach($mitraOptions as $mitra)
-                            <option value="{{ $mitra->getKey() }}">{{ $mitra->name }}{{ $mitra->branch ? ' · '.$mitra->branch : '' }}</option>
+                            <option value="{{ $mitra->getKey() }}">{{ $mitra->name }}{{ $mitra->mitra_name ? ' · '.$mitra->mitra_name : '' }}{{ $mitra->branch ? ' · '.$mitra->branch : '' }}</option>
                         @endforeach
                     </select>
                 </label>
@@ -135,4 +144,5 @@
         </section>
     @endif
 </div>
+@endfragment
 @endsection

@@ -6,8 +6,10 @@ use App\Models\Lop;
 use App\Models\ProjectActivityLog;
 use App\Models\Pt3Preparation;
 use App\Models\User;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\Imports\IhldWorkbook;
+use App\Services\ProjectKml;
 use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -41,6 +43,8 @@ class Pt3PreparationController extends Controller
         $status = $validated['status'] ?? null;
 
         $preparations = Pt3Preparation::query()
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->whereHas('lop',
+                fn ($lop) => app(AdminTifAreaScope::class)->apply($lop, $request->user())))
             ->when($reviewer, fn ($query) => $query->forDistrict($request->user())
                 ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
             ->when($status, fn ($query) => $query->where('review_status', $status))
@@ -56,7 +60,7 @@ class Pt3PreparationController extends Controller
                 ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')
                 ->when($reviewer, fn ($query) => $query->with('project:id_project,kml_file'))])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
-            ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name'))
+            ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name,mitra_name'))
             ->latest('id')->simplePaginate(20)->withQueryString();
 
         $district = $reviewer ? $request->user()->ihldDistrict() : null;
@@ -72,7 +76,7 @@ class Pt3PreparationController extends Controller
     public function show(Request $request, int $lop)
     {
         $preparation = $this->find($request, $lop);
-        $preparation->load(['lop.package', 'lop.project:id_project,kml_file', 'mitra:id_user,name']);
+        $preparation->load(['lop.package', 'lop.project:id_project,kml_file', 'mitra:id_user,name,mitra_name']);
         $boqReady = Lop::whereKey($lop)->boqPlanReady()->exists();
         $documents = $preparation->documents()->latest('id')->simplePaginate(15)->withQueryString();
         $categories = $preparation->documents()->distinct()->pluck('category');
@@ -89,7 +93,9 @@ class Pt3PreparationController extends Controller
             ? $preparation->ihldMetadata()->with('location')->first()
             : null;
 
-        return view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions', 'canAssign', 'ihldMetadata'));
+        $view = view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions', 'canAssign', 'ihldMetadata'));
+
+        return $request->boolean('modal') ? $view->fragment('preparation-detail') : $view;
     }
 
     public function actionForm(Request $request, int $lop, string $action)
@@ -174,9 +180,38 @@ class Pt3PreparationController extends Controller
     public function uploadKml(Request $request, int $lop, ProjectController $projects)
     {
         $preparation = $this->find($request, $lop);
-        $this->workflow->assertSingleLopProject($preparation);
 
         return $projects->uploadKml($request, $preparation->project_id, $preparation->lop_id);
+    }
+
+    public function kmlForm(Request $request, int $lop)
+    {
+        $preparation = $this->find($request, $lop)->load([
+            'lop:id_lop,project_id,lop_name',
+            'lop.project:id_project,kml_file',
+        ]);
+
+        $activeKml = $preparation->lop->project->kml_file;
+        $activeKmlName = null;
+        if ($activeKml) {
+            $lastUpload = ProjectActivityLog::where('project_id', $preparation->project_id)
+                ->where('activity_type', 'survey_admin_kml_uploaded')
+                ->latest('id_project_activity')->first(['meta']);
+            $activeKmlName = ($lastUpload?->meta['kml_path'] ?? null) === $activeKml
+                ? ($lastUpload->meta['original_name'] ?? basename($activeKml))
+                : basename($activeKml);
+        }
+
+        return view('admin.preparation.kml-form', compact('preparation', 'activeKml', 'activeKmlName'));
+    }
+
+    public function removeKml(Request $request, int $lop, ProjectKml $kml)
+    {
+        $preparation = $this->find($request, $lop);
+        $data = $request->validate(['kml_version' => 'required|string|size:64']);
+        $kml->remove($preparation->project_id, $preparation->lop_id, $data['kml_version']);
+
+        return back()->with('success', 'KML dihapus dari desain aktif. Versi sebelumnya tersimpan di riwayat.');
     }
 
     public function viewKml(Request $request, int $lop)
@@ -204,6 +239,8 @@ class Pt3PreparationController extends Controller
     private function find(Request $request, int $lop): Pt3Preparation
     {
         return Pt3Preparation::where('lop_id', $lop)
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->whereHas('lop',
+                fn ($item) => app(AdminTifAreaScope::class)->apply($item, $request->user())))
             ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user())
                 ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
             ->firstOrFail();

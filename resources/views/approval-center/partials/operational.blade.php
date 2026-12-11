@@ -210,7 +210,9 @@
                         <td class="px-4 py-3.5"><p class="text-[10px] font-medium text-slate-600 dark:text-slate-300">{{ $item['last_movement_at']->format('d M Y H:i') }}</p></td>
                         <td class="px-4 py-3.5 text-right">
                             <div class="inline-flex gap-2">
-                                <a href="{{ $item['detail_url'] }}" class="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">Timeline</a>
+                                @if($canOpenTimeline)
+                                    <a href="{{ $item['detail_url'] }}" class="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">Timeline</a>
+                                @endif
                                 @if($item['pending_count'] > 0)
                                     <a href="{{ route('approval-center.index', ['tab' => 'approval', 'scope' => 'all', 'search' => $item['lop_name']]) }}" class="inline-flex h-9 items-center rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-bold text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-800 dark:text-slate-200 dark:hover:bg-slate-700">Detail Approval</a>
                                 @endif

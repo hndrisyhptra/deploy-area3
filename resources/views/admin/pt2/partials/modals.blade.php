@@ -153,18 +153,21 @@
             <input type="hidden" name="pt2_lop_id" id="pt2_lop_id_input">
             
             <div class="px-5 py-4 overflow-y-auto">
-                <input type="text" id="searchTeknisiPt2" oninput="searchAssignTeknisiPt2(this.value)" placeholder="Cari nama Teknisi..." class="w-full h-11 rounded-xl border border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white px-4 mb-4 text-sm focus:ring-emerald-600 outline-none">
+                <input type="text" id="searchTeknisiPt2" oninput="searchAssignTeknisiPt2(this.value)" placeholder="Cari nama Teknisi atau perusahaan..." class="w-full h-11 rounded-xl border border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white px-4 mb-4 text-sm focus:ring-emerald-600 outline-none">
                 
                 <div class="space-y-3" id="assignTeknisiList">
                     @foreach($assignableUsers->where('role', 'teknisi') as $user)
                         @php
                             $activeCount = (int) ($pt2AssignmentCounts[$user->id_user] ?? 0);
                         @endphp
-                        <label class="block cursor-pointer assign-teknisi-item" data-name="{{ strtolower($user->name) }}">
+                        <label class="block cursor-pointer assign-teknisi-item" data-name="{{ mb_strtolower(trim($user->name.' '.$user->mitra_name)) }}">
                             <input type="radio" name="assigned_user_id" value="{{ $user->id_user }}" class="peer sr-only" required>
                             <div class="rounded-2xl border border-gray-200 dark:border-gray-700 p-4 peer-checked:border-emerald-500 peer-checked:bg-emerald-50 dark:peer-checked:bg-emerald-900/30 flex items-center gap-3 transition">
                                 <div class="min-w-0 flex-1">
                                     <h3 class="text-base font-bold dark:text-white">{{ $user->name }}</h3>
+                                    @if($user->mitra_name)
+                                        <p class="break-words text-sm text-gray-500 dark:text-gray-400">{{ $user->mitra_name }}</p>
+                                    @endif
                                     <p class="text-sm text-gray-500"><span class="font-bold text-emerald-600">Teknisi PT 2</span> • {{ $activeCount }} LOP aktif</p>
                                 </div>
                             </div>

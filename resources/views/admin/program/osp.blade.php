@@ -38,6 +38,9 @@
 
 {{-- Include Tabel Utama (Dibuat reusable) --}}
 @include('admin.program.partials.table', ['projects' => $projects, 'programName' => $programName])
+@if(request()->routeIs('program.pt3') && auth()->user()->role === 'superadmin')
+    @include('admin.preparation.action-modal')
+@endif
 @include('admin.projects.partials.modals')
 @include('admin.projects.modals.boq-modal')
 @include('admin.projects.partials.scripts')

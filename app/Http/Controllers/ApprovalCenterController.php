@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\User;
 use App\Services\ApprovalCenterService;
 use App\Services\OperationalMonitoringService;
 use Illuminate\Http\Request;
@@ -17,9 +18,10 @@ class ApprovalCenterController extends Controller
     ) {
         $user = $request->user();
         $tab = $request->input('tab') === 'operational' ? 'operational' : 'approval';
+        $viewer = in_array($user?->role, ['admin_tif', 'waspang_tif'], true) ? $user : null;
 
         if ($tab === 'operational') {
-            return $this->operational($request, $operationalMonitoring);
+            return $this->operational($request, $operationalMonitoring, $viewer);
         }
 
         $isAdmin = $user?->role === 'admin';
@@ -29,7 +31,7 @@ class ApprovalCenterController extends Controller
             $scope = 'all';
         }
 
-        $allQueue = $service->queue($scope === 'mine' ? (int) $user->id_user : null);
+        $allQueue = $service->queue($scope === 'mine' ? (int) $user->id_user : null, $viewer);
         $availableBranches = $allQueue->pluck('branch')->filter(fn ($branch) => $branch !== '-')
             ->unique()->sort()->values();
         $availableStages = $allQueue->flatMap(fn (array $item) => $item['stages'])
@@ -73,15 +75,15 @@ class ApprovalCenterController extends Controller
             'availableStages' => $availableStages,
             'scope' => $scope,
             'isAdmin' => $isAdmin,
-            'canReviewPt3' => in_array($user?->role, ['admin', 'superadmin', 'super_tif'], true),
+            'canReviewPt3' => in_array($user?->role, ['admin', 'superadmin', 'super_tif', 'waspang_tif'], true),
             'canReviewPt2' => in_array($user?->role, ['admin', 'superadmin', 'super_tif', 'officer'], true),
         ]);
     }
 
-    private function operational(Request $request, OperationalMonitoringService $service)
+    private function operational(Request $request, OperationalMonitoringService $service, ?User $viewer)
     {
         $thresholdDays = (int) $request->input('threshold', 7);
-        $dashboard = $service->dashboard($thresholdDays);
+        $dashboard = $service->dashboard($thresholdDays, $viewer);
         $filtered = $this->applyOperationalFilters($dashboard['rows'], $request);
         $page = max(1, (int) $request->input('page', 1));
         $perPage = 15;
@@ -98,8 +100,9 @@ class ApprovalCenterController extends Controller
             'tab' => 'operational',
             'operationalItems' => $items,
             'operationalFocus' => $request->input('focus', 'all'),
-            'canReviewPt3' => in_array($request->user()?->role, ['admin', 'superadmin', 'super_tif'], true),
+            'canReviewPt3' => in_array($request->user()?->role, ['admin', 'superadmin', 'super_tif', 'waspang_tif'], true),
             'canReviewPt2' => in_array($request->user()?->role, ['admin', 'superadmin', 'super_tif', 'officer'], true),
+            'canOpenTimeline' => $viewer === null,
         ]));
     }
 

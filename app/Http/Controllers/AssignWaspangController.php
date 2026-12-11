@@ -10,6 +10,10 @@ class AssignWaspangController extends Controller
 {
     public function index(Request $request)
     {
+        if ($request->user()->role === 'superadmin') {
+            return redirect()->route('monitoring-assign.index', $request->only('search'));
+        }
+
         $search = $request->search;
 
         $waspangs = User::roleCode('waspang')

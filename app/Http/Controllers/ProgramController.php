@@ -11,6 +11,7 @@ use App\Models\Lop;
 use App\Models\User;
 use App\Models\Designator; // <-- TAMBAHKAN MODEL INI
 use App\Models\BoqItem;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\ProjectDashboard;
 use Illuminate\Http\Request;
@@ -193,7 +194,7 @@ class ProgramController extends Controller
         // Hindari memuat seluruh master user + designator pada setiap halaman
         // mereka karena datanya tidak pernah dipakai oleh view tersebut.
         $assignableUsers = $canManage
-            ? User::roleCode(['teknisi', 'waspang'])->with('roleRef')->get(['id_user', 'name', 'role_id'])
+            ? User::roleCode(['teknisi', 'waspang'])->with('roleRef')->get(['id_user', 'name', 'role_id', 'mitra_name'])
             : collect();
         $assignmentCounts = collect();
         if ($assignableUsers->isNotEmpty()) {
@@ -256,11 +257,13 @@ class ProgramController extends Controller
         $search = trim($filters['search'] ?? '');
         $status = $filters['status_progress'] ?? '';
         $lopId = $filters['lop_id'] ?? null;
+        $modal = $request->boolean('modal');
         $hasPreparation = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
 
         $lops = Lop::query()
             ->select('id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'sto', 'status_progress', 'package_id')
-            ->with('project:id_project,project_name,program')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user()))
+            ->with('project:id_project,project_name,program,kml_file')
             ->whereHas('project', fn ($project) => $project->whereIn('program', Project::PT3_INTERNAL_PROGRAMS)
                 ->where(fn ($customer) => $customer->where('customer_id', 1)->orWhereNull('customer_id')))
             ->when($hasPreparation, fn ($query) => $query->with(['preparation' => fn ($prep) => $prep
@@ -293,7 +296,9 @@ class ProgramController extends Controller
                 ->withQueryString();
         }
 
-        return view('admin.program.pt3-read', [
+        abort_if($modal && ! $legacyBoq, 404);
+
+        $view = view('admin.program.pt3-read', [
             'lops' => $lops,
             'hasPreparation' => $hasPreparation,
             'search' => $search,
@@ -303,6 +308,8 @@ class ProgramController extends Controller
             'legacyBoq' => $legacyBoq,
             'statusOptions' => $this->statusProgressOptions(),
         ]);
+
+        return $modal ? $view->fragment('legacy-boq-detail') : $view;
     }
 
     public function osp(Request $request)
@@ -577,8 +584,32 @@ class ProgramController extends Controller
             return app(AdminPt2Controller::class)->index($request, $untsel);
         }
 
+        if ($role === 'admin_tif' && $request->boolean('modal')) {
+            return $this->pt2DetailForAdminTif($request, $untsel);
+        }
+
         return view('pm.program.pt2', $this->getPt2ProgramData($request, $untsel) + [
             'adminTif' => $role === 'admin_tif',
+        ]);
+    }
+
+    private function pt2DetailForAdminTif(Request $request, bool $untsel)
+    {
+        $data = $request->validate(['lop_id' => 'required|integer|min:1']);
+        $lop = Pt2Lop::query()
+            ->whereHas('project', fn ($project) => $project->forUntsel($untsel))
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'pt2_lops', true))
+            ->with(['project', 'assignment.teknisi:id_user,name,mitra_name'])
+            ->findOrFail($data['lop_id']);
+        $items = $lop->boqItems()->orderBy('id_pt2_boq')
+            ->simplePaginate(25, ['designator', 'item_name', 'unit', 'quantity_plan'])
+            ->withQueryString();
+
+        return view('admin.program.partials.pt2-lop-detail', [
+            'lop' => $lop,
+            'items' => $items,
+            'statusLabel' => $this->pt2StatusProgressOptions()[$lop->status_progress] ?? $lop->status_progress,
+            'progress' => $lop->progressSummary(),
         ]);
     }
 
@@ -598,12 +629,16 @@ class ProgramController extends Controller
         $query = Pt2Lop::with([
             'project',
             'assignment.teknisi',
-            'boqItems:pt2_lop_id,designator,item_name,unit,quantity_plan',
             'evidences:pt2_lop_id,stage',
             'surveys:pt2_lop_id',
             'mancores:pt2_lop_id',
             'dismantles:pt2_lop_id',
         ])->whereHas('project', $scopeProgram);
+        if ($request->user()->role !== 'admin_tif') {
+            $query->with('boqItems:pt2_lop_id,designator,item_name,unit,quantity_plan');
+        }
+        $areaScope = app(AdminTifAreaScope::class);
+        $areaScope->apply($query, $request->user(), 'pt2_lops', true);
         if ($request->integer('lop_id') > 0) {
             $query->whereKey($request->integer('lop_id'));
         }
@@ -653,6 +688,7 @@ class ProgramController extends Controller
         $lops = $query->latest('updated_at')->paginate($perPage)->withQueryString();
 
         $branches = Pt2Lop::whereHas('project', $scopeProgram)->whereNotNull('branch')
+            ->tap(fn ($query) => $areaScope->apply($query, $request->user(), 'pt2_lops', true))
             ->where('branch', '!=', '')
             ->distinct()
             ->orderBy('branch')

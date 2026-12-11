@@ -19,6 +19,7 @@ use App\Models\DismantlePt2;
 use App\Models\MancorePt2;
 use App\Models\Package as PackageModel;
 use App\Models\DesignatorPackagePrice;
+use App\Services\AdminTifAreaScope;
 use App\Services\BoqWorkbookExport;
 use PhpOffice\PhpSpreadsheet\IOFactory;
 use Illuminate\Http\Request;
@@ -94,6 +95,10 @@ class ImportController extends Controller
 
     public function importPid(Request $request)
     {
+        if ($request->user()->role === 'admin_tif' && $request->user()->ihldAreaCode() === null) {
+            throw ValidationException::withMessages(['file' => 'Tetapkan Area Admin TIF sebelum mengimpor LOP.']);
+        }
+
         if ($request->routeIs('pt3.preparation.import')) {
             $request->merge(['project_type' => 'internal']);
         } elseif ($request->routeIs('admin.import.pt2.upload')) {
@@ -747,6 +752,9 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
     {
         if ($request->user()->role === 'admin_tif') {
             abort_unless($request->input('project_type') === 'internal', 403);
+            if ($request->user()->ihldAreaCode() === null) {
+                throw ValidationException::withMessages(['file' => 'Tetapkan Area Admin TIF sebelum mengimpor BOQ.']);
+            }
         }
 
         $validated = $request->validate([
@@ -1253,6 +1261,10 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                     );
                 }
             )
+            ->when($internalOnly, fn ($query) => $query
+                ->whereExists(fn ($parent) => $parent->selectRaw('1')->from("{$projectTable} as bp")
+                    ->whereColumn('bp.id_project', 'bl.project_id')->where('bp.customer_id', 1))
+                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'bl')))
             ->select('bi.lop_id')
 
             ->selectRaw("
@@ -1654,6 +1666,10 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
         |
         */
         $assignmentStats = DB::table("{$lopTable} as l")
+            ->when($internalOnly, fn ($query) => $query
+                ->whereExists(fn ($parent) => $parent->selectRaw('1')->from("{$projectTable} as ap")
+                    ->whereColumn('ap.id_project', 'l.project_id')->where('ap.customer_id', 1))
+                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'l')))
 
             ->leftJoin(
                 'pro_assign as pa',
@@ -1805,7 +1821,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
             ->join("{$lopTable} as l", 'l.id_lop', '=', 'bi.lop_id')
             ->join("{$designatorTable} as d", 'd.id_designator', '=', 'bi.designator_id')
             ->leftJoin("{$projectTable} as p", 'p.id_project', '=', 'l.project_id')
-            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1))
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1)
+                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'l')))
             ->leftJoin("{$packageTable} as pkg", 'pkg.id_package', '=', 'l.package_id')
             ->leftJoinSub(clone $currentPriceSub, 'cp', function ($join) {
                 $join->on('cp.designator_id', '=', 'bi.designator_id');

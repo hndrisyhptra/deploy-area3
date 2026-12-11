@@ -1,10 +1,11 @@
 @php
     $approvalCenterActive = request()->routeIs('approval-center.*');
     $approvalBadge = auth()->user()?->role === 'admin' ? ($adminApprovalInboxCount ?? 0) : 0;
-    $mainMonitoringAllowed = in_array(auth()->user()?->role, ['superadmin', 'admin', 'tif', 'officer', 'super_tif', 'pm'], true);
+    $mainMonitoringAllowed = in_array(auth()->user()?->role, ['superadmin', 'admin', 'tif', 'officer', 'super_tif', 'pm', 'admin_tif', 'waspang_tif'], true);
 @endphp
 @if($mainMonitoringAllowed)
 <a href="{{ route('approval-center.index') }}"
+   @if($approvalCenterActive) aria-current="page" @endif
    class="relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition
    {{ $approvalCenterActive ? 'bg-slate-100 text-slate-950 dark:bg-slate-800 dark:text-white' : 'text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-800' }}">
     @if($approvalCenterActive)

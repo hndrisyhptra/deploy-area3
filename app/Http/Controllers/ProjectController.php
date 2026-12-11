@@ -17,6 +17,7 @@ use App\Models\ProjectAssignment;
 use App\Models\ProjectStage;
 use App\Models\User;
 use App\Services\ProjectActivityService;
+use App\Services\ProjectKml;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -126,7 +127,7 @@ class ProjectController extends Controller
             ->pluck('branch');
 
         $assignableUsers = User::roleCode(['waspang', 'teknisi'])
-            ->with('roleRef')->get(['id_user', 'name', 'role_id']);
+            ->with('roleRef')->get(['id_user', 'name', 'role_id', 'mitra_name']);
         $assignmentCounts = collect();
         if ($assignableUsers->isNotEmpty()) {
             $userIds = $assignableUsers->pluck('id_user');
@@ -1749,74 +1750,11 @@ class ProjectController extends Controller
             'kml_file' => 'required|file|mimes:kml,xml|max:5120',
         ]);
 
-        $project = Project::where('id_project', $id)->firstOrFail();
-        $previousKmlPath = $project->kml_file;
+        $replaced = app(ProjectKml::class)->upload($id, $lopId, $request->file('kml_file'));
 
-        $file = $request->file('kml_file');
-        $originalName = pathinfo($file->getClientOriginalName(), PATHINFO_FILENAME);
-        $safeName = str_replace([' ', '/', '\\'], '-', strtolower($originalName));
-        $fileName = $safeName.'-'.now()->format('YmdHis').'-'.Str::lower(Str::random(6)).'.kml';
-
-        // Simpan file ke storage public
-        $path = $file->storeAs('kml', $fileName, 'public');
-        $project->kml_file = $path;
-
-        /*
-        |--------------------------------------------------------------------------
-        | PARSING KOORDINAT ANCHOR UNTUK CLUSTER DASHBOARD
-        |--------------------------------------------------------------------------
-        */
-        try {
-            $kmlContent = file_get_contents($file->getRealPath());
-            // Bersihkan namespace XML agar mudah dibaca oleh SimpleXMLElement
-            $cleanKml = preg_replace('/xmlns="[^"]+"/', '', $kmlContent);
-            $xml = new \SimpleXMLElement($cleanKml);
-
-            // Cari tag <coordinates> pertama di dalam file KML
-            $coordinates = $xml->xpath('//coordinates');
-            if (! empty($coordinates)) {
-                // Bersihkan spasi/line break dan ambil baris koordinat pertama
-                $coordString = trim((string) $coordinates[0]);
-                $pureCoords = preg_split('/\s+/', $coordString);
-                $firstSet = explode(',', $pureCoords[0]);
-
-                if (count($firstSet) >= 2) {
-                    // Format KML standar adalah: longitude, latitude, altitude
-                    $project->kml_lng = current($firstSet);
-                    $project->kml_lat = next($firstSet);
-                }
-            }
-        } catch (\Exception $e) {
-            // Jika parsing gagal karena file corrupt, biarkan null atau log errornya
-        }
-
-        $project->save();
-
-        // File lama sengaja tidak dihapus. Pointer-nya disimpan di activity
-        // log agar seluruh desain Admin tetap tersedia sebagai histori.
-        if ($previousKmlPath && $previousKmlPath !== $path && Storage::disk('public')->exists($previousKmlPath)) {
-            ProjectActivityService::log([
-                'project_id' => $project->id_project,
-                'lop_id' => $lopId,
-                'activity_type' => 'survey_admin_kml_archived',
-                'title' => 'Desain KML Admin Diarsipkan',
-                'description' => 'Versi KML Admin sebelumnya disimpan sebagai histori Survey.',
-                'stage' => 'survey',
-                'meta' => ['kml_path' => $previousKmlPath],
-            ]);
-        }
-
-        ProjectActivityService::log([
-            'project_id' => $project->id_project,
-            'lop_id' => $lopId,
-            'activity_type' => 'survey_admin_kml_uploaded',
-            'title' => 'Desain KML Admin Diunggah',
-            'description' => 'Admin mengunggah desain KML untuk referensi Survey.',
-            'stage' => 'survey',
-            'meta' => ['kml_path' => $path],
-        ]);
-
-        return back()->with('success', 'File KML berhasil diupload dan koordinat jangkar berhasil diekstrak.');
+        return back()->with('success', $replaced
+            ? 'Desain aktif diganti dengan KML terbaru. Versi sebelumnya tersimpan di riwayat.'
+            : 'File KML berhasil diunggah sebagai desain aktif.');
     }
 
     private function ensureLegacyAssignment($projectId): void

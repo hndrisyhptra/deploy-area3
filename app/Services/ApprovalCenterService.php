@@ -2,6 +2,7 @@
 
 namespace App\Services;
 
+use App\Models\User;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
@@ -17,11 +18,14 @@ class ApprovalCenterService
      * Antrean hidup untuk Monitoring Approval. Satu baris mewakili satu LOP
      * (fallback project untuk eviden lama yang belum mempunyai relasi LOP).
      */
-    public function queue(?int $assignedAdminId = null): Collection
+    public function queue(?int $assignedAdminId = null, ?User $viewer = null): Collection
     {
         $cacheKey = $assignedAdminId === null ? 'all' : 'admin:'.$assignedAdminId;
+        if ($viewer) {
+            $cacheKey .= ':'.$viewer->role.':'.$viewer->getKey();
+        }
 
-        return $this->queueCache[$cacheKey] ??= $this->buildQueue($assignedAdminId);
+        return $this->queueCache[$cacheKey] ??= $this->buildQueue($assignedAdminId, $viewer);
     }
 
     public function pendingCountForAdmin(int $adminId): int
@@ -47,7 +51,7 @@ class ApprovalCenterService
         ];
     }
 
-    private function buildQueue(?int $assignedAdminId): Collection
+    private function buildQueue(?int $assignedAdminId, ?User $viewer): Collection
     {
         $rows = collect();
 
@@ -59,6 +63,9 @@ class ApprovalCenterService
             $projectLopIds = DB::table('lops')
                 ->selectRaw('project_id, MIN(id_lop) AS lop_id')
                 ->groupBy('project_id');
+            if ($viewer) {
+                $projectLopIds->havingRaw('COUNT(*) = 1');
+            }
 
             $query = DB::table('evidences as evidence')
                 ->join('projects as project', 'project.id_project', '=', 'evidence.project_id')
@@ -70,6 +77,27 @@ class ApprovalCenterService
                 ->leftJoin('pro_assign as assignment', 'assignment.id_proassign', '=', 'assignment_ids.assignment_id')
                 ->leftJoin('users as uploader', 'uploader.id_user', '=', 'evidence.uploaded_by')
                 ->where('evidence.status', 'pending');
+
+            $lopAliases = ['boq_lop', 'project_lop'];
+            $lopId = 'COALESCE(boq_lop.id_lop, project_lop.id_lop)';
+            $lopName = 'COALESCE(boq_lop.lop_name, project_lop.lop_name)';
+            $mayReview = '1';
+            if ($viewer) {
+                $resolvedLop = 'COALESCE(boq_lop.id_lop, project_lop.id_lop)';
+                if ($this->schema->hasColumn('evidences', 'lop_id')) {
+                    $resolvedLop = 'COALESCE(evidence.lop_id, boq_lop.id_lop, project_lop.id_lop)';
+                }
+                $query->join('lops as scoped_lop', fn ($join) => $join
+                    ->on('scoped_lop.id_lop', '=', DB::raw($resolvedLop))
+                    ->on('scoped_lop.project_id', '=', 'evidence.project_id'));
+                app(AdminTifAreaScope::class)->apply($query, $viewer, 'scoped_lop', includeWaspang: true);
+                $lopId = 'scoped_lop.id_lop';
+                $lopName = 'scoped_lop.lop_name';
+                $lopAliases = ['scoped_lop'];
+                $mayReview = $viewer->role === 'waspang_tif' && $this->schema->hasTable('pt3_preparations')
+                    ? "CASE WHEN EXISTS (SELECT 1 FROM pt3_preparations AS prep WHERE prep.lop_id = scoped_lop.id_lop AND prep.review_status = 'assigned') THEN 1 ELSE 0 END"
+                    : '0';
+            }
 
             if ($hasAssignedBy) {
                 $query->leftJoin('users as admin', 'admin.id_user', '=', 'assignment.assigned_by');
@@ -95,11 +123,12 @@ class ApprovalCenterService
                 $this->optionalColumn('projects', 'project', 'branch', 'project_branch'),
                 $this->optionalColumn('projects', 'project', 'sto', 'project_sto'),
                 $this->optionalColumn('projects', 'project', 'program', 'project_program'),
-                DB::raw('COALESCE(boq_lop.id_lop, project_lop.id_lop) AS lop_id'),
-                DB::raw('COALESCE(boq_lop.lop_name, project_lop.lop_name) AS lop_name'),
-                $this->coalesceColumns('lops', ['boq_lop', 'project_lop'], 'branch', 'lop_branch'),
-                $this->coalesceColumns('lops', ['boq_lop', 'project_lop'], 'sto', 'lop_sto'),
-                $this->coalesceColumns('lops', ['boq_lop', 'project_lop'], 'program_sap', 'lop_program'),
+                DB::raw("{$lopId} AS lop_id"),
+                DB::raw("{$lopName} AS lop_name"),
+                DB::raw("{$mayReview} AS may_review"),
+                $this->coalesceColumns('lops', $lopAliases, 'branch', 'lop_branch'),
+                $this->coalesceColumns('lops', $lopAliases, 'sto', 'lop_sto'),
+                $this->coalesceColumns('lops', $lopAliases, 'program_sap', 'lop_program'),
                 'uploader.name as uploader_name',
                 $hasAssignedBy ? 'assignment.assigned_by as admin_id' : DB::raw('NULL AS admin_id'),
                 $hasAssignedBy ? 'admin.name as admin_name' : DB::raw('NULL AS admin_name'),
@@ -121,6 +150,7 @@ class ApprovalCenterService
                     'uploader_name' => $evidence->uploader_name ?: '-',
                     'admin_id' => $evidence->admin_id,
                     'admin_name' => $evidence->admin_name ?: 'Belum ada admin pengawal',
+                    'may_review' => (bool) $evidence->may_review,
                     'created_at' => $this->asCarbon($evidence->created_at),
                 ];
             }));
@@ -139,6 +169,9 @@ class ApprovalCenterService
                 ->leftJoin('users as uploader', 'uploader.id_user', '=', 'evidence.uploaded_by')
                 ->leftJoin('users as admin', 'admin.id_user', '=', 'assignment.assigned_by')
                 ->where('evidence.status', 'pending');
+            if ($viewer) {
+                app(AdminTifAreaScope::class)->apply($query, $viewer, 'lop', true, 'project', includeWaspang: true);
+            }
 
             if ($assignedAdminId !== null) {
                 $query->whereExists(fn ($assigned) => $assigned
@@ -207,7 +240,8 @@ class ApprovalCenterService
             'stages' => $stages,
             'evidence_types' => $group->pluck('evidence_type')->filter()->unique()->values(),
             'uploaders' => $group->pluck('uploader_name')->filter()->unique()->values(),
-            'review_url' => $this->reviewUrl($first['source'], (int) $first['project_id'], (int) ($first['lop_id'] ?? 0)),
+            'review_url' => ($first['may_review'] ?? true)
+                ? $this->reviewUrl($first['source'], (int) $first['project_id'], (int) ($first['lop_id'] ?? 0)) : null,
         ]);
     }
 
@@ -285,6 +319,8 @@ class ApprovalCenterService
 
         $columns = implode(', ', array_map(fn (string $alias) => "{$alias}.{$column}", $tableAliases));
 
-        return DB::raw("COALESCE({$columns}) AS {$resultAlias}");
+        $expression = count($tableAliases) > 1 ? "COALESCE({$columns})" : $columns;
+
+        return DB::raw("{$expression} AS {$resultAlias}");
     }
 }

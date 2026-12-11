@@ -12,6 +12,8 @@ use App\Models\Package as PackageModel;
 use App\Models\Project;
 use App\Models\Pt2BoqItem;
 use App\Models\Pt2Lop;
+use App\Models\User;
+use App\Services\AdminTifAreaScope;
 use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
@@ -43,6 +45,11 @@ class BoqImportService
 
         if ($import->project_type === 'pt2' && $mappingBy === 'pid') {
             throw new RuntimeException('Mapping BOQ PT2 berdasarkan PID tidak diizinkan.');
+        }
+        $uploader = $import->uploader;
+        if ($uploader?->role === 'admin_tif'
+            && ($uploader->ihldAreaCode() === null || $import->project_type !== 'internal' || $mappingBy === 'pid')) {
+            throw new RuntimeException('Impor BOQ Admin TIF memerlukan Area dan pencocokan IHLD atau Nama LOP PT3.');
         }
 
         $this->designatorCache = [];
@@ -130,7 +137,8 @@ class BoqImportService
                 $import->project_type,
                 (int) $import->customer_id,
                 $mappingBy,
-                $headerValue
+                $headerValue,
+                $uploader,
             );
 
             if (!$resolved['lop']) {
@@ -467,7 +475,7 @@ class BoqImportService
         ]);
     }
 
-    private function resolveLop(string $projectType, int $customerId, string $mappingBy, string $headerValue): array
+    private function resolveLop(string $projectType, int $customerId, string $mappingBy, string $headerValue, ?User $uploader): array
     {
         if ($projectType === 'pt2') {
             $query = Pt2Lop::query()
@@ -537,6 +545,7 @@ class BoqImportService
             ->select('lops.*')
             ->join('projects as p', 'p.id_project', '=', 'lops.project_id')
             ->where('p.customer_id', $customerId);
+        app(AdminTifAreaScope::class)->apply($query, $uploader);
 
         if ($mappingBy === 'id_ihld') {
             $query->where('lops.id_ihld', $headerValue);

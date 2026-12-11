@@ -105,15 +105,18 @@
             @csrf
             <input type="hidden" name="project_id" id="project_id">
             <div class="px-5 py-4 overflow-y-auto">
-                <input type="text" id="searchWaspangAssign" oninput="searchAssignUser(this.value)" placeholder="Cari nama pengguna..." class="w-full h-11 rounded-xl border border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white px-4 mb-4 text-sm focus:ring-blue-600 outline-none">
+                <input type="text" id="searchWaspangAssign" oninput="searchAssignUser(this.value)" placeholder="Cari nama pengguna atau perusahaan..." class="w-full h-11 rounded-xl border border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white px-4 mb-4 text-sm focus:ring-blue-600 outline-none">
                 <div class="space-y-3" id="assignUserList">
                     @foreach($assignableUsers as $user)
                         @php $activeCount = (int) ($assignmentCounts[$user->id_user] ?? 0); @endphp
-                        <label class="block cursor-pointer assign-user-item" data-name="{{ strtolower($user->name) }}" data-role="{{ $user->role }}">
+                        <label class="block cursor-pointer assign-user-item" data-name="{{ mb_strtolower(trim($user->name.' '.$user->mitra_name)) }}" data-role="{{ $user->role }}">
                             <input type="radio" name="assigned_user_id" value="{{ $user->id_user }}" class="peer sr-only" required>
                             <div class="rounded-2xl border border-gray-200 dark:border-gray-700 p-4 peer-checked:border-blue-500 peer-checked:bg-blue-50 dark:peer-checked:bg-blue-900/30 flex items-center gap-3">
                                 <div class="min-w-0 flex-1">
                                     <h3 class="text-base font-bold dark:text-white">{{ $user->name }}</h3>
+                                    @if($user->mitra_name)
+                                        <p class="break-words text-sm text-gray-500 dark:text-gray-400">{{ $user->mitra_name }}</p>
+                                    @endif
                                     <p class="text-sm text-gray-500"><span class="font-bold {{ $user->role == 'teknisi' ? 'text-purple-600' : 'text-blue-600' }}">{{ ucfirst($user->role) }}</span> • {{ $activeCount }} proyek aktif</p>
                                 </div>
                             </div>
