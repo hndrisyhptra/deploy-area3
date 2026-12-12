@@ -295,55 +295,10 @@
 
 {{-- JAVASCRIPT LOGIC --}}
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="https://cdn.jsdelivr.net/npm/exif-js@2.3.0/exif.js"></script>
 <script>
-    // === VALIDASI METADATA FOTO (EXIF) =============================
-    // Foto eviden wajib punya metadata (tanggal/lokasi/perangkat) supaya
-    // terbukti diambil langsung dari kamera HP, bukan screenshot atau
-    // kiriman ulang dari WhatsApp/Telegram (yang menghapus EXIF).
-    function checkPhotoMetadata(file) {
-        return new Promise((resolve) => {
-            if (typeof EXIF === 'undefined') { resolve(true); return; }
-            try {
-                EXIF.getData(file, function () {
-                    const tags = EXIF.getAllTags(this) || {};
-                    const hasMeta = !!(tags.DateTimeOriginal || tags.DateTime || tags.GPSLatitude || tags.Make || tags.Model);
-                    resolve(hasMeta);
-                });
-            } catch (err) {
-                resolve(true);
-            }
-        });
-    }
-
-    function alertNoMetadata(fileName) {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire({
-                title: 'Foto Tidak Ada Metadata!',
-                text: 'Foto "' + fileName + '" tidak memiliki metadata (EXIF) sehingga tidak bisa diunggah. Pastikan foto diambil langsung dari kamera HP, bukan hasil screenshot atau kiriman ulang WhatsApp/Telegram yang menghapus metadata.',
-                icon: 'warning',
-                confirmButtonColor: '#1D4ED8'
-            });
-        } else {
-            alert('Foto "' + fileName + '" tidak memiliki metadata (EXIF) sehingga tidak bisa diunggah.');
-        }
-    }
-
-    // Dipakai oleh input file "Upload Ulang" / "Replace" (foto eviden rejected)
-    // supaya tetap divalidasi metadata-nya sebelum form auto-submit, sambil
-    // tetap menampilkan indikator "Uploading..." seperti semula.
-    async function handleReplaceUploadWithIndicator(input, indicatorText) {
+    function handleReplaceUploadWithIndicator(input, indicatorText) {
         const file = input.files[0];
         if (!file) return;
-
-        if (file.type.startsWith('image/')) {
-            const hasMetadata = await checkPhotoMetadata(file);
-            if (!hasMetadata) {
-                alertNoMetadata(file.name);
-                input.value = '';
-                return;
-            }
-        }
 
         const button = input.previousElementSibling;
         if (button) button.style.display = 'none';
@@ -425,9 +380,7 @@
     //     });
     // }
 
-    // Dipakai 'async' supaya bisa menunggu hasil pembacaan EXIF per foto sebelum
-    // diputuskan boleh masuk store atau tidak.
-    async function handleFileSelect(inputElement, key) {
+    function handleFileSelect(inputElement, key) {
         let files = Array.from(inputElement.files);
         if (files.length === 0) return;
 
@@ -437,12 +390,7 @@
         for (let file of files) {
             // Pastikan yang dimasukkan hanya file gambar
             if (file.type.startsWith('image/')) {
-                const hasMetadata = await checkPhotoMetadata(file);
-                if (!hasMetadata) {
-                    alertNoMetadata(file.name);
-                    continue;
-                }
-                newFilesStore[key].push(file); // Masukkan foto ASLI (berserta metadata/exif)
+                newFilesStore[key].push(file);
             }
         }
 

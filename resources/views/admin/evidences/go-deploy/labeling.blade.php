@@ -6,7 +6,7 @@
         <p class="mt-1 {{ $muted }}">Mitra mengonfirmasi bahwa LOP ini tidak membutuhkan eviden pelabelan.</p>
     </section>
 @elseif($labeling['groups']->isEmpty())
-    <p class="{{ $card }} {{ $muted }}">Menunggu pilihan item pelabelan dari aplikasi Mitra.</p>
+    <p class="{{ $card }} {{ $muted }}">Menunggu pilihan item pelabelan dari Mitra.</p>
 @else
     <section class="space-y-4" aria-label="Item pelabelan pilihan Mitra">
         @foreach($labeling['groups'] as $group)
@@ -24,7 +24,7 @@
         <summary class="cursor-pointer text-sm font-semibold">Riwayat Eviden Finishing</summary>
         <div class="mt-3 space-y-3">
             @foreach($labeling['history'] as $items)
-                @include('admin.evidences.go-deploy.slot', ['title' => 'Eviden Finishing Terdahulu', 'items' => $items])
+                @include('admin.evidences.go-deploy.slot', ['title' => 'Eviden Finishing Terdahulu', 'items' => $items, 'reviewReadOnly' => true])
             @endforeach
         </div>
     </details>

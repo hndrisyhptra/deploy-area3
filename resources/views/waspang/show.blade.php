@@ -5,7 +5,7 @@
 
     @php
         $usesGoDeploy = (bool) $project->getRelation('pt3Preparation');
-        $mitraProgress = $usesGoDeploy ? \App\View\Pt3ExecutionReview::mitraProgress($lop, $project->evidences) : null;
+        $mitraProgress = $usesGoDeploy ? \App\View\Pt3ExecutionReview::mitraProgress($lop, $project->evidences, $project->getRelation('pt3Preparation')->labeling_item_ids) : null;
         $progressPercent = $mitraProgress['percent'] ?? (($summary['finishingDone'] ?? false) ? 100 : ($summary['progress'] ?? 0));
     @endphp
 
@@ -181,54 +181,82 @@
         </div>
 
         @endunless
-        {{-- SUB-STEP 4: MATERIAL DELIVERY --}}
+        {{-- Eviden Persiapan Instalasi --}}
         @php
-            $delivery = $step['material_delivery'];
-            $deliveryState = $delivery['review_state'] ?? null;
-            $deliveryBadge = match ($deliveryState) {
+            $preparationCards = [
+                'material_delivery' => [
+                    'title' => $usesGoDeploy ? 'Eviden Material Delivery' : '4. Material Delivery',
+                    'photos' => $materialDeliveryEvidences,
+                    'upload' => $step['material_delivery']['active'],
+                    'actions' => $step['material_delivery']['active'],
+                    'state' => $step['material_delivery']['review_state'] ?? null,
+                    'done' => $step['material_delivery']['done'],
+                ],
+            ];
+            if ($usesGoDeploy) {
+                $mosState = \App\Services\Pt3InstallationPreparation::evidenceState($mosEvidences, $mosEvidences->isNotEmpty());
+                $preparationCards['mos'] = [
+                    'title' => 'Eviden MoS (Material on Site)',
+                    'photos' => $mosEvidences,
+                    'upload' => $canUploadMos,
+                    'actions' => $canEditMos,
+                    'state' => $mosState,
+                    'done' => $mosState === 'approved',
+                ];
+            }
+        @endphp
+        @foreach($preparationCards as $evidenceType => $card)
+        @php
+            $isMos = $evidenceType === 'mos';
+            $uploadStage = $isMos ? 'persiapan' : 'material_delivery';
+            $uploadTitle = $isMos ? $card['title'] : 'Eviden Material Delivery';
+            $contentId = 'evidence-panel-'.$evidenceType;
+            $openOnLoad = $card['upload'] || ($usesGoDeploy && $card['photos']->isNotEmpty());
+            $badge = match ($card['state']) {
                 'approved' => 'bg-emerald-100 text-emerald-700',
                 'pending' => 'bg-amber-100 text-amber-800',
                 'rejected' => 'bg-red-100 text-red-700',
-                default => $delivery['done'] ? 'bg-emerald-100 text-emerald-700'
-                    : ($delivery['active'] ? 'bg-blue-100 text-[#1565D8]' : 'bg-slate-100 text-slate-500'),
+                default => $card['done'] ? 'bg-emerald-100 text-emerald-700'
+                    : ($card['upload'] ? 'bg-blue-100 text-[#1565D8]' : 'bg-slate-100 text-slate-500'),
             };
-            $deliveryLabel = $deliveryState && $deliveryState !== 'incomplete'
-                ? \App\View\Pt3ExecutionReview::stepperStatusLabel($deliveryState)
-                : ($delivery['done'] ? 'Selesai' : ($delivery['active'] ? 'Aktif' : 'Menunggu'));
+            $statusLabel = $card['state'] && $card['state'] !== 'incomplete'
+                ? \App\View\Pt3ExecutionReview::stepperStatusLabel($card['state'])
+                : ($card['done'] ? 'Selesai' : ($card['upload'] ? 'Aktif' : 'Menunggu'));
         @endphp
-        <div x-data="{ open: {{ $delivery['active'] ? 'true' : 'false' }} }" class="bg-white rounded-2xl border overflow-hidden shadow-xs {{ $delivery['active'] ? 'border-[#1565D8]/40' : 'border-slate-200' }}">
-            <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
+        <div x-data="{ open: {{ $openOnLoad ? 'true' : 'false' }} }" class="bg-white rounded-2xl border overflow-hidden shadow-xs {{ $card['upload'] ? 'border-[#1565D8]/40' : 'border-slate-200' }}">
+            <button type="button" @click="open = !open" :aria-expanded="open" aria-controls="{{ $contentId }}"
+                    class="w-full p-4 flex items-center justify-between gap-3 text-left">
                 <div class="flex items-center gap-3 min-w-0">
                     <div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold shrink-0
-                        {{ $step['material_delivery']['done'] ? 'bg-emerald-50 text-emerald-600' : ($step['material_delivery']['active'] ? 'bg-blue-50 text-[#1565D8]' : 'bg-slate-50 text-slate-400') }}">
-                        @if($step['material_delivery']['done'])
+                        {{ $card['done'] ? 'bg-emerald-50 text-emerald-600' : ($card['upload'] ? 'bg-blue-50 text-[#1565D8]' : 'bg-slate-50 text-slate-400') }}">
+                        @if($card['done'])
                             <i class="fa-solid fa-check"></i>
                         @elseif($usesGoDeploy)
-                            <i class="fa-solid fa-truck"></i>
+                            <i class="fa-solid {{ $isMos ? 'fa-boxes-stacked' : 'fa-truck' }}"></i>
                         @else
                             4
                         @endif
                     </div>
                     <div class="min-w-0">
-                        <h3 class="text-sm font-bold text-slate-900 tracking-tight">{{ $usesGoDeploy ? 'Eviden Material Delivery' : '4. Material Delivery' }}</h3>
-                        <p class="text-[10.5px] font-medium text-slate-400 mt-0.5">{{ $materialDeliveryEvidences->count() }} Eviden Terlampir</p>
+                        <h3 class="text-sm font-bold text-slate-900 tracking-tight">{{ $card['title'] }}</h3>
+                        <p class="text-[10.5px] font-medium text-slate-400 mt-0.5">{{ $card['photos']->count() }} Eviden Terlampir</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide {{ $deliveryBadge }}">
-                        {{ $deliveryLabel }}
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide {{ $badge }}">
+                        {{ $statusLabel }}
                     </span>
                     <i class="fa-solid text-[10px] text-slate-400 transition-transform" :class="open ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
                 </div>
             </button>
 
-            <div x-show="open" x-transition x-cloak class="border-t border-slate-50 bg-slate-50/30 p-4 space-y-3">
-                @include('waspang.partials.evidence-photo-grid', ['photos' => $materialDeliveryEvidences])
+            <div id="{{ $contentId }}" x-show="open" x-transition x-cloak class="border-t border-slate-50 bg-slate-50/30 p-4 space-y-3">
+                @include('waspang.partials.evidence-photo-grid', ['photos' => $card['photos'], 'readOnly' => $isMos && ! $canEditMos, 'photoOnly' => $isMos])
 
-                @if($step['material_delivery']['active'])
-                    <button type="button" onclick="openUploadModal('material_delivery', 'material_delivery', 'Eviden Material Delivery', false)"
+                @if($card['upload'])
+                    <button type="button" onclick="openUploadModal('{{ $uploadStage }}', '{{ $evidenceType }}', '{{ $uploadTitle }}', false)"
                             class="h-9 w-full rounded-xl bg-[#1565D8] hover:bg-[#0F4FAF] text-white text-xs font-bold transition shadow-xs">
-                        <i class="fa-solid fa-camera mr-1"></i> Upload Eviden (Deskripsi Opsional)
+                        <i class="fa-solid fa-camera mr-1"></i> {{ $isMos ? 'Upload Eviden MoS' : 'Upload Eviden (Deskripsi Opsional)' }}
                     </button>
 
                     @if(! $usesGoDeploy && $lop->status_progress === 'material_delivery' && $materialDeliveryEvidences->contains(fn ($evidence) => $evidence->status !== 'rejected'))
@@ -239,34 +267,32 @@
                         </button>
                     </form>
                     @endif
+                @endif
 
-                    @include('waspang.partials.step-action-buttons', ['stageCode' => 'material_delivery', 'stepLabel' => 'Material Delivery'])
+                @if($card['actions'])
+                    @include('waspang.partials.step-action-buttons', [
+                        'stageCode' => $isMos ? 'persiapan_instalasi' : 'material_delivery',
+                        'stepLabel' => $isMos ? 'MoS (Material on Site)' : 'Material Delivery',
+                    ])
                 @endif
             </div>
         </div>
-
-        @if($usesGoDeploy)
-            <section class="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
-                <div class="flex items-center gap-3">
-                    <span aria-hidden="true" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#1565D8]">
-                        <i class="fa-solid fa-boxes-stacked"></i>
-                    </span>
-                    <div>
-                        <h3 class="text-sm font-bold text-slate-900">Eviden MoS (Material on Site)</h3>
-                        <p class="text-xs text-slate-500">{{ $mosEvidences->count() }} eviden terlampir</p>
-                    </div>
-                </div>
-                @if($mosEvidences->isEmpty())
-                    <p class="text-xs text-slate-500">Menunggu unggahan MoS dari aplikasi Mitra.</p>
-                @else
-                    @include('waspang.partials.evidence-photo-grid', ['photos' => $mosEvidences, 'readOnly' => true])
-                @endif
-            </section>
-        @endif
+        @endforeach
     </div>
 
     <div class="px-4 mt-4">
-        @if(! $usesGoDeploy && $lop->status_progress === 'persiapan_instalasi')
+        @if($usesGoDeploy && ! $installationReady)
+            <p class="rounded-xl border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600">
+                {{ \App\Services\Pt3InstallationPreparation::UPLOAD_REQUIRED }}
+            </p>
+        @elseif($usesGoDeploy && \App\Services\Pt3InstallationPreparation::isPreparationStage($lop))
+            <form method="POST" action="{{ route('waspang.persiapan-instalasi.finish', $project->id_project) }}">
+                @csrf
+                <button type="submit" class="h-11 w-full rounded-xl bg-[#1565D8] text-sm font-bold text-white">
+                    Lanjut Step 2 Instalasi <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
+                </button>
+            </form>
+        @elseif(! $usesGoDeploy && $lop->status_progress === 'persiapan_instalasi')
             <a href="{{ route('waspang.projects.persiapan-instalasi', $project->id_project) }}" class="h-11 w-full rounded-xl bg-[#1565D8] text-white inline-flex items-center justify-center text-sm font-bold shadow-sm hover:bg-[#0F4FAF] transition">
                 Lanjut Step 2 - Persiapan Instalasi <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
             </a>
@@ -312,6 +338,7 @@
                             </div>
                             <p class="mt-2.5 text-xs font-black text-[#0F4FAF]">Pilih Eviden</p>
                             <p id="uploadAcceptHint" class="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP · Auto Compress</p>
+                            <p class="mt-0.5 text-[10px] text-slate-500">Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per berkas · metadata foto opsional</p>
                         </div>
                         <input type="file" id="photoInput" accept="image/*" multiple class="hidden">
                     </label>
@@ -645,15 +672,15 @@ document.getElementById('uploadForm').addEventListener('submit', function(e) {
     fetch(e.target.action, {
         method: 'POST',
         body: formData,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
+        headers: { Accept: 'application/json' }
     })
-    .then(response => {
+    .then(async response => {
         if (response.ok) {
             closeUploadModal();
             Swal.fire({ title: 'Berhasil Disimpan!', text: 'Eviden berhasil diperbarui.', icon: 'success', showConfirmButton: false, timer: 1500, timerProgressBar: true, customClass: { popup: 'rounded-3xl' } })
             .then(() => window.location.reload());
         } else {
-            Swal.fire({ title: 'Gagal Memproses!', text: 'Terjadi kegagalan validasi atau gangguan sistem.', icon: 'error', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-3xl' } });
+            Swal.fire({ title: 'Unggah Gagal', text: await evidenceUploadError(response), icon: 'error', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-3xl' } });
         }
     })
     .catch(() => {

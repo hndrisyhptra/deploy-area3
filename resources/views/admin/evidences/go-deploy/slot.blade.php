@@ -6,7 +6,7 @@
 @else
     @include('admin.evidences.partials.review-item', [
         'description' => '',
-        'subtitle_item_name' => null,
+        'subtitle_item_name' => $subtitle_item_name ?? null,
         'emptySummary' => 'Menunggu unggahan Mitra',
     ])
 @endif

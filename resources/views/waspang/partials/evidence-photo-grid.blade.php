@@ -17,13 +17,13 @@
         <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
         <div>
             <p class="font-bold mb-0.5">Terdapat Eviden Ditolak</p>
-            <p>{{ $readOnly ? 'Lihat catatan reviewer dan unggah ulang melalui aplikasi Mitra.' : 'Silakan ketuk (tap) pada foto yang bergaris merah di bawah untuk mengunggah ulang sesuai catatan Admin.' }}</p>
+            <p>{{ $readOnly ? 'Lihat catatan reviewer pada foto yang ditolak.' : 'Ketuk foto yang bergaris merah untuk mengunggah ulang sesuai catatan reviewer.' }}</p>
         </div>
     </div>
 @endif
 
 @if($photos->count() > 0)
-    <div class="grid grid-cols-3 gap-2">
+    <div class="grid {{ $gridClass ?? 'grid-cols-3' }} gap-2">
         @foreach($photos as $photo)
             <div class="relative">
                 <div class="relative aspect-square rounded-xl overflow-hidden bg-slate-100 group transition-all
@@ -62,7 +62,8 @@
                             <label class="cursor-pointer bg-[#1565D8] text-white text-[10px] font-black px-3 py-2 rounded-xl shadow-lg hover:bg-[#1565D8] transition flex flex-col items-center gap-1">
                                 <i class="fa-solid fa-camera-rotate text-sm"></i>
                                 Upload Ulang
-                                <input type="file" name="file" class="hidden" onchange="handleReplaceFileChange(this)" accept="image/*,.sor,application/pdf">
+                                <input type="file" name="file" class="hidden" onchange="handleReplaceFileChange(this)"
+                                       accept="{{ ($photoOnly ?? false) ? 'image/*' : 'image/*,.sor,application/pdf' }}">
                             </label>
                         </form>
                         @endunless
@@ -82,6 +83,7 @@
     <p class="text-xs text-slate-400 italic">Belum ada eviden terlampir.</p>
 @endif
 
+@if($includeReplaceScript ?? true)
 <script>
 // handleReplaceFileChange dipakai overlay "Upload Ulang" di atas -- dideklarasikan
 // SEKALI (guard) krn partial ini bisa di-include berkali-kali per halaman.
@@ -104,3 +106,4 @@ if (typeof window.handleReplaceFileChange !== 'function') {
     };
 }
 </script>
+@endif

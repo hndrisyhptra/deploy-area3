@@ -41,6 +41,7 @@
     @foreach([
         'Verifikasi Go Deploy' => $verifyUrl ?? null,
         'Assign Mitra' => $assignUrl ?? null,
+        'Reassign Mitra' => $reassignUrl ?? null,
     ] as $label => $actionUrl)
         @if($actionUrl)
             <button type="button" class="{{ $itemClass }}"

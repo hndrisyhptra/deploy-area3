@@ -48,6 +48,17 @@
         @if(auth()->user()?->role === 'waspang')
             <a href="{{ route('waspang.dashboard') }}" class="block bg-white px-4 py-3 text-sm font-semibold text-[#1565D8]">Kembali ke Dashboard Mitra</a>
         @endif
+        @if(request()->routeIs('teknisi.pt2.step*Eviden'))
+            <div class="mx-4 mt-3 space-y-2">
+                <p class="text-xs text-slate-600">
+                    @if(request()->routeIs('teknisi.pt2.step2Eviden')) Foto Instalasi wajib memiliki EXIF kamera. @endif
+                    Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per foto.
+                </p>
+                @if($errors->any())
+                    <p role="alert" class="rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700">{{ $errors->first() }}</p>
+                @endif
+            </div>
+        @endif
         @yield('content')
 
     </main>

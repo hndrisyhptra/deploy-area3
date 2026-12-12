@@ -3,6 +3,7 @@
 namespace App\Models;
 
 // use Illuminate\Contracts\Auth\MustVerifyEmail;
+use App\Services\MitraAssignments;
 use Database\Factories\UserFactory;
 use Illuminate\Database\Eloquent\Casts\Attribute;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
@@ -90,9 +91,27 @@ class User extends Authenticatable
         return $this->belongsTo(Branch::class, 'branch_id');
     }
 
-    public static function activeMitraOptions(): \Illuminate\Database\Eloquent\Collection
+    public static function activeMitraOptions(?int $excludeMitraId = null): \Illuminate\Database\Eloquent\Collection
     {
-        return self::roleCode('waspang')->where('status', 'active')->orderBy('name')->get(['id_user', 'name', 'branch', 'mitra_name']);
+        $mitra = self::roleCode('waspang')->where('status', 'active')
+            ->when($excludeMitraId, fn ($query) => $query->whereKeyNot($excludeMitraId))
+            ->orderBy('name')->get(['id_user', 'name', 'branch', 'mitra_name']);
+        if ($mitra->isEmpty()) {
+            return $mitra;
+        }
+
+        $ids = $mitra->modelKeys();
+        $pt3 = ProjectAssignment::query()->whereIntegerInRaw('waspang_id', $ids)
+            ->whereHas('project.lops', MitraAssignments::openLops(...))
+            ->selectRaw('waspang_id, COUNT(DISTINCT project_id) AS total')
+            ->groupBy('waspang_id')->pluck('total', 'waspang_id');
+        $pt2 = Pt2Assignment::query()->whereIntegerInRaw('teknisi_id', $ids)
+            ->whereHas('lop', MitraAssignments::openLops(...))
+            ->selectRaw('teknisi_id, COUNT(DISTINCT pt2_project_id) AS total')
+            ->groupBy('teknisi_id')->pluck('total', 'teknisi_id');
+
+        return $mitra->each(fn (User $user) => $user->setAttribute('active_projects_count',
+            (int) $pt3->get($user->getKey(), 0) + (int) $pt2->get($user->getKey(), 0)));
     }
 
     public function ihldAreaCode(): ?int

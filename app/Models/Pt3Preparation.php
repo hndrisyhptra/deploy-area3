@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use App\Services\DatabaseSchemaInspector;
+use App\Services\MitraAssignments;
+use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -33,6 +35,7 @@ class Pt3Preparation extends Model
             'submitted_at' => 'datetime',
             'reviewed_at' => 'datetime',
             'assigned_at' => 'datetime',
+            'labeling_item_ids' => 'array',
         ];
     }
 
@@ -58,7 +61,16 @@ class Pt3Preparation extends Model
 
     public function canAssignMitra(): bool
     {
-        return $this->mitra_id === null && in_array($this->review_status, ['pending', 'verified'], true);
+        return $this->mitra_id === null && $this->lop && MitraAssignments::isOpen($this->lop)
+            && ($this->review_status === 'verified'
+                || ($this->review_status === 'pending'
+                    && in_array($this->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true)));
+    }
+
+    public function canChangeMitra(): bool
+    {
+        return $this->review_status === 'assigned' && $this->mitra_id !== null
+            && $this->lop && MitraAssignments::isOpen($this->lop);
     }
 
     public function lop(): BelongsTo

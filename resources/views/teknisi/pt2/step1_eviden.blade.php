@@ -194,54 +194,10 @@
 @include('teknisi.partials.bottom-nav', ['active' => 'home'])
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="https://cdn.jsdelivr.net/npm/exif-js@2.3.0/exif.js"></script>
 <script>
-    // === VALIDASI METADATA FOTO (EXIF) =============================
-    // Foto eviden wajib punya metadata (tanggal/lokasi/perangkat) supaya
-    // terbukti diambil langsung dari kamera HP, bukan screenshot atau
-    // kiriman ulang dari WhatsApp/Telegram (yang menghapus EXIF).
-    function checkPhotoMetadata(file) {
-        return new Promise((resolve) => {
-            if (typeof EXIF === 'undefined') { resolve(true); return; }
-            try {
-                EXIF.getData(file, function () {
-                    const tags = EXIF.getAllTags(this) || {};
-                    const hasMeta = !!(tags.DateTimeOriginal || tags.DateTime || tags.GPSLatitude || tags.Make || tags.Model);
-                    resolve(hasMeta);
-                });
-            } catch (err) {
-                resolve(true);
-            }
-        });
-    }
-
-    function alertNoMetadata(fileName) {
-        if (typeof Swal !== 'undefined') {
-            Swal.fire({
-                title: 'Foto Tidak Ada Metadata!',
-                text: 'Foto "' + fileName + '" tidak memiliki metadata (EXIF) sehingga tidak bisa diunggah. Pastikan foto diambil langsung dari kamera HP, bukan hasil screenshot atau kiriman ulang WhatsApp/Telegram yang menghapus metadata.',
-                icon: 'warning',
-                confirmButtonColor: '#1D4ED8'
-            });
-        } else {
-            alert('Foto "' + fileName + '" tidak memiliki metadata (EXIF) sehingga tidak bisa diunggah.');
-        }
-    }
-
-    // Dipakai oleh input file "Upload Ulang" (replace eviden rejected) supaya
-    // tetap divalidasi metadata-nya sebelum form auto-submit.
-    async function handleReplaceFileChange(input) {
+    function handleReplaceFileChange(input) {
         const file = input.files[0];
         if (!file) return;
-
-        if (file.type.startsWith('image/')) {
-            const hasMetadata = await checkPhotoMetadata(file);
-            if (!hasMetadata) {
-                alertNoMetadata(file.name);
-                input.value = '';
-                return;
-            }
-        }
 
         input.form.submit();
     }
@@ -271,7 +227,7 @@
         checkFormValidity();
     });
 
-    async function handleFileSelect(inputElement, key) {
+    function handleFileSelect(inputElement, key) {
         let files = Array.from(inputElement.files);
         if (files.length === 0) return;
 
@@ -279,11 +235,6 @@
         if(loadingEl) loadingEl.classList.remove('hidden');
 
         for (let file of files) {
-            const hasMetadata = await checkPhotoMetadata(file);
-            if (!hasMetadata) {
-                alertNoMetadata(file.name);
-                continue;
-            }
             newFilesStore[key].push(file);
         }
 

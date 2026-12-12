@@ -4,14 +4,16 @@ namespace App\Http\Controllers;
 
 use App\Models\IhldLocation;
 use App\Models\Notification;
-use Illuminate\Http\Request;
 use App\Models\Pt2Assignment;
 use App\Models\Pt2Lop;
+use App\Models\Pt2Project;
 use App\Models\User;
-use App\Services\ProjectActivityService;
 use App\Services\DatabaseSchemaInspector;
+use App\Services\MitraAssignments;
+use App\Services\ProjectActivityService;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -46,63 +48,120 @@ class Pt2AssignmentController extends Controller
 
     public function assignForm(Request $request, int $lop)
     {
-        $item = $this->regionalLops($request->user())->with('assignment')->findOrFail($lop);
-        abort_unless($item->canAssignImportedMitra(), 409);
+        $data = $request->validate(['action' => ['nullable', Rule::in(['assign', 'reassign'])]]);
+        $action = $data['action'] ?? 'assign';
+        $item = $this->regionalLops($request->user())->with('assignment.teknisi:id_user,name,mitra_name')->findOrFail($lop);
+        $isAssign = $action === 'assign';
+        abort_unless($isAssign ? $item->canAssignImportedMitra() : $item->canChangeImportedMitra(), 409);
+        $assignUrl = route('waspang-tif.pt2.assign', $item);
+        $lopName = $item->lop_name;
+        $currentMitra = $isAssign ? null : $item->assignment->teknisi;
+        $currentMitraId = $isAssign ? null : (int) $item->assignment->teknisi_id;
 
-        return view('admin.preparation.assign-form', [
-            'assignUrl' => route('waspang-tif.pt2.assign', $item),
-            'lopName' => $item->lop_name,
+        return view('admin.preparation.assign-form', compact('assignUrl', 'lopName', 'currentMitra', 'currentMitraId') + [
             'approvesGoDeploy' => false,
-            'mitraOptions' => User::activeMitraOptions(),
+            'mitraOptions' => User::activeMitraOptions($currentMitraId),
         ]);
     }
 
     public function assignMitra(Request $request, int $lop)
     {
         $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
-        $actor = $request->user();
-        DB::transaction(function () use ($actor, $lop, $data): void {
+        $this->saveMitra($request->user(), $lop, (int) $data['mitra_id']);
+
+        return back()->with('success', 'Mitra sudah ditugaskan ke LOP.');
+    }
+
+    public function reassignMitra(Request $request, int $lop)
+    {
+        $data = $request->validate([
+            'current_mitra_id' => 'required|integer|min:1',
+            'mitra_id' => 'required|integer|min:1|different:current_mitra_id',
+        ]);
+        $this->saveMitra($request->user(), $lop, (int) $data['mitra_id'], (int) $data['current_mitra_id']);
+
+        return back()->with('success', 'Penugasan sudah dipindahkan ke Mitra baru.');
+    }
+
+    private function saveMitra(User $actor, int $lop, int $mitraId, ?int $currentMitraId = null): void
+    {
+        DB::transaction(function () use ($actor, $lop, $mitraId, $currentMitraId): void {
             $item = $this->regionalLops($actor)->with(['project', 'assignment'])->lockForUpdate()->findOrFail($lop);
-            if (! $item->canAssignImportedMitra()) {
-                throw ValidationException::withMessages(['mitra_id' => 'LOP sudah ditugaskan atau sudah melewati tahap penugasan awal.']);
+            $isReassign = $currentMitraId !== null;
+            if ($isReassign) {
+                $this->assertAssignmentCanChange($item, $currentMitraId);
+            } elseif (! $item->canAssignImportedMitra()) {
+                throw ValidationException::withMessages(['mitra_id' => 'LOP sudah ditugaskan atau statusnya sudah berubah.']);
             }
-            $mitra = User::roleCode('waspang')->where('status', 'active')->lockForUpdate()->find($data['mitra_id']);
-            if (! $mitra) {
-                throw ValidationException::withMessages(['mitra_id' => 'Pilih akun Mitra yang aktif.']);
-            }
+            $mitra = MitraAssignments::lockActiveMitra($mitraId, $currentMitraId);
 
             $item->assignment()->updateOrCreate(
                 ['pt2_lop_id' => $item->getKey()],
                 ['pt2_project_id' => $item->pt2_project_id, 'teknisi_id' => $mitra->getKey(), 'assigned_by' => $actor->getKey()],
             );
-            $item->advanceStatusProgress('survey');
+            if (! $isReassign && in_array($item->status_progress, [null, 'inisiasi'], true)) {
+                $item->advanceStatusProgress('survey');
+            }
 
-            $category = $item->project?->program === \App\Models\Pt2Project::PROGRAM_UNTSEL ? 'PT2 UNTSEL' : 'PT2';
+            $category = $item->project?->program === Pt2Project::PROGRAM_UNTSEL ? 'PT2 UNTSEL' : 'PT2';
+            $title = $isReassign ? "LOP {$category} Ditugaskan Ulang" : "LOP {$category} Baru Ditugaskan";
             $message = "Anda ditugaskan untuk {$item->lop_name} ({$category}).";
             ProjectActivityService::log([
                 'project_id' => $item->pt2_project_id,
                 'lop_id' => $item->getKey(),
                 'user_id' => $actor->getKey(),
                 'target_user_id' => $mitra->getKey(),
-                'activity_type' => 'assign_waspang_pt2',
-                'title' => "Assign Mitra ({$category})",
+                'activity_type' => $isReassign ? 'reassign_waspang_pt2' : 'assign_waspang_pt2',
+                'title' => $isReassign ? "Reassign Mitra ({$category})" : "Assign Mitra ({$category})",
                 'description' => $message,
-                'meta' => ['is_pt2' => true, 'id_ihld' => $item->id_ihld],
+                'meta' => ['is_pt2' => true, 'id_ihld' => $item->id_ihld, 'previous_mitra_id' => $currentMitraId],
             ]);
             Notification::create([
                 'user_id' => $mitra->getKey(),
                 'type' => 'new_order',
-                'title' => "LOP {$category} Baru Ditugaskan",
+                'title' => $title,
                 'message' => $message,
                 'redirect_url' => route('teknisi.pt2.step1', $item),
             ]);
-            TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', "LOP {$category} Baru Ditugaskan", $message, [
+            TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', $title, $message, [
                 'project_name' => $item->project?->project_name, 'lop_name' => $item->lop_name,
-                'id_ihld' => $item->id_ihld, 'role_assigned_as' => 'waspang', 'is_reassign' => false, 'is_pt2' => true,
+                'id_ihld' => $item->id_ihld, 'role_assigned_as' => 'waspang', 'is_reassign' => $isReassign, 'is_pt2' => true,
             ], ['project_id' => $item->pt2_project_id, 'lop_id' => $item->getKey()]);
         }, 3);
+    }
 
-        return back()->with('success', 'Mitra sudah ditugaskan dan dapat membuka Survey PT2.');
+    public function resetMitra(Request $request, int $lop)
+    {
+        $data = $request->validate(['current_mitra_id' => 'required|integer|min:1']);
+        $actor = $request->user();
+        $currentMitraId = (int) $data['current_mitra_id'];
+        DB::transaction(function () use ($actor, $lop, $currentMitraId): void {
+            $item = $this->regionalLops($actor)->with('assignment')->lockForUpdate()->findOrFail($lop);
+            $this->assertAssignmentCanChange($item, $currentMitraId);
+            $item->assignment()->where('teknisi_id', $currentMitraId)->delete();
+
+            ProjectActivityService::log([
+                'project_id' => $item->pt2_project_id,
+                'lop_id' => $item->getKey(),
+                'user_id' => $actor->getKey(),
+                'target_user_id' => $currentMitraId,
+                'activity_type' => 'remove_waspang_assignment_pt2',
+                'title' => 'Penugasan Mitra Dilepas (PT2)',
+                'status_before' => 'assigned',
+                'status_after' => 'unassigned',
+                'meta' => ['is_pt2' => true, 'id_ihld' => $item->id_ihld],
+            ]);
+        }, 3);
+
+        return back()->with('success', 'Penugasan dilepas. LOP dapat ditugaskan kembali dari Inbox Waspang TIF.');
+    }
+
+    private function assertAssignmentCanChange(Pt2Lop $lop, int $currentMitraId): void
+    {
+        if (! $lop->canChangeImportedMitra()) {
+            throw ValidationException::withMessages(['mitra_id' => 'Penugasan LOP ini sudah tidak dapat diubah.']);
+        }
+        MitraAssignments::assertCurrentMitra((int) $lop->assignment->teknisi_id, $currentMitraId);
     }
 
     private function regionalLops(User $user): Builder

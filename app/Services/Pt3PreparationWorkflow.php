@@ -122,19 +122,16 @@ class Pt3PreparationWorkflow
     {
         DB::transaction(function () use ($preparation, $actor, $mitraId): void {
             $preparation = $this->lock($preparation, $actor);
+            $lop = $this->lockLop($preparation);
+            $preparation->setRelation('lop', $lop);
             if (! $preparation->canAssignMitra()) {
                 throw ValidationException::withMessages(['preparation' => 'LOP ini sudah memiliki penugasan Mitra atau statusnya sudah berubah.']);
             }
-            $lop = $this->lockLop($preparation);
-            $this->requireLopStatus($lop, ['drm', self::VERIFICATION_STAGE]);
-            $this->requireBoq($lop);
-
-            $mitra = User::whereKey($mitraId)->roleCode('waspang')->where('status', 'active')->lockForUpdate()->first();
-            if (! $mitra) {
-                throw ValidationException::withMessages(['mitra_id' => 'Pilih akun Mitra yang aktif.']);
+            if (in_array($lop->status_progress, self::WAITING_DELIVERY_STAGES, true)) {
+                $this->requireBoq($lop);
             }
 
-            $this->assertSingleLopProject($preparation);
+            $mitra = MitraAssignments::lockActiveMitra($mitraId);
 
             if ($preparation->review_status === 'pending') {
                 $preparation->fill([
@@ -157,33 +154,91 @@ class Pt3PreparationWorkflow
         }, 3);
     }
 
-    private function openFieldWork(Pt3Preparation $preparation, Lop $lop, User $mitra): void
+    public function reassign(Pt3Preparation $preparation, User $actor, int $currentMitraId, int $newMitraId): void
     {
+        DB::transaction(function () use ($preparation, $actor, $currentMitraId, $newMitraId): void {
+            [$preparation, $lop] = $this->lockExistingAssignment($preparation, $actor, $currentMitraId);
+            $mitra = MitraAssignments::lockActiveMitra($newMitraId, $currentMitraId);
+            $preparation->update([
+                'assigned_by' => $actor->getKey(),
+                'mitra_id' => $mitra->getKey(),
+                'assigned_at' => now(),
+            ]);
+            $this->openFieldWork($preparation, $lop, $mitra, $currentMitraId);
+            $this->log($preparation, $actor, 'pt3_mitra_reassigned', 'Mitra Diganti', "Penugasan diteruskan ke {$mitra->name}.",
+                ['previous_mitra_id' => $currentMitraId, 'mitra_id' => $mitra->getKey()]);
+        }, 3);
+    }
+
+    public function resetAssignment(Pt3Preparation $preparation, User $actor, int $currentMitraId): void
+    {
+        DB::transaction(function () use ($preparation, $actor, $currentMitraId): void {
+            [$preparation] = $this->lockExistingAssignment($preparation, $actor, $currentMitraId);
+
+            $assignments = ProjectAssignment::where('project_id', $preparation->project_id)
+                ->where('waspang_id', $currentMitraId);
+            (clone $assignments)->whereNotNull('teknisi_id')->update(['waspang_id' => null]);
+            $assignments->whereNull('teknisi_id')->delete();
+
+            $preparation->update([
+                'review_status' => 'verified',
+                'assigned_by' => null,
+                'mitra_id' => null,
+                'assigned_at' => null,
+            ]);
+            $this->log($preparation, $actor, 'pt3_mitra_assignment_reset', 'Penugasan Mitra Dilepas', null,
+                ['previous_mitra_id' => $currentMitraId]);
+        }, 3);
+    }
+
+    private function lockExistingAssignment(Pt3Preparation $preparation, User $actor, int $currentMitraId): array
+    {
+        $preparation = $this->lock($preparation, $actor);
+        $lop = $this->lockLop($preparation);
+        $preparation->setRelation('lop', $lop);
         $this->assertSingleLopProject($preparation);
-        ProjectAssignment::updateOrCreate(
-            ['project_id' => $preparation->project_id],
-            ['waspang_id' => $mitra->getKey(), 'assigned_by' => $preparation->assigned_by],
-        );
+        if (! $preparation->canChangeMitra()) {
+            throw ValidationException::withMessages(['mitra_id' => 'Penugasan LOP ini sudah tidak dapat diubah.']);
+        }
+        MitraAssignments::assertCurrentMitra((int) $preparation->mitra_id, $currentMitraId);
+
+        return [$preparation, $lop];
+    }
+
+    private function openFieldWork(Pt3Preparation $preparation, Lop $lop, User $mitra, ?int $previousMitraId = null): void
+    {
+        $assignmentData = ['waspang_id' => $mitra->getKey(), 'assigned_by' => $preparation->assigned_by];
+        $isReassign = $previousMitraId !== null;
+        $assignments = ProjectAssignment::where('project_id', $preparation->project_id);
+        if ($isReassign) {
+            if (! $assignments->where('waspang_id', $previousMitraId)->update($assignmentData)) {
+                throw ValidationException::withMessages(['mitra_id' => 'Catatan penugasan tidak ditemukan. Reset Assign lalu pilih Mitra kembali.']);
+            }
+        } else {
+            $this->assertSingleLopProject($preparation);
+            $assignments->updateOrCreate(['project_id' => $preparation->project_id], $assignmentData);
+        }
         $preparation->update(['review_status' => 'assigned']);
-        if ($lop->status_progress === 'drm') {
+        if (! $isReassign && $lop->status_progress === 'drm') {
             $lop->advanceStage(self::VERIFICATION_STAGE, $preparation->assigned_by);
         }
 
+        $title = $isReassign ? 'LOP Ditugaskan Ulang' : 'LOP Baru Ditugaskan';
         Notification::create([
             'user_id' => $mitra->getKey(),
             'project_id' => $preparation->project_id,
             'type' => 'new_order',
-            'title' => 'LOP Baru Ditugaskan',
+            'title' => $title,
             'message' => "Anda ditugaskan untuk {$lop->lop_name}.",
             'redirect_url' => route('waspang.projects.show', $preparation->project_id),
         ]);
 
-        TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', 'LOP Baru Ditugaskan',
+        TelegramWebhookEventService::publishToUser($mitra, 'project_assigned', $title,
             "Anda ditugaskan untuk {$lop->lop_name}.", [
                 'project_name' => $lop->lop_name,
                 'id_ihld' => $lop->id_ihld,
                 'role_assigned_as' => 'waspang',
-                'is_reassign' => false,
+                'is_reassign' => $isReassign,
             ], ['project_id' => $preparation->project_id, 'lop_id' => $lop->getKey()]);
     }
 

@@ -122,12 +122,22 @@
                     <select class="mt-1 {{ $field }}" name="mitra_id" required>
                         <option value="">Pilih akun Mitra</option>
                         @foreach($mitraOptions as $mitra)
-                            <option value="{{ $mitra->getKey() }}">{{ $mitra->name }}{{ $mitra->mitra_name ? ' · '.$mitra->mitra_name : '' }}{{ $mitra->branch ? ' · '.$mitra->branch : '' }}</option>
+                            <option value="{{ $mitra->getKey() }}">{{ $mitra->name }}{{ $mitra->mitra_name ? ' · '.$mitra->mitra_name : '' }}{{ $mitra->branch ? ' · '.$mitra->branch : '' }} · {{ $mitra->active_projects_count }} proyek aktif</option>
                         @endforeach
                     </select>
                 </label>
                 <button class="{{ $button }}" @disabled($mitraOptions->isEmpty())>Assign Mitra</button>
             </form>
+        </section>
+    @elseif($canChangeMitra && ! request()->boolean('modal'))
+        <section class="{{ $card }}">
+            <h2 class="mb-3 font-bold">Penugasan Mitra</h2>
+            <div x-data class="flex flex-wrap gap-3">
+                <button type="button" class="{{ $button }}" @click="$dispatch('preparation-action', {
+                    url: @js(route('pt3.preparation.action-form', [$lopId, 'reassign'])), title: 'Reassign Mitra'
+                })">Reassign Mitra</button>
+            </div>
+            @include('admin.preparation.action-modal')
         </section>
     @endif
 

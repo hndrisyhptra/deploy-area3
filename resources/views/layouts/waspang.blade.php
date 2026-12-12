@@ -71,6 +71,12 @@
                 <span>{{ session('warning') }}</span>
             </div>
         @endif
+        @error('file')
+            <p role="alert" class="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{{ $message }}</p>
+        @enderror
+        @error('photos.*')
+            <p role="alert" class="mx-4 mt-3 rounded-lg border border-red-200 bg-red-50 p-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950 dark:text-red-200">{{ $message }}</p>
+        @enderror
 
         {{-- Konten Utama Halaman Step Lapangan --}}
         @yield('content')
@@ -79,6 +85,23 @@
 
     {{-- Script JavaScript Penampung Utama (Untuk SweetAlert2 & JQuery Global) --}}
     <script src="https://code.jquery.com/jquery-3.7.1.min.js"></script>
+    <script>
+        async function evidenceUploadError(response) {
+            if (response.status === 413) {
+                return 'Ukuran total berkas melebihi batas server. Kurangi jumlah foto per unggahan.';
+            }
+            if (response.status === 401 || response.status === 419) {
+                return 'Sesi halaman telah berakhir. Muat ulang halaman atau login kembali.';
+            }
+            if (response.status === 422 || response.status === 403) {
+                const result = await response.json().catch(() => null);
+                const validationMessage = result?.errors ? Object.values(result.errors).flat()[0] : null;
+                return validationMessage || result?.message || 'Periksa kembali eviden dan akses tahap ini.';
+            }
+
+            return 'Server belum dapat menyimpan eviden. Silakan coba lagi.';
+        }
+    </script>
     
     {{-- Tempat menyuntikkan script SweetAlert2 dari instalasi.blade --}}
     @yield('scripts')

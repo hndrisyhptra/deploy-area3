@@ -56,12 +56,10 @@
         // (apapun statusnya, spy waspang tahu progresnya) ATAU ditandai
         // Tidak Ada (N/A) oleh waspang.
         $pengukuranUploaded = 0;
+        $measurementUploads = $mitraUploads?->uploadedEvidences('pengukuran') ?? $evidences->where('stage', 'pengukuran');
 
         foreach ($pengukuranItems as $item) {
-            $hasUpload = $evidences
-                ->where('stage', 'pengukuran')
-                ->whereIn('evidence_type', $item['legacy_types'])
-                ->count() > 0;
+            $hasUpload = $measurementUploads->whereIn('evidence_type', $item['legacy_types'])->isNotEmpty();
 
             $isNa = (bool) ($measurementChecks[$item['type']]->is_not_applicable ?? false);
 
@@ -71,7 +69,7 @@
         }
 
         $pengukuranTotal = count($pengukuranItems);
-        $pengukuranUploadedComplete = $pengukuranUploaded == $pengukuranTotal;
+        $pengukuranUploadedComplete = $mitraUploads?->submitted('pengukuran') ?? ($pengukuranUploaded == $pengukuranTotal);
     @endphp
 
    {{-- HEADER --}}
@@ -369,10 +367,16 @@
 
     {{-- NEXT BUTTON --}}
     <div class="px-4 mt-5">
+        @if(! $mitraUploads || $pengukuranUploadedComplete)
         <a href="{{ route('waspang.projects.finishing', $project->id_project) }}"
            class="h-11 w-full rounded-2xl bg-[#1565D8] text-white inline-flex items-center justify-center text-sm font-bold shadow-sm hover:bg-[#0F4FAF] transition">
             Next Step {{ $project->getRelation('pt3Preparation') ? 4 : 5 }} - Finishing <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
         </a>
+        @else
+            <button type="button" disabled class="h-11 w-full rounded-2xl bg-slate-200 text-sm font-bold text-slate-500">
+                Lengkapi Eviden Pengukuran
+            </button>
+        @endif
     </div>
 
     {{-- MODAL UPLOAD OVERLAY --}}
@@ -426,7 +430,7 @@
                             </p>
 
                             <p class="text-[10px] text-slate-400 mt-0.5">
-                                JPG, PNG, WEBP, SOR
+                                Foto atau SOR sesuai jenis eviden · Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per berkas
                             </p>
                         </div>
 
@@ -475,60 +479,18 @@
 
 @section('scripts')
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
-<script src="https://cdn.jsdelivr.net/npm/exif-js@2.3.0/exif.js"></script>
 <style>
     /* uploadModal pakai z-[9999], sedangkan SweetAlert2 default z-index-nya
-       (1060) lebih rendah -- akibatnya alert (termasuk alert metadata foto)
-       muncul di BELAKANG modal upload. Paksa selalu tampil paling depan. */
+       (1060) lebih rendah -- akibatnya alert muncul di BELAKANG modal upload. Paksa selalu tampil paling depan. */
     .swal2-container { z-index: 10000 !important; }
 </style>
 <script>
 window.selectedFiles = [];
 window.currentUploadType = 'image';
 
-// === VALIDASI METADATA FOTO (EXIF) ===============================
-// Foto eviden wajib punya metadata (tanggal/lokasi/perangkat) supaya
-// terbukti diambil langsung dari kamera HP, bukan screenshot atau
-// kiriman ulang dari WhatsApp/Telegram (yang menghapus EXIF).
-function checkPhotoMetadata(file) {
-    return new Promise((resolve) => {
-        if (typeof EXIF === 'undefined') { resolve(true); return; }
-        try {
-            EXIF.getData(file, function () {
-                const tags = EXIF.getAllTags(this) || {};
-                const hasMeta = !!(tags.DateTimeOriginal || tags.DateTime || tags.GPSLatitude || tags.Make || tags.Model);
-                resolve(hasMeta);
-            });
-        } catch (err) {
-            resolve(true);
-        }
-    });
-}
-
-function alertNoMetadata(fileName) {
-    Swal.fire({
-        title: 'Foto Tidak Ada Metadata!',
-        text: 'Foto "' + fileName + '" tidak memiliki metadata (EXIF) sehingga tidak bisa diunggah. Pastikan foto diambil langsung dari kamera HP, bukan hasil screenshot atau kiriman ulang WhatsApp/Telegram yang menghapus metadata.',
-        icon: 'warning',
-        confirmButtonColor: '#1565D8',
-        customClass: { popup: 'rounded-3xl' }
-    });
-}
-
-// Dipakai oleh input file "Upload Ulang" (replace foto/file rejected) supaya
-// tetap divalidasi metadata-nya sebelum form auto-submit. File .sor dilewati.
-async function handleReplaceFileChange(input) {
+function handleReplaceFileChange(input) {
     const file = input.files[0];
     if (!file) return;
-
-    if (file.type.startsWith('image/')) {
-        const hasMetadata = await checkPhotoMetadata(file);
-        if (!hasMetadata) {
-            alertNoMetadata(file.name);
-            input.value = '';
-            return;
-        }
-    }
 
     input.form.submit();
 }
@@ -580,7 +542,7 @@ window.closeUploadModal = function() {
 
 const photoInputElement = document.getElementById('photoInput');
 if (photoInputElement) {
-    photoInputElement.onchange = async function(e) {
+    photoInputElement.onchange = function(e) {
         const files = Array.from(e.target.files);
         
         for (const file of files) {
@@ -593,13 +555,7 @@ if (photoInputElement) {
             } else {
                 if (!file.type.startsWith('image/')) continue;
 
-                const hasMetadata = await checkPhotoMetadata(file);
-                if (!hasMetadata) {
-                    alertNoMetadata(file.name);
-                    continue;
-                }
 
-                // Eviden diunggah TANPA kompresi supaya metadata (EXIF) foto tidak hilang.
                 window.selectedFiles.push({ file: file, url: URL.createObjectURL(file), is_sor: false, name: file.name });
             }
         }
@@ -734,15 +690,15 @@ if (uploadFormElement) {
         fetch(e.target.action, {
             method: 'POST',
             body: formData,
-            headers: { 'X-Requested-With': 'XMLHttpRequest' }
+            headers: { Accept: 'application/json' }
         })
-        .then(response => {
+        .then(async response => {
             if (response.ok) {
                 closeUploadModal();
                 Swal.fire({ title: 'Berhasil Disimpan!', text: 'Eviden berhasil diupload.', icon: 'success', showConfirmButton: false, timer: 1500 })
                 .then(() => window.location.reload());
             } else {
-                Swal.fire({ title: 'Gagal Memproses!', text: 'Terjadi kesalahan sistem di server.', icon: 'error', confirmButtonColor: '#1565D8' });
+                Swal.fire({ title: 'Unggah Gagal', text: await evidenceUploadError(response), icon: 'error', confirmButtonColor: '#1565D8' });
                 submitBtn.disabled = false;
                 submitBtn.innerHTML = originalBtnText;
             }

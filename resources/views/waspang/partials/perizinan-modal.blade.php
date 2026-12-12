@@ -55,7 +55,7 @@
                 <label class="text-xs font-black text-slate-600">Eviden Foto/File BA KP (Opsional)</label>
                 <input type="file" name="files[]" multiple accept="image/*,application/pdf"
                        class="mt-1.5 w-full text-xs" onchange="compressMixedFileInput(this)">
-                <p class="mt-1 text-[9.5px] text-slate-400">Boleh pilih lebih dari 1 file, campur foto &amp; PDF.</p>
+                <p class="mt-1 text-[9.5px] text-slate-500">Foto dan PDF · Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per berkas</p>
                 @error('files.*')
                     <p class="mt-1 text-[10px] font-bold text-red-600">{{ $message }}</p>
                 @enderror

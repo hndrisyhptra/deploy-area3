@@ -9,6 +9,7 @@
         $referenceLabel = ($materialSourceType ?? 'plan') === 'survey_round'
             ? 'Volume BOQ Survey Tahap '.($materialSourceRound?->round_number ?? '-')
             : 'Volume BOQ Plan';
+        $canEditInstallationUnits = $mitraUploads && \App\Services\Pt3InstallationPreparation::canEditEvidence($project->lop);
     @endphp
 
     {{-- HEADER & STEPPER --}}
@@ -64,7 +65,10 @@
         <div class="space-y-3">
             @forelse($project->boqItems as $boq)
                 @php
-                    $photos = $evidences->where('stage', 'instalasi')->where('evidence_type', 'progress_boq')->where('boq_item_id', $boq->id_boq)->sortByDesc('created_at');
+                    $checklist = $installationChecklists->get($boq->getKey());
+                    $perUnit = $checklist?->perUnit();
+                    $showUnitGrid = $perUnit && (int) $selectedUnitItem === (int) $boq->getKey();
+                    $photos = $checklist?->history() ?? $evidences->where('stage', 'instalasi')->where('evidence_type', 'progress_boq')->where('boq_item_id', $boq->id_boq)->sortByDesc('created_at');
                     $firstPhoto = $photos->first();
                     
                     // Logika Status Group per BOQ
@@ -80,11 +84,20 @@
                     }
 
                     $isUploaded = $photos->count() > 0;
+                    if ($perUnit) {
+                        $isUploaded = $checklist->submitted();
+                        $status = match (true) {
+                            $checklist->hasRejected() => 'rejected',
+                            $checklist->approvedForClose() => 'approved',
+                            $isUploaded => 'pending',
+                            default => null,
+                        };
+                    }
                     $rejectedPhoto = $photos->where('status', 'rejected')->sortByDesc('created_at')->first();
                     $reviewNote = optional($rejectedPhoto)->review_note;
                 @endphp
 
-                <div x-data="{ open: {{ $status == 'rejected' ? 'true' : 'false' }} }" class="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
+                <div id="installation-item-{{ $boq->getKey() }}" x-data="{ open: {{ $showUnitGrid || $status == 'rejected' ? 'true' : 'false' }} }" class="bg-white rounded-lg border border-slate-200 overflow-hidden shadow-xs">
                     {{-- CARD HEADER TRIGGER BUTTON --}}
                     <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
                         <div class="flex items-center gap-3 min-w-0">
@@ -119,7 +132,9 @@
                                         @endif
                                     </p>
                                     
-                                    <p class="text-[10px] font-medium text-slate-400">{{ $photos->count() }} Eviden</p>
+                                    <p class="text-[10px] font-medium text-slate-400">
+                                        {{ $perUnit ? $checklist->received().'/'.($checklist->total ?? '—').' Slot foto terisi' : $photos->count().' Eviden' }}
+                                    </p>
                                 </div>
                             </div>
                         </div>
@@ -161,6 +176,22 @@
 
                         @include('waspang.partials.revision-history', ['histories' => $revisionHistories[$boq->id_boq] ?? collect()])
 
+                        @if($perUnit)
+                            @if($showUnitGrid)
+                                @include('waspang.partials.installation-unit-grid', ['units' => $checklist->units(request()->integer('unit_page', 1), (int) $boq->getKey())])
+                            @else
+                                <a href="{{ route('waspang.projects.instalasi', [$project->getKey(), 'boq_item' => $boq->getKey()]) }}#installation-item-{{ $boq->getKey() }}"
+                                   class="flex h-9 items-center justify-center rounded-lg bg-[#1565D8] px-3 text-xs font-bold text-white">
+                                    Buka Grid Eviden {{ $checklist->category === 'TIANG' ? 'Tiang' : 'ODP' }}
+                                </a>
+                            @endif
+                            @if($photos->isNotEmpty())
+                                <details class="rounded-lg border border-slate-200 bg-white p-3">
+                                    <summary class="cursor-pointer text-xs font-semibold text-slate-700">Riwayat foto tanpa slot</summary>
+                                    <div class="mt-3">@include('waspang.partials.evidence-photo-grid', ['photos' => $photos, 'readOnly' => true, 'includeReplaceScript' => false])</div>
+                                </details>
+                            @endif
+                        @else
                         @if($photos->count() > 0)
                             <div class="grid grid-cols-3 gap-2">
                                 @foreach($photos as $photo)
@@ -225,6 +256,7 @@
                                 class="h-9 w-full rounded-xl bg-[#1565D8] hover:bg-[#0F4FAF] text-white text-xs font-bold transition shadow-xs">
                             <i class="fa-solid fa-camera mr-1"></i> Upload Tambahan / Update Qty
                         </button>
+                        @endif
                     </div>
                 </div>
             @empty
@@ -261,6 +293,8 @@
             <form id="uploadForm" method="POST" action="{{ route('waspang.evidence.upload', $project->id_project) }}" class="flex flex-col min-h-0 overflow-y-auto p-5 space-y-4">
                 @csrf
                 <input type="hidden" name="boq_item_id" id="boq_item_id">
+                <input type="hidden" name="installation_unit" id="installation_unit">
+                <input type="hidden" name="installation_phase" id="installation_phase">
                 <input type="hidden" name="stage" value="instalasi">
                 <input type="hidden" name="evidence_type" value="progress_boq">
                 <input type="hidden" name="latitude" id="latitude">
@@ -278,7 +312,7 @@
                     </div>
                     <div>
                         <label class="text-[10px] font-bold text-slate-500 block uppercase tracking-wide">Input Progress</label>
-                        <input type="number" step="0.01" name="quantity_actual" id="quantity_actual" placeholder="Isi Qty" class="mt-0.5 w-full h-8 rounded-lg border-slate-300 bg-white font-mono font-bold text-xs text-[#1565D8] focus:ring-2 focus:ring-blue-100 focus:border-[#1565D8] outline-none px-2">
+                        <input type="number" min="0" step="0.01" name="quantity_actual" id="quantity_actual" placeholder="Isi Qty" class="mt-0.5 w-full h-8 rounded-lg border-slate-300 bg-white font-mono font-bold text-xs text-[#1565D8] focus:ring-2 focus:ring-blue-100 focus:border-[#1565D8] outline-none px-2">
                     </div>
                 </div>
 
@@ -317,7 +351,7 @@
                                 <i class="fa-solid fa-camera"></i>
                             </div>
                             <p class="mt-2.5 text-xs font-black text-[#0F4FAF]">Pilih Eviden Progress</p>
-                            <p class="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP · Auto Compress</p>
+                            <p class="text-[10px] text-slate-500 mt-0.5">Wajib EXIF kamera · Maks. {{ round($maxPhotoBytes / 1048576, 2) }} MB per foto</p>
                         </div>
                         <input type="file" id="photoInput" accept="image/*" multiple class="hidden">
                     </label>
@@ -360,6 +394,7 @@
 </style>
 <script>
 let selectedFiles = [];
+const maxPhotoBytes = @js($maxPhotoBytes);
 
 // === VALIDASI METADATA FOTO (EXIF) ===============================
 // Foto eviden wajib punya metadata (tanggal/lokasi/perangkat) supaya
@@ -412,9 +447,10 @@ const inputActual = document.getElementById('quantity_actual');
 const reasonBox = document.getElementById('reasonBox');
 const reasonRadios = document.getElementsByName('reason_option');
 const textLainnya = document.getElementById('textReasonLainnya');
+const isZeroQuantity = value => value !== '' && Number(value) === 0;
 
 inputActual.addEventListener('input', function() {
-    if (this.value === '0') {
+    if (isZeroQuantity(this.value)) {
         reasonBox.classList.remove('hidden');
         reasonBox.classList.add('block');
     } else {
@@ -442,21 +478,23 @@ function resetReasonForm() {
     textLainnya.value = '';
 }
 
-function openUploadModal(boqId, boqName, quantityPlan, unit, quantityActual) {
+function openUploadModal(boqId, boqName, quantityPlan, unit, quantityActual, installationUnit = '', phase = '', slotLabel = '') {
     document.getElementById('uploadModal').classList.remove('hidden');
     document.getElementById('uploadModal').classList.add('flex');
 
     document.getElementById('boq_item_id').value = boqId;
-    document.getElementById('selectedBoqName').innerText = boqName;
+    document.getElementById('installation_unit').value = installationUnit;
+    document.getElementById('installation_phase').value = phase;
+    document.getElementById('selectedBoqName').innerText = slotLabel || boqName;
     document.getElementById('planQuantity').innerText = quantityPlan;
     document.getElementById('planUnit').innerText = unit;
     
     document.getElementById('currentActualQuantity').innerText = quantityActual ? parseFloat(quantityActual) : '0';
     document.querySelectorAll('.span-unit').forEach(span => span.innerText = unit);
     
-    document.getElementById('quantity_actual').value = quantityActual ? quantityActual : '';
+    inputActual.value = !slotLabel && quantityActual ? quantityActual : '';
 
-    if (document.getElementById('quantity_actual').value === '0') {
+    if (isZeroQuantity(inputActual.value)) {
         reasonBox.classList.remove('hidden');
         reasonBox.classList.add('block');
     } else {
@@ -538,18 +576,26 @@ function clearAllPhotosAction() {
 
 document.getElementById('clearAllPhotos').addEventListener('click', clearAllPhotosAction);
 
-document.getElementById('uploadForm').addEventListener('submit', function(e) {
+document.getElementById('uploadForm').addEventListener('submit', async function(e) {
     e.preventDefault();
+    const form = e.currentTarget;
+    const submitButton = form.querySelector('button[type="submit"]');
+    if (submitButton.disabled) return;
 
     if (selectedFiles.length === 0) {
         Swal.fire({ title: 'Pilih Foto!', text: 'Mohon lampirkan minimal 1 foto fisik sebagai bukti progress lapangan.', icon: 'warning', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
         return;
     }
 
-    const qtyActualValue = document.getElementById('quantity_actual').value;
+    const oversizedPhoto = selectedFiles.find(({ file }) => file.size > maxPhotoBytes);
+    if (oversizedPhoto) {
+        Swal.fire({ title: 'Foto Terlalu Besar', text: `Ukuran foto ${oversizedPhoto.file.name} melebihi batas ${formatFileSize(maxPhotoBytes)} per foto.`, icon: 'warning', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
+        return;
+    }
+
     let finalReason = '';
 
-    if (qtyActualValue === '0') {
+    if (isZeroQuantity(inputActual.value)) {
         const checkedOption = document.querySelector('input[name="reason_option"]:checked');
         if (!checkedOption) {
             Swal.fire({ title: 'Alasan Kosong!', text: 'Karena Quantity Actual 0, Anda wajib memilih alasannya.', icon: 'warning', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
@@ -566,37 +612,46 @@ document.getElementById('uploadForm').addEventListener('submit', function(e) {
         }
     }
 
-    const formData = new FormData();
-    formData.append('_token', document.querySelector('input[name="_token"]').value);
-    formData.append('stage', 'instalasi');
-    formData.append('evidence_type', 'progress_boq');
-    formData.append('boq_item_id', document.getElementById('boq_item_id').value);
-    formData.append('latitude', document.getElementById('latitude').value);
-    formData.append('longitude', document.getElementById('longitude').value);
-    formData.append('description', document.getElementsByName('description')[0].value);
-    
-    if (qtyActualValue !== '') formData.append('quantity_actual', qtyActualValue);
-    if (finalReason !== '') formData.append('actual_reason', finalReason); 
+    const formData = new FormData(form);
+    formData.delete('reason_option');
+    if (finalReason !== '') formData.set('actual_reason', finalReason);
 
     selectedFiles.forEach((item) => formData.append('photos[]', item.file));
 
-    fetch(e.target.action, {
-        method: 'POST',
-        body: formData,
-        headers: { 'X-Requested-With': 'XMLHttpRequest' }
-    })
-    .then(response => {
-        if (response.ok) {
+    submitButton.disabled = true;
+    try {
+        const response = await fetch(form.action, {
+            method: 'POST',
+            body: formData,
+            headers: { Accept: 'application/json' }
+        });
+        const result = response.headers.get('Content-Type')?.includes('application/json')
+            ? await response.json()
+            : null;
+
+        if (response.ok && result?.message) {
             closeUploadModal();
-            Swal.fire({ title: 'Berhasil Disimpan!', text: 'Eviden progress lapangan berhasil diperbarui.', icon: 'success', showConfirmButton: false, timer: 1500, timerProgressBar: true, customClass: { popup: 'rounded-lg' } })
-            .then(() => window.location.reload());
-        } else {
-            Swal.fire({ title: 'Gagal Memproses!', text: 'Terjadi kegagalan validasi atau status ditolak sistem.', icon: 'error', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
+            await Swal.fire({ title: 'Berhasil Disimpan!', text: result.message, icon: 'success', showConfirmButton: false, timer: 1500, timerProgressBar: true, customClass: { popup: 'rounded-lg' } });
+            window.location.reload();
+            return;
         }
-    })
-    .catch(() => {
+
+        const validationMessage = result?.errors ? Object.values(result.errors).flat()[0] : null;
+        const messages = {
+            401: 'Sesi login telah berakhir. Silakan login kembali.',
+            403: result?.message || 'Anda tidak dapat mengunggah pada tahap LOP ini.',
+            413: 'Ukuran total foto melebihi batas server. Unggah foto dalam beberapa kali.',
+            419: 'Sesi halaman telah berakhir. Muat ulang halaman dan coba lagi.',
+            422: validationMessage || 'Periksa kembali foto dan data Instalasi.',
+            503: 'Penyimpanan eviden belum tersedia saat ini. Hubungi pengelola aplikasi.',
+        };
+        const message = messages[response.status] || 'Server belum dapat menyimpan eviden. Silakan coba lagi.';
+        await Swal.fire({ title: 'Unggah Gagal', text: message, icon: 'error', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
+    } catch {
         Swal.fire({ title: 'Gangguan Jaringan!', text: 'Gagal menghubungi server. Periksa kembali koneksi internet di lapangan.', icon: 'warning', confirmButtonColor: '#1565D8', customClass: { popup: 'rounded-lg' } });
-    });
+    } finally {
+        submitButton.disabled = false;
+    }
 });
 
 async function compressImage(file, maxWidth = 1280, quality = 0.75) {

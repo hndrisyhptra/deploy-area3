@@ -12,6 +12,7 @@ use App\Models\MancorePt2;
 use App\Models\BoqItem; // Atau Pt2BoqItem jika Anda menggunakannya, di sini kita gunakan model terkait
 use App\Models\Designator;
 use App\Models\User;
+use App\Services\EvidenceUploadLimits;
 use App\Services\ProjectActivityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -242,10 +243,7 @@ class TeknisiPt2Controller extends Controller
     {
         $lop = Pt2Lop::findOrFail($lop_id);
 
-        $request->validate([
-            'evidences' => 'required|array',
-            'evidences.*.*' => 'image|mimes:jpeg,jpg,png|max:5120', 
-        ]);
+        $this->validateEvidenceUploads($request);
 
         $stage = 'persiapan';
         $evidences = $request->file('evidences');
@@ -349,7 +347,10 @@ class TeknisiPt2Controller extends Controller
     public function replaceEvidence(Request $request, $id)
     {
         $request->validate([
-            'file' => 'required|file|max:10240',
+            'file' => 'required|file|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'file.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
+            'file.uploaded' => EvidenceUploadLimits::UPLOAD_FAILED_MESSAGE,
         ]);
 
         $evidence = Pt2Evidence::with('lop')->findOrFail($id);
@@ -408,10 +409,7 @@ class TeknisiPt2Controller extends Controller
     {
         $lop = Pt2Lop::findOrFail($lop_id);
 
-        $request->validate([
-            'evidences' => 'required|array',
-            'evidences.*.*' => 'image|mimes:jpeg,jpg,png|max:5120', 
-        ]);
+        $this->validateEvidenceUploads($request);
 
         $stage = 'instalasi'; 
         $evidences = $request->file('evidences');
@@ -489,10 +487,7 @@ class TeknisiPt2Controller extends Controller
     {
         $lop = Pt2Lop::findOrFail($lop_id);
 
-        $request->validate([
-            'evidences' => 'required|array',
-            'evidences.*.*' => 'image|mimes:jpeg,jpg,png|max:5120', 
-        ]);
+        $this->validateEvidenceUploads($request);
 
         $stage = 'finishing'; 
         $evidences = $request->file('evidences');
@@ -546,6 +541,8 @@ class TeknisiPt2Controller extends Controller
     public function storeStep4Eviden(Request $request, $lop_id)
     {
         $lop = Pt2Lop::findOrFail($lop_id);
+
+        $this->validateEvidenceUploads($request, required: false);
 
         DismantlePt2::where('pt2_lop_id', $lop->id_pt2_lop)->delete();
 
@@ -607,6 +604,18 @@ class TeknisiPt2Controller extends Controller
         $this->publishPt2StepUploadedEvent($lop, 'finishing', 'Finishing/Dismantle (Step 4)');
 
         return redirect(url('teknisi/pt2/survey/'.$lop->id_pt2_lop.'/step5'))->with('success', 'Data Dismantle & Eviden berhasil disimpan! Lanjut Step 5.');
+    }
+
+    private function validateEvidenceUploads(Request $request, bool $required = true): void
+    {
+        $request->validate([
+            'evidences' => $required ? 'required|array' : 'nullable|array',
+            'evidences.*' => 'array',
+            'evidences.*.*' => ($required ? 'image|mimes:jpeg,jpg,png' : 'image').'|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'evidences.*.*.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
+            'evidences.*.*.uploaded' => EvidenceUploadLimits::UPLOAD_FAILED_MESSAGE,
+        ]);
     }
 
     public function step5($lop_id)

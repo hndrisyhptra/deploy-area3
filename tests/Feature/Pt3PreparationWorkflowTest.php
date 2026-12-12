@@ -50,7 +50,8 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_boq_items (id_pt2_boq INTEGER PRIMARY KEY, pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
-            CREATE TABLE pt2_evidences (pt2_lop_id INTEGER, stage TEXT);
+            CREATE TABLE pt2_evidences (id_pt2_evidence INTEGER PRIMARY KEY, pt2_lop_id INTEGER, pt2_project_id INTEGER,
+                stage TEXT, evidence_type TEXT, file_path TEXT, status TEXT, uploaded_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE surveys_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE mancores_pt2 (pt2_lop_id INTEGER);
             CREATE TABLE dismantles_pt2 (pt2_lop_id INTEGER);
@@ -58,7 +59,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE evidences (id_evidence INTEGER PRIMARY KEY, project_id INTEGER, status TEXT,
                 uploaded_by INTEGER, stage TEXT, evidence_type TEXT, file_path TEXT, latitude REAL, longitude REAL, description TEXT,
                 created_at TEXT, updated_at TEXT);
-            CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, assigned_by INTEGER,
+            CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER,
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE notifications (id_notification INTEGER PRIMARY KEY, user_id INTEGER, project_id INTEGER,
                 type TEXT, title TEXT, message TEXT, redirect_url TEXT, created_at TEXT, updated_at TEXT);
@@ -90,6 +91,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         (require database_path('migrations/2026_12_10_120000_create_project_ihld_import_metadata.php'))->up();
         (require database_path('migrations/2026_12_10_130000_add_go_deploy_project_stage.php'))->up();
         (require database_path('migrations/2026_12_11_110000_add_mitra_name_to_users.php'))->up();
+        (require database_path('migrations/2026_12_12_110000_add_labeling_item_ids_to_pt3_preparations.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
@@ -186,16 +188,26 @@ class Pt3PreparationWorkflowTest extends TestCase
         $mitraPreparation = route('waspang.projects.persiapan', $lop->project_id);
         DB::unprepared(<<<'SQL'
             CREATE TABLE boq_survey_rounds (id INTEGER PRIMARY KEY, lop_id INTEGER, status TEXT, round_number INTEGER);
-            CREATE TABLE lop_kronologis (id INTEGER PRIMARY KEY, lop_id INTEGER, event_date TEXT);
-            CREATE TABLE kendala_categories (id INTEGER PRIMARY KEY, is_active BOOL, sort_order INTEGER);
-            CREATE TABLE lop_measurement_checks (id INTEGER PRIMARY KEY, lop_id INTEGER);
-            CREATE TABLE lop_golive_submissions (id INTEGER PRIMARY KEY, lop_id INTEGER);
+            CREATE TABLE lop_kronologis (id INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER, event_date TEXT,
+                stage_code TEXT, note TEXT, created_by INTEGER, created_at TEXT, updated_at TEXT);
+            CREATE TABLE kendala_categories (id INTEGER PRIMARY KEY, name TEXT, is_active BOOL, sort_order INTEGER);
+            CREATE TABLE lop_measurement_checks (id INTEGER PRIMARY KEY, lop_id INTEGER, item_key TEXT,
+                is_not_applicable BOOL, evidence_id INTEGER, note TEXT, checked_by INTEGER, created_at TEXT, updated_at TEXT);
+            CREATE TABLE lop_golive_submissions (id INTEGER PRIMARY KEY, lop_id INTEGER, submission_status TEXT,
+                capture_valins_path TEXT, abd_valid4_path TEXT, kml_path TEXT, mancore_path TEXT,
+                submitted_by INTEGER, submitted_at TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE lop_golive_verifications (id INTEGER PRIMARY KEY, lop_id INTEGER);
-            CREATE TABLE project_issues (id INTEGER PRIMARY KEY, project_id INTEGER);
+            CREATE TABLE project_issues (id_project_issues INTEGER PRIMARY KEY, project_id INTEGER, lop_id INTEGER,
+                stage_code TEXT, kendala_category_id INTEGER, user_id INTEGER, issue_type TEXT, description TEXT,
+                photo_paths TEXT, status TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE evidence_revision_histories (id INTEGER PRIMARY KEY, project_id INTEGER, evidence_id INTEGER,
-                stage TEXT, evidence_type TEXT, created_at TEXT);
+                stage TEXT, evidence_type TEXT, reviewed_by INTEGER, review_note TEXT, status TEXT, created_at TEXT, updated_at TEXT);
             ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER;
+            ALTER TABLE evidences ADD COLUMN review_note TEXT;
+            ALTER TABLE boq_items ADD COLUMN actual_reason TEXT;
+            ALTER TABLE designators ADD COLUMN progress_category TEXT;
         SQL);
+        (require database_path('migrations/2026_12_12_100000_add_installation_slots_to_evidences.php'))->up();
         foreach (['instalasi' => 7, 'pengukuran' => 8, 'finishing' => 9, 'fi_ogp_golive' => 10] as $stage => $sequence) {
             DB::table('project_stages')->insertOrIgnore([
                 'code' => $stage, 'label' => ucfirst($stage), 'sequence' => $sequence,
@@ -204,15 +216,40 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->get(route('waspang.projects.show', $lop->project_id))->assertRedirect($mitraPreparation);
         $this->get($mitraPreparation)->assertOk()->assertSee('Step 1 · Persiapan Instalasi')
             ->assertSee('Eviden Material Delivery')->assertSee('Eviden MoS (Material on Site)')
-            ->assertSee('Menunggu unggahan MoS dari aplikasi Mitra.')
+            ->assertSee('Upload Eviden MoS')
+            ->assertSee('aria-controls="evidence-panel-mos"', false)
+            ->assertSee('id="evidence-panel-mos" x-show="open"', false)
+            ->assertSee("openKendalaModal('persiapan_instalasi', 'MoS (Material on Site)')", false)
+            ->assertSee("openKronologiModal('persiapan_instalasi', 'MoS (Material on Site)')", false)
+            ->assertSee("openUploadModal('persiapan', 'mos'", false)
             ->assertDontSee('Step 1 · Persiapan</h1>', false)
             ->assertDontSee('4. Material Delivery')->assertDontSee('Lanjut Step 2 - Persiapan Instalasi');
+        $category = DB::table('kendala_categories')->insertGetId(['name' => 'Material', 'is_active' => true]);
+        $this->post(route('waspang.projects.issues.store', $lop->project_id), [
+            'kendala_category_id' => $category, 'stage_code' => 'persiapan_instalasi', 'description' => 'Material tertunda.',
+            'photos' => [UploadedFile::fake()->image('kendala.jpg')->size(10240)],
+        ])->assertRedirect()->assertSessionHas('success');
+        $this->assertDatabaseHas('project_issues', [
+            'lop_id' => $id, 'stage_code' => 'persiapan_instalasi', 'description' => 'Material tertunda.',
+        ]);
+        $this->post(route('waspang.kronologi.store', $lop->project_id), [
+            'stage_code' => 'persiapan_instalasi', 'event_date' => today()->toDateString(), 'note' => 'Material tiba.',
+        ])->assertRedirect()->assertSessionHas('success');
+        $this->assertDatabaseHas('lop_kronologis', [
+            'lop_id' => $id, 'stage_code' => 'persiapan_instalasi', 'note' => 'Material tiba.',
+        ]);
         $this->get(route('waspang.projects.persiapan-instalasi', $lop->project_id))->assertForbidden();
         $this->post($upload, [
             'stage' => 'instalasi', 'evidence_type' => 'progress_boq',
             'photos' => [UploadedFile::fake()->image('foto.jpg')],
         ])->assertForbidden();
 
+        $mosUpload = ['stage' => 'persiapan', 'evidence_type' => 'mos'];
+        $this->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->create('mos.pdf', 4, 'application/pdf')]])
+            ->assertSessionHasErrors('photos.0');
+        $this->actingAs($otherMitra)->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->image('mos.jpg')]])
+            ->assertForbidden();
+        $this->actingAs($mitra);
         foreach (['foto.jpg', 'foto-kedua.jpg'] as $filename) {
             $this->post($upload, [
                 'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
@@ -225,18 +262,50 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->get($mitraPreparation)->assertOk()->assertDontSee('Selesai Persiapan');
         $this->actingAs($reviewer)->get($webReview)->assertOk()->assertSee('Total 2 Foto');
         $this->actingAs($admin)->post(route('admin.evidences.approve', 1))->assertForbidden();
-        $this->actingAs($mitra)->post(route('waspang.material-delivery.finish', $lop->project_id))->assertRedirect();
-        $this->assertSame('persiapan_instalasi', $lop->fresh()->status_progress);
+        $this->actingAs($mitra)->post(route('waspang.material-delivery.finish', $lop->project_id))->assertSessionHas('error');
+        $this->assertSame('material_delivery', $lop->fresh()->status_progress);
         $this->get(route('waspang.projects.persiapan-instalasi', $lop->project_id))->assertRedirect($mitraPreparation);
 
-        DB::table('evidences')->insert([
-            'project_id' => $lop->project_id, 'lop_id' => $id, 'uploaded_by' => $mitra->getKey(),
-            'stage' => 'persiapan', 'evidence_type' => 'mos', 'file_path' => 'mos.jpg', 'status' => 'pending',
-        ]);
-        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'instalasi']);
+        $installation = route('waspang.projects.instalasi', $lop->project_id);
+        $finishPreparation = route('waspang.persiapan-instalasi.finish', $lop->project_id);
+        $workEvidence = DB::table('evidences')->where('lop_id', $id);
+        $this->get($installation)->assertForbidden();
+        $this->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->image('mos.jpg')]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('evidences', ['lop_id' => $id, 'stage' => 'persiapan', 'evidence_type' => 'mos', 'status' => 'pending']);
+        $mosFilePath = (clone $workEvidence)->where('evidence_type', 'mos')->value('file_path');
+        Storage::disk('public')->assertExists($mosFilePath);
+        $this->get($mitraPreparation)->assertOk()->assertSee('src="'.asset('storage/'.$mosFilePath).'"', false);
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
+        $this->get($installation)->assertOk();
+        $this->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->image('mos-tambahan.jpg')]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        foreach ($workEvidence->pluck('id_evidence') as $evidenceId) {
+            $this->delete(route('waspang.evidence.delete', $evidenceId))->assertRedirect()->assertSessionHas('success');
+        }
+        $this->get($mitraPreparation)->assertOk()
+            ->assertDontSee('href="'.$installation.'"', false)->assertSee('Upload Eviden (Deskripsi Opsional)');
+        $this->get($installation)->assertForbidden();
+        $this->post($finishPreparation)->assertForbidden();
+        $this->post($upload, [
+            'stage' => 'instalasi', 'evidence_type' => 'progress_boq',
+            'photos' => [UploadedFile::fake()->image('pasang.jpg')],
+        ])->assertForbidden();
+        $this->post($upload, [
+            'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
+            'photos' => [UploadedFile::fake()->image('delivery-ulang.jpg')],
+        ])->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
+        $deliveryId = (clone $workEvidence)->where('evidence_type', 'material_delivery')->value('id_evidence');
+
+        $this->get($mitraPreparation)->assertOk()->assertSee('Upload Eviden MoS');
+        $this->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->image('mos-ulang.jpg')]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
 
         $this->get($mitraPreparation)->assertOk()
             ->assertSee('Persiapan Instalasi<span class="sr-only">. Menunggu review</span>', false)
+            ->assertSee('href="'.$installation.'"', false)
             ->assertSee('aria-valuenow="0"', false)
             ->assertSee('fa-solid fa-clock');
         $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="0"', false);
@@ -248,39 +317,191 @@ class Pt3PreparationWorkflowTest extends TestCase
                 ->assertSee('aria-label="Persiapan Instalasi. Menunggu review"', false);
         }
 
-        $workEvidence = DB::table('evidences')->where('lop_id', $id);
-        (clone $workEvidence)->where('evidence_type', 'material_delivery')->update(['status' => 'approved']);
+        $this->post(route('admin.evidences.approve', $deliveryId))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
+        $this->actingAs($mitra)->get($installation)->assertOk();
+        $this->actingAs($reviewer);
         $this->get($webReview)->assertOk()->assertSee('aria-label="Persiapan Instalasi. Menunggu review"', false);
-        (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'approved']);
+        $mosId = (clone $workEvidence)->where('evidence_type', 'mos')->value('id_evidence');
+        $this->post(route('admin.evidences.approve', $mosId))->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
         $this->get($webReview)->assertOk()->assertSee('aria-label="Persiapan Instalasi. Disetujui"', false);
         $this->actingAs($mitra)->get($mitraPreparation)->assertOk()
             ->assertSee('Persiapan Instalasi<span class="sr-only">. Disetujui</span>', false)
+            ->assertSee('href="'.$installation.'"', false)
             ->assertSee('aria-valuenow="25"', false);
+        $this->get($installation)->assertOk();
+        $this->delete(route('waspang.evidence.delete', $deliveryId))->assertSessionHas('error');
+        $mosReplace = route('waspang.evidence.replace', $mosId);
+        $this->post($mosReplace, ['file' => UploadedFile::fake()->image('mos-terkunci.jpg')])->assertForbidden();
+        $this->post($upload, $mosUpload + ['photos' => [UploadedFile::fake()->image('mos-terkunci.jpg')]])->assertForbidden();
         $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="25"', false);
 
         (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'rejected']);
         $this->get($mitraPreparation)->assertOk()
-            ->assertSee('Persiapan Instalasi<span class="sr-only">. Eviden ditolak</span>', false);
+            ->assertSee('Persiapan Instalasi<span class="sr-only">. Eviden ditolak</span>', false)
+            ->assertSee('href="'.$installation.'"', false);
+        $this->get($installation)->assertOk();
         $this->actingAs($reviewer)->get($webReview)->assertOk()
             ->assertSee('aria-label="Persiapan Instalasi. Eviden ditolak"', false);
 
-        DB::unprepared('ALTER TABLE designators ADD COLUMN progress_category TEXT');
+        $this->actingAs($mitra)->post($mosReplace, ['file' => UploadedFile::fake()->create('mos.pdf', 4, 'application/pdf')])
+            ->assertSessionHasErrors('file');
+        $this->post($mosReplace, ['file' => UploadedFile::fake()->image('mos-perbaikan.jpg')])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('evidences', ['id_evidence' => $mosId, 'status' => 'pending', 'review_note' => null]);
+        Storage::disk('public')->assertExists((clone $workEvidence)->where('id_evidence', $mosId)->value('file_path'));
+        $this->get($installation)->assertOk();
+
+        $measurement = route('waspang.projects.pengukuran', $lop->project_id);
+        $finishing = route('waspang.projects.finishing', $lop->project_id);
+        $measureUpload = ['stage' => 'pengukuran', 'evidence_type' => 'otdr'];
+        $this->get($measurement)->assertForbidden();
+        $this->post($upload, $measureUpload + ['photos' => [UploadedFile::fake()->image('otdr.jpg')]])->assertForbidden();
+        $installationUpload = [
+            'stage' => 'instalasi', 'evidence_type' => 'progress_boq',
+            'boq_item_id' => DB::table('boq_items')->where('lop_id', $id)->value('id_boq'),
+        ];
+        $jsonHeaders = ['Accept' => 'application/json'];
+        $this->post($upload, $installationUpload + [
+            'photos' => [UploadedFile::fake()->image('terlalu-besar.jpg')->size(10241)],
+        ], $jsonHeaders)->assertUnprocessable()
+            ->assertJson(['errors' => ['photos.0' => ['Ukuran setiap berkas eviden maksimal 10 MB.']]]);
+        $this->post($upload, array_replace($installationUpload, [
+            'boq_item_id' => 999999, 'photos' => [UploadedFile::fake()->image('instalasi.jpg')],
+        ]), $jsonHeaders)->assertUnprocessable()->assertJsonValidationErrors('boq_item_id');
+        $this->assertDatabaseMissing('evidences', ['lop_id' => $id, 'stage' => 'instalasi']);
+        DB::table('designators')->where('designator', 'M-CABLE')->update(['progress_category' => 'TIANG']);
+        DB::table('boq_items')->where('id_boq', $installationUpload['boq_item_id'])->update(['quantity_plan' => 3]);
+        $this->get($installation)->assertOk()->assertSee('Tiang 1')->assertSee('Tiang 2')->assertSee('Tiang 3')
+            ->assertSee('Unggah foto Tiang 2 Eviden Pemasangan')->assertSee('Wajib EXIF kamera')->assertSee('exif-js');
+        $this->post($upload, $installationUpload + [
+            'photos' => [UploadedFile::fake()->image('tanpa-slot.jpg')],
+        ], $jsonHeaders)->assertUnprocessable()->assertJsonValidationErrors('installation_unit');
+        $this->post($upload, $installationUpload + [
+            'photos' => [UploadedFile::fake()->image('slot-salah.jpg')],
+            'installation_unit' => 2, 'installation_phase' => 'before',
+        ], $jsonHeaders)->assertUnprocessable()->assertJsonValidationErrors('installation_phase');
+        $this->post($upload, $installationUpload + [
+            'photos' => [UploadedFile::fake()->image('instalasi.jpg')->size(10240)],
+            'quantity_actual' => 4,
+            'installation_unit' => 1, 'installation_phase' => 'before',
+        ], $jsonHeaders)->assertOk()->assertJson(['message' => 'Eviden Instalasi berhasil disimpan.']);
+        $this->assertDatabaseHas('boq_items', ['id_boq' => $installationUpload['boq_item_id'], 'quantity_actual' => 4]);
+        $this->assertDatabaseHas('evidences', ['lop_id' => $id, 'installation_unit' => 1, 'installation_phase' => 'before', 'status' => 'pending']);
+        $this->assertSame('instalasi', $lop->fresh()->status_progress);
+        $this->get($measurement)->assertForbidden();
+        $firstPolePhoto = (clone $workEvidence)->where('installation_unit', 1)->where('installation_phase', 'before')->value('id_evidence');
+        $poleReview = route('admin.evidences.review.instalasi', $lop->project_id);
+        $resetPolePhoto = route('admin.evidences.reset', $firstPolePhoto);
+        $this->actingAs($reviewer)->get($poleReview)
+            ->assertOk()->assertSee('1/7 terunggah')->assertSee('Eviden Pemasangan')
+            ->assertSee('Before')->assertSee('ID-'.$firstPolePhoto)
+            ->assertSee('Bulk Approval (1)')->assertSee('Approve')->assertSee('Reject')
+            ->assertSee('action="'.route('admin.evidences.approve', $firstPolePhoto).'"', false);
+        $this->get($poleReview.'?foto=pending')->assertOk()->assertSee('Tiang 1')->assertDontSee('Tiang 2');
+        $this->from($poleReview)->post(route('admin.evidences.reject', $firstPolePhoto), ['review_note' => 'Foto terlalu gelap.'])
+            ->assertRedirect($poleReview)->assertSessionHas('success');
+        $this->get($poleReview.'?foto=rejected')->assertOk()->assertSee('Foto terlalu gelap.')
+            ->assertSee('Reset')->assertSee('action="'.$resetPolePhoto.'"', false)->assertDontSee('Tiang 2');
+        $this->get($poleReview.'?foto=pending')->assertOk()->assertSee('Tidak ada foto yang menunggu review.');
+        $this->actingAs($outside)->post($resetPolePhoto)->assertForbidden();
+        $this->actingAs($reviewer)->from($poleReview)->post($resetPolePhoto)->assertRedirect($poleReview);
+        $this->assertDatabaseHas('evidences', [
+            'id_evidence' => $firstPolePhoto, 'status' => 'pending', 'review_note' => null,
+            'installation_unit' => 1, 'installation_phase' => 'before',
+        ]);
+        $this->post(route('admin.evidences.approve', $firstPolePhoto))->assertSessionHas('success');
+        $this->get($poleReview)->assertOk()->assertSee('Batalkan Approval')->assertSee('action="'.$resetPolePhoto.'"', false);
+        $this->post($resetPolePhoto)->assertSessionHas('success');
+        $this->post(route('admin.evidences.reject', $firstPolePhoto), ['review_note' => 'Foto terlalu gelap.'])
+            ->assertSessionHas('success');
+        $this->actingAs($mitra);
+        $this->get($measurement)->assertForbidden();
+        foreach ([1 => ['progress', 'after'], 2 => ['evidence'], 3 => ['before', 'progress', 'after']] as $unit => $phases) {
+            foreach ($phases as $phase) {
+                $this->post($upload, $installationUpload + [
+                    'photos' => [UploadedFile::fake()->image('instalasi.jpg')],
+                    'installation_unit' => $unit, 'installation_phase' => $phase,
+                ], $jsonHeaders)->assertOk();
+            }
+        }
+        $this->assertSame('pengukuran', $lop->fresh()->status_progress);
+        $this->get($installation)->assertOk()->assertSee('href="'.$measurement.'"', false);
+        $this->get($measurement)->assertOk();
+        $this->get($finishing)->assertForbidden();
+        foreach (['file_sor', 'opm', 'kedalaman', 'eviden_lainnya'] as $item) {
+            $this->post(route('waspang.measurement-check.toggle', [$lop->project_id, $item]), ['is_not_applicable' => true])
+                ->assertRedirect()->assertSessionHasNoErrors();
+        }
+        $this->assertSame('pengukuran', $lop->fresh()->status_progress);
+        $this->post($upload, $measureUpload + ['photos' => [UploadedFile::fake()->image('otdr.jpg')]])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $this->assertSame('finishing', $lop->fresh()->status_progress);
+        $this->get($measurement)->assertOk()->assertSee('href="'.$finishing.'"', false)->assertDontSee('exif-js');
+        $this->get($finishing)->assertOk()->assertSee('Pengukuran<span class="sr-only">. Menunggu review</span>', false)
+            ->assertDontSee('exif-js');
+        (clone $workEvidence)->where('evidence_type', 'otdr')->update(['status' => 'rejected']);
+        $this->get($measurement)->assertOk()->assertSee('href="'.$finishing.'"', false);
+        $this->get($finishing)->assertOk()->assertSee('Pengukuran<span class="sr-only">. Eviden ditolak</span>', false);
+        $this->get($mitraPreparation)->assertOk()->assertSee('aria-valuenow="0"', false);
+
         DB::table('designators')->where('designator', 'M-CABLE')->update(['progress_category' => 'ODP']);
 
         $this->actingAs($reviewer)->get(route('admin.evidences.review.instalasi', $lop->project_id))
-            ->assertOk()->assertSee('0/30 terunggah')->assertSee('ODP 10')->assertSee('Before')->assertSee('After');
+            ->assertOk()->assertSee('6/9 terunggah')->assertSee('ODP 3')->assertSee('Before')->assertSee('After');
+        $this->actingAs($mitra)->get($installation)
+            ->assertOk()->assertSee('Unggah foto ODP 2 Before')->assertSee('Unggah foto ODP 2 Progress')->assertSee('Unggah foto ODP 2 After');
+        $this->get($measurement)->assertForbidden();
+        DB::table('designators')->where('designator', 'M-CABLE')->update(['progress_category' => 'TIANG']);
+        $this->actingAs($reviewer);
         $labelingReview = route('admin.evidences.review.finishing', $lop->project_id);
         $this->get($labelingReview)->assertOk()->assertSee('Menunggu pilihan item pelabelan')->assertDontSee('Tidak Ada Item Pelabelan');
-        view()->share('mobileReview', ['labeling' => ['decision' => 'not_required']]);
-        $this->get($labelingReview)->assertOk()->assertSee('Tidak Ada Item Pelabelan')->assertDontSee('Menunggu pilihan item pelabelan');
+        $labelingDecision = route('waspang.projects.labeling.store', $lop->project_id);
+        $itemId = $installationUpload['boq_item_id'];
+        $labelingUpload = [
+            'stage' => 'finishing', 'evidence_type' => 'final_boq', 'boq_item_id' => $itemId,
+        ];
+        $this->actingAs($otherMitra)->post($labelingDecision, ['decision' => 'not_required'])->assertForbidden();
+        $this->actingAs($mitra)->get($finishing)->assertOk()->assertSee('Pilih Item Pelabelan')->assertSee('BOQ Plan');
+        $this->post($upload, $labelingUpload + ['photos' => [UploadedFile::fake()->image('pelabelan.jpg')]], $jsonHeaders)
+            ->assertUnprocessable()->assertJsonValidationErrors('photos');
+        $this->from($finishing)->post($labelingDecision, ['decision' => 'selected', 'boq_item_ids' => [999999]])
+            ->assertSessionHasErrors('boq_item_ids');
+        $this->post($labelingDecision, ['decision' => 'selected', 'boq_item_ids' => [$itemId]])->assertSessionHasNoErrors();
+        $this->get($finishing)->assertOk()->assertSee('Upload Eviden Pelabelan')
+            ->assertSee('id="uploadModal" role="dialog"', false)->assertSee('Pilih/Ambil Eviden Pelabelan')
+            ->assertSee('Preview Foto')->assertSee('Volume BOQ Plan')
+            ->assertSee('const finishingUploadForm', false);
+        $this->post($upload, $labelingUpload + ['photos' => [UploadedFile::fake()->image('pelabelan.jpg')->size(10241)]], $jsonHeaders)
+            ->assertUnprocessable()->assertJsonValidationErrors('photos.0');
+        $this->post($upload, $labelingUpload + ['photos' => [UploadedFile::fake()->image('pelabelan.jpg')->size(10240)]], $jsonHeaders)
+            ->assertOk();
+        $labelingPhoto = (clone $workEvidence)->where('stage', 'finishing')->first();
+        Storage::disk('public')->assertExists($labelingPhoto->file_path);
+        $this->actingAs($reviewer)->get($labelingReview)->assertOk()->assertSee('M-CABLE')->assertSee('ID-'.$labelingPhoto->id_evidence);
+        $this->post(route('admin.evidences.reject', $labelingPhoto->id_evidence), ['review_note' => 'Label belum terbaca.'])
+            ->assertSessionHas('success');
+        $this->actingAs($mitra)->get($finishing)->assertOk()->assertSee('Label belum terbaca.');
+        $this->post(route('waspang.evidence.replace', $labelingPhoto->id_evidence), ['file' => UploadedFile::fake()->image('label-besar.jpg')->size(10241)])
+            ->assertSessionHasErrors(['file' => 'Ukuran setiap berkas eviden maksimal 10 MB.']);
+        $this->post(route('waspang.evidence.replace', $labelingPhoto->id_evidence), ['file' => UploadedFile::fake()->image('label-baru.jpg')->size(10240)])
+            ->assertSessionHas('success');
+        Storage::disk('public')->assertExists($labelingPhoto->file_path);
+        $this->assertDatabaseHas('evidences', ['id_evidence' => $labelingPhoto->id_evidence, 'status' => 'pending', 'review_note' => null]);
 
-        (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'approved']);
-        DB::table('evidences')->insert([
-            'project_id' => $lop->project_id, 'lop_id' => $id, 'stage' => 'instalasi',
-            'boq_item_id' => DB::table('boq_items')->where('lop_id', $id)->value('id_boq'),
-            'evidence_type' => 'progress_boq', 'status' => 'approved',
+        (clone $workEvidence)->whereIn('evidence_type', ['mos', 'progress_boq'])->where('id_evidence', '!=', $firstPolePhoto)->update(['status' => 'approved']);
+        DB::table('lop_golive_submissions')->insert([
+            'lop_id' => $id, 'submission_status' => 'draft', 'capture_valins_path' => 'valins.jpg',
+            'abd_valid4_path' => 'abd.pdf', 'kml_path' => 'map.kml', 'mancore_path' => 'mancore.jpg',
         ]);
-        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'finishing']);
+        $submitGolive = route('admin.evidences.golive.submit', $lop->project_id);
+        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('error');
+        $this->assertSame('finishing', $lop->fresh()->status_progress);
+        $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'draft']);
+        (clone $workEvidence)->where('evidence_type', 'otdr')->update(['status' => 'approved']);
+        $this->post($submitGolive)->assertSessionHas('error');
+        (clone $workEvidence)->where('id_evidence', $firstPolePhoto)->update(['status' => 'approved']);
         foreach (['instalasi' => 2, 'pengukuran' => 3, 'finishing' => 4] as $page => $number) {
             $url = route('waspang.projects.'.$page, $lop->project_id);
             $this->actingAs($otherMitra)->get($url)->assertForbidden();
@@ -291,12 +512,96 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->get($mitraPreparation)->assertOk()->assertSee('aria-valuenow="75"', false);
         $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="75"', false);
         $this->get(route('waspang.ready-ut'))->assertOk()->assertDontSee('LOP Kupang');
-        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'fi_ogp_golive']);
-        $this->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()
+        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('error');
+        $this->actingAs($mitra)->post($labelingDecision, ['decision' => 'not_required'])->assertSessionHas('success');
+        $this->get($finishing)->assertOk()->assertSee('Tidak Ada Item Pelabelan')->assertSee('Riwayat Eviden Finishing')
+            ->assertDontSee('Upload Eviden Pelabelan')->assertDontSee('id="uploadModal"', false);
+        $this->actingAs($reviewer)->get($labelingReview)->assertOk()->assertSee('Tidak Ada Item Pelabelan')
+            ->assertSee('Riwayat Eviden Finishing')->assertDontSee('Menunggu pilihan item pelabelan');
+        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('success');
+        $this->assertSame('fi_ogp_golive', $lop->fresh()->status_progress);
+        $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'submitted']);
+        $this->actingAs($mitra)->post($labelingDecision, ['decision' => 'selected', 'boq_item_ids' => [$itemId]])->assertForbidden();
+        $this->actingAs($mitra)->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()
             ->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
         $this->get(route('waspang.ready-ut'))->assertOk()->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
         $this->get(route('waspang.dashboard'))->assertOk()
             ->assertSee('1 dari 1 LOP Selesai')->assertSee('aria-valuenow="100"', false);
+    }
+
+    public function test_waspang_tif_can_change_or_release_mitra_without_resetting_pt3_work(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $outside = $this->account('waspang_tif', 'MATARAM');
+        $firstMitra = $this->account('waspang');
+        $nextMitra = $this->account('waspang');
+        $preparation = $this->importIhld($admin, "PT3-ASSIGN,LOP Pindah Mitra,KUPANG\n");
+        $lop = $preparation->lop;
+        $id = $lop->getKey();
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $assign = route('pt3.preparation.assign', $id);
+        $reassign = route('pt3.preparation.reassign', $id);
+        $reset = route('pt3.preparation.reset-assign', $id);
+        $changeForm = route('pt3.preparation.action-form', [$id, 'reassign']);
+        $assignForm = route('pt3.preparation.action-form', [$id, 'assign']);
+        $upload = route('waspang.evidence.upload', $lop->project_id);
+
+        $this->actingAs($reviewer)->post($assign, ['mitra_id' => $firstMitra->getKey()])->assertSessionHasNoErrors();
+        $this->actingAs($firstMitra)->post($upload, [
+            'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
+            'photos' => [UploadedFile::fake()->image('foto.jpg')],
+        ])->assertSessionHasNoErrors();
+        $started = $preparation->fresh();
+        $this->assertSame('material_delivery', $lop->fresh()->status_progress);
+
+        $pt2Project = DB::table('pt2_projects')->insertGetId(['project_name' => 'PT2 aktif']);
+        $finishedProject = DB::table('pt2_projects')->insertGetId(['project_name' => 'PT2 GoLive']);
+        foreach ([$pt2Project, $pt2Project, $finishedProject] as $projectId) {
+            $pt2Lop = DB::table('pt2_lops')->insertGetId([
+                'pt2_project_id' => $projectId, 'status_progress' => 'instalasi', 'is_golive' => $projectId === $finishedProject,
+            ]);
+            DB::table('pt2_assignments')->insert([
+                'pt2_project_id' => $projectId, 'pt2_lop_id' => $pt2Lop, 'teknisi_id' => $nextMitra->getKey(),
+            ]);
+        }
+        $change = ['current_mitra_id' => $firstMitra->getKey(), 'mitra_id' => $nextMitra->getKey()];
+        $this->actingAs($outside)->get($changeForm)->assertNotFound();
+        $this->patch($reassign, $change)->assertNotFound();
+        $this->delete($reset, ['current_mitra_id' => $firstMitra->getKey()])->assertNotFound();
+        $this->actingAs($admin)->patch($reassign, $change)->assertForbidden();
+
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()
+            ->assertSee('Reassign Mitra')->assertDontSee('Reset Assign');
+        $this->get($changeForm)->assertOk()->assertSee('Mitra saat ini')->assertSee('1 proyek aktif')
+            ->assertSee('Reset Assign')->assertSee('name="_method" value="DELETE"', false)
+            ->assertViewHas('mitraOptions', fn ($options) => $options->find($nextMitra->getKey())->active_projects_count === 1
+                && ! $options->find($firstMitra->getKey()));
+        $this->patch($reassign, $change)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'mitra_id' => $nextMitra->getKey(), 'review_status' => 'assigned']);
+        $this->assertDatabaseHas('pro_assign', ['project_id' => $lop->project_id, 'waspang_id' => $nextMitra->getKey()]);
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $id, 'activity_type' => 'pt3_mitra_reassigned']);
+        $this->assertDatabaseHas('telegram_webhook_events', ['lop_id' => $id, 'recipient_user_id' => $nextMitra->getKey(), 'event_type' => 'project_assigned']);
+        $this->delete($reset, ['current_mitra_id' => $firstMitra->getKey()])->assertSessionHasErrors('mitra_id');
+        $this->actingAs($firstMitra)->post($upload)->assertForbidden();
+
+        DB::table('pro_assign')->where('project_id', $lop->project_id)->update(['teknisi_id' => 999]);
+        $this->actingAs($reviewer)->delete($reset, ['current_mitra_id' => $nextMitra->getKey()])->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('pt3_preparations', ['lop_id' => $id, 'mitra_id' => null, 'review_status' => 'verified']);
+        $this->assertDatabaseHas('pro_assign', ['project_id' => $lop->project_id, 'waspang_id' => null, 'teknisi_id' => 999]);
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $id, 'activity_type' => 'pt3_mitra_assignment_reset']);
+        $this->assertEquals($started->reviewed_at, $preparation->fresh()->reviewed_at);
+        $this->assertSame('material_delivery', $lop->fresh()->status_progress);
+        $this->assertDatabaseHas('evidences', ['lop_id' => $id, 'uploaded_by' => $firstMitra->getKey(), 'status' => 'pending']);
+        $this->get($assignForm)->assertOk()->assertDontSee('Reset Assign')->assertViewHas('mitraOptions',
+            fn ($options) => $options->find($nextMitra->getKey())->active_projects_count === 1);
+        $this->actingAs($nextMitra)->post($upload)->assertForbidden();
+        $this->actingAs($reviewer)->post($assign, ['mitra_id' => $firstMitra->getKey()])->assertSessionHasNoErrors();
+        $this->assertSame('material_delivery', $lop->fresh()->status_progress);
+
+        DB::table('lops')->where('id_lop', $id)->update(['is_golive' => true, 'status_progress' => 'golive']);
+        $this->get($changeForm)->assertStatus(409);
+        $this->delete($reset, ['current_mitra_id' => $firstMitra->getKey()])->assertSessionHasErrors('mitra_id');
     }
 
     private function uploadBoq(User $admin, string $ihld, int $quantity): void
@@ -561,6 +866,32 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->actingAs($otherMitra)->get(route('teknisi.pt2.step5', $untsel))->assertForbidden();
         $this->actingAs($mitra)->get(route('teknisi.pt2.inbox'))->assertOk()->assertSee('Proyek PT2-120')->assertDontSee('Proyek PT2-110');
         $this->get(route('teknisi.pt2.step5', $untsel))->assertOk();
+
+        DB::table('pt2_lops')->where('id_pt2_lop', $untsel->getKey())->update(['status_progress' => 'instalasi']);
+        $this->actingAs($reviewer)->get($untselInbox)->assertOk()->assertSee('Reassign Mitra')->assertDontSee('Reset Assign');
+        $this->get(route('waspang-tif.pt2.assign-form', ['lop' => $untsel, 'action' => 'reassign']))
+            ->assertOk()->assertSee('Mitra saat ini')->assertSee('Reset Assign')->assertSee('name="_method" value="DELETE"', false)
+            ->assertViewHas('mitraOptions', fn ($options) => ! $options->find($mitra->getKey()));
+        $resetUntsel = route('waspang-tif.pt2.reset-assign', $untsel);
+        $reassignUntsel = route('waspang-tif.pt2.reassign', $untsel);
+        $payload = ['current_mitra_id' => $mitra->getKey(), 'mitra_id' => $otherMitra->getKey()];
+        $this->actingAs($wrongArea)->patch($reassignUntsel, $payload)->assertNotFound();
+        $this->delete($resetUntsel, ['current_mitra_id' => $mitra->getKey()])->assertNotFound();
+        $this->actingAs($reviewer)->patch($reassignUntsel, $payload)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('pt2_assignments', ['pt2_lop_id' => $untsel->getKey(), 'teknisi_id' => $otherMitra->getKey()]);
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $untsel->getKey(), 'activity_type' => 'reassign_waspang_pt2']);
+        $this->assertSame('instalasi', $untsel->fresh()->status_progress);
+        $this->actingAs($mitra)->get(route('teknisi.pt2.step5', $untsel))->assertForbidden();
+        $this->actingAs($otherMitra)->get(route('teknisi.pt2.step5', $untsel))->assertOk();
+
+        $this->actingAs($reviewer);
+        $this->delete($resetUntsel, ['current_mitra_id' => $mitra->getKey()])->assertSessionHasErrors('mitra_id');
+        $this->delete($resetUntsel, ['current_mitra_id' => $otherMitra->getKey()])->assertSessionHasNoErrors();
+        $this->assertDatabaseMissing('pt2_assignments', ['pt2_lop_id' => $untsel->getKey()]);
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $untsel->getKey(), 'activity_type' => 'remove_waspang_assignment_pt2']);
+        $this->get($untselAssignModal)->assertOk()->assertSee('Assign Mitra')->assertDontSee('Reset Assign');
+        $this->post(route('waspang-tif.pt2.assign', $untsel), ['mitra_id' => $otherMitra->getKey()])->assertSessionHasNoErrors();
+        $this->assertSame('instalasi', $untsel->fresh()->status_progress);
     }
 
     public function test_admin_tif_can_open_each_project_category_and_dashboard_drill_down(): void
@@ -769,6 +1100,38 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->post(route('admin.import.pid.upload'), ['file' => $pt2, 'project_type' => 'external'])->assertSessionHasErrors('project_type');
         $this->assertDatabaseCount('import_processes', 3);
         $this->post(route('pt3.preparation.review', 1), ['decision' => 'approve'])->assertForbidden();
+    }
+
+    public function test_mitra_pt2_untsel_has_a_ten_megabyte_limit_per_evidence_file(): void
+    {
+        Storage::fake('public');
+        $mitra = $this->account('waspang');
+        $projectId = DB::table('pt2_projects')->insertGetId(['project_name' => 'PT2 UNTSEL', 'program' => 'PT 2 UNTSEL']);
+        $lopId = DB::table('pt2_lops')->insertGetId([
+            'pt2_project_id' => $projectId, 'lop_name' => 'Eviden PT2 UNTSEL',
+            'status_progress' => 'survey',
+        ]);
+        DB::table('pt2_assignments')->insert([
+            'pt2_project_id' => $projectId, 'pt2_lop_id' => $lopId, 'teknisi_id' => $mitra->getKey(),
+        ]);
+
+        $upload = route('teknisi.pt2.storeStep1Eviden', $lopId);
+        $this->actingAs($mitra)->from($upload)->post($upload, [
+            'evidences' => ['route' => [UploadedFile::fake()->image('terlalu-besar.jpg')->size(10241)]],
+        ])->assertSessionHasErrors(['evidences.route.0' => 'Ukuran setiap berkas eviden maksimal 10 MB.']);
+        $this->assertDatabaseMissing('pt2_evidences', ['pt2_lop_id' => $lopId]);
+
+        $this->post($upload, [
+            'evidences' => ['route' => [
+                UploadedFile::fake()->image('survey.jpg')->size(10240),
+                UploadedFile::fake()->image('survey-kedua.jpg')->size(10240),
+            ]],
+        ])->assertRedirect(route('teknisi.pt2.step2Eviden', $lopId))->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('pt2_evidences', 2);
+        $this->assertDatabaseHas('pt2_evidences', [
+            'pt2_lop_id' => $lopId, 'stage' => 'persiapan', 'evidence_type' => 'route', 'status' => 'pending',
+        ]);
+        Storage::disk('public')->assertExists(DB::table('pt2_evidences')->where('pt2_lop_id', $lopId)->value('file_path'));
     }
 
     public function test_pt2_import_keys_by_ihld_and_keeps_untsel_separate(): void

@@ -410,6 +410,9 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
     Route::post('/waspang/projects/{id}/evidence/upload', [WaspangController::class, 'uploadEvidence'])
     ->name('waspang.evidence.upload');
 
+    Route::post('/waspang/projects/{project}/finishing/pelabelan', [WaspangController::class, 'storeLabelingSelection'])
+        ->name('waspang.projects.labeling.store');
+
     Route::delete('/waspang/evidence/{id}/delete', [WaspangController::class, 'deleteEvidence'])
     ->name('waspang.evidence.delete');
 
@@ -797,9 +800,11 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
     Route::middleware('role:waspang_tif')->group(function () {
         Route::get('/lop/{lop}/kml', [Pt3PreparationController::class, 'viewKml'])->whereNumber('lop')->name('view-kml');
         Route::get('/lop/{lop}/action/{action}', [Pt3PreparationController::class, 'actionForm'])
-            ->whereNumber('lop')->whereIn('action', ['review', 'assign'])->name('action-form');
+            ->whereNumber('lop')->whereIn('action', ['review', 'assign', 'reassign'])->name('action-form');
         Route::post('/lop/{lop}/review', [Pt3PreparationController::class, 'review'])->whereNumber('lop')->name('review');
         Route::post('/lop/{lop}/assign', [Pt3PreparationController::class, 'assign'])->whereNumber('lop')->name('assign');
+        Route::patch('/lop/{lop}/assign', [Pt3PreparationController::class, 'reassign'])->whereNumber('lop')->name('reassign');
+        Route::delete('/lop/{lop}/assign', [Pt3PreparationController::class, 'resetAssignment'])->whereNumber('lop')->name('reset-assign');
     });
 });
 
@@ -807,6 +812,10 @@ Route::post('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class
     ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.assign');
 Route::get('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'assignForm'])
     ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.assign-form');
+Route::patch('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'reassignMitra'])
+    ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.reassign');
+Route::delete('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'resetMitra'])
+    ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.reset-assign');
 
 /*
 |--------------------------------------------------------------------------

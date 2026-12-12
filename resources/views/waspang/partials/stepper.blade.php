@@ -131,13 +131,14 @@
         $segments[0]['href'] = $preparationPage;
         $segments[0]['active'] = $isStep1 || $isStep2;
         $segments[0]['open'] = true;
-        $mitraProgress = $mitraProgress ?? \App\View\Pt3ExecutionReview::mitraProgress($project->lop, $evidences);
+        $mitraProgress = $mitraProgress ?? \App\View\Pt3ExecutionReview::mitraProgress($project->lop, $evidences, $project->getRelation('pt3Preparation')->labeling_item_ids);
         foreach (\App\View\Pt3ExecutionReview::MITRA_STAGES as $index => $stage) {
             $state = $mitraProgress['states'][$stage];
             $segments[$index]['number'] = $index + 1;
             $segments[$index]['done'] = $state === 'approved';
             $segments[$index]['uploaded'] = $state === 'pending';
             $segments[$index]['rejected'] = $state === 'rejected';
+            $segments[$index]['open'] = $mitraUploads->accessError($stage) === null;
             if ($segments[$index]['active']) {
                 $title = 'Step '.($index + 1).' · '.$segments[$index]['label'];
             }

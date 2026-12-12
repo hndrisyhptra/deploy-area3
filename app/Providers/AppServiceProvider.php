@@ -2,10 +2,12 @@
 
 namespace App\Providers;
 
+use App\Console\DevelopmentServeCommand;
 use App\Console\PreventFrozenMigrations;
 use App\Services\ApprovalCenterService;
 use App\Services\DatabaseSchemaInspector;
 use Illuminate\Console\Events\CommandStarting;
+use Illuminate\Foundation\Console\ServeCommand;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
 use Illuminate\Support\Facades\View;
@@ -23,6 +25,10 @@ class AppServiceProvider extends ServiceProvider
         // Satu instance per request menjaga perhitungan badge desktop/mobile
         // memakai cache antrean yang sama.
         $this->app->singleton(ApprovalCenterService::class);
+
+        if ($this->app->runningInConsole()) {
+            $this->app->extend(ServeCommand::class, fn () => new DevelopmentServeCommand);
+        }
     }
 
     /**

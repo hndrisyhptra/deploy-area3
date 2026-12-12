@@ -2,7 +2,11 @@
 
 @section('review-content')
 @php
-    $review = new \App\View\Pt3ExecutionReview($evidences, $mobileReview ?? []);
+    $reviewData = $mobileReview ?? [];
+    if (isset($savedLabeling)) {
+        $reviewData['labeling'] = $savedLabeling;
+    }
+    $review = new \App\View\Pt3ExecutionReview($evidences, $reviewData);
     $referenceLabel = data_get($materialSource, 'source') === 'survey_round'
         ? 'BOQ Survey Tahap '.data_get($materialSource, 'round.round_number')
         : 'BOQ Plan';

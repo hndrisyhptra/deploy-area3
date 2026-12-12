@@ -1,7 +1,9 @@
 @php
     $items = $materialSource['items'];
     $selected = $items->firstWhere('id_boq', request()->integer('boq_item')) ?? $items->first();
-    $group = $selected ? $review->installation($selected, request()->integer('unit_page', 1)) : null;
+    $reviewFilter = request()->query('foto');
+    $reviewFilter = in_array($reviewFilter, ['pending', 'rejected'], true) ? $reviewFilter : null;
+    $group = $selected ? $review->installation($selected, request()->integer('unit_page', 1), $reviewFilter) : null;
     $itemLabel = fn ($item) => $item->designator.($item->item_name ? ' · '.$item->item_name : '');
 @endphp
 
@@ -31,8 +33,10 @@
             @endif
         </div>
 
-        @if($group['perUnit'] && $group['volume'] === 0)
-            <p class="{{ $muted }}">Grid per unit tersedia jika volume acuan berupa jumlah unit bulat di atas nol.</p>
+        @if($group['perUnit'] && $group['volume'] === null)
+            <p class="{{ $muted }}">Volume acuan harus berupa jumlah unit bulat.</p>
+        @elseif($group['perUnit'] && $group['category'] === 'TIANG')
+            @include('admin.evidences.go-deploy.pole-grid')
         @elseif($group['perUnit'])
             @foreach($group['units'] as $number => $slots)
                 <div class="space-y-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-800 dark:bg-slate-950/50">

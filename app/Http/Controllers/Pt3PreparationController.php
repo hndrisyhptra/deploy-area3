@@ -56,7 +56,7 @@ class Pt3PreparationController extends Controller
                 });
             })
             ->with(['lop' => fn ($lop) => $lop
-                ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'package_id', 'program_sap'])
+                ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'is_golive', 'package_id', 'program_sap'])
                 ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')
                 ->when($reviewer, fn ($query) => $query->with('project:id_project,kml_file'))])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
@@ -81,10 +81,13 @@ class Pt3PreparationController extends Controller
         $documents = $preparation->documents()->latest('id')->simplePaginate(15)->withQueryString();
         $categories = $preparation->documents()->distinct()->pluck('category');
         $history = ProjectActivityLog::query()->where('lop_id', $lop)
-            ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned', 'pt3_mitra_assigned'])
+            ->whereIn('activity_type', ['pt3_go_deploy_requested', 'pt3_go_deploy_verified', 'pt3_go_deploy_returned',
+                'pt3_mitra_assigned', 'pt3_mitra_reassigned', 'pt3_mitra_assignment_reset'])
             ->latest('id_project_activity')->limit(10)
             ->get(['id_project_activity', 'title', 'description', 'created_at']);
-        $canAssign = $request->user()->role === 'waspang_tif' && $boqReady && $this->canAssign($preparation);
+        $reviewer = $request->user()->role === 'waspang_tif';
+        $canAssign = $reviewer && $this->canAssign($preparation, $boqReady);
+        $canChangeMitra = $reviewer && $preparation->canChangeMitra();
         $mitraOptions = $canAssign
             ? User::activeMitraOptions()
             : collect();
@@ -93,7 +96,8 @@ class Pt3PreparationController extends Controller
             ? $preparation->ihldMetadata()->with('location')->first()
             : null;
 
-        $view = view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history', 'mitraOptions', 'canAssign', 'ihldMetadata'));
+        $view = view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history',
+            'mitraOptions', 'canAssign', 'canChangeMitra', 'ihldMetadata'));
 
         return $request->boolean('modal') ? $view->fragment('preparation-detail') : $view;
     }
@@ -101,18 +105,21 @@ class Pt3PreparationController extends Controller
     public function actionForm(Request $request, int $lop, string $action)
     {
         $preparation = $this->find($request, $lop)->load(['lop' => fn ($query) => $query
-            ->select(['id_lop', 'lop_name', 'package_id', 'status_progress'])
+            ->select(['id_lop', 'lop_name', 'package_id', 'status_progress', 'is_golive'])
             ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')]);
         $boqReady = (bool) $preparation->lop->boq_plan_ready;
 
-        if ($action === 'assign') {
-            abort_unless($boqReady && $this->canAssign($preparation), 409);
+        if ($action !== 'review') {
+            $isAssign = $action === 'assign';
+            abort_unless($isAssign ? $this->canAssign($preparation, $boqReady) : $preparation->canChangeMitra(), 409);
+            $currentMitra = $isAssign ? null : $preparation->mitra()->first(['id_user', 'name', 'mitra_name']);
+            $assignUrl = route('pt3.preparation.assign', $lop);
+            $lopName = $preparation->lop->lop_name;
+            $currentMitraId = $isAssign ? null : (int) $preparation->mitra_id;
 
-            return view('admin.preparation.assign-form', [
-                'assignUrl' => route('pt3.preparation.assign', $lop),
-                'lopName' => $preparation->lop->lop_name,
+            return view('admin.preparation.assign-form', compact('assignUrl', 'lopName', 'currentMitra', 'currentMitraId') + [
                 'approvesGoDeploy' => $preparation->review_status === 'pending',
-                'mitraOptions' => User::activeMitraOptions(),
+                'mitraOptions' => User::activeMitraOptions($currentMitraId),
             ]);
         }
 
@@ -160,7 +167,26 @@ class Pt3PreparationController extends Controller
         $data = $request->validate(['mitra_id' => 'required|integer|min:1']);
         $this->workflow->assign($this->find($request, $lop), $request->user(), (int) $data['mitra_id']);
 
-        return back()->with('success', 'Mitra sudah ditugaskan dan dapat mengunggah eviden Material Delivery.');
+        return back()->with('success', 'Mitra sudah ditugaskan ke LOP.');
+    }
+
+    public function reassign(Request $request, int $lop)
+    {
+        $data = $request->validate([
+            'current_mitra_id' => 'required|integer|min:1',
+            'mitra_id' => 'required|integer|min:1|different:current_mitra_id',
+        ]);
+        $this->workflow->reassign($this->find($request, $lop), $request->user(), (int) $data['current_mitra_id'], (int) $data['mitra_id']);
+
+        return back()->with('success', 'Penugasan sudah dipindahkan ke Mitra baru.');
+    }
+
+    public function resetAssignment(Request $request, int $lop)
+    {
+        $data = $request->validate(['current_mitra_id' => 'required|integer|min:1']);
+        $this->workflow->resetAssignment($this->find($request, $lop), $request->user(), (int) $data['current_mitra_id']);
+
+        return back()->with('success', 'Penugasan dilepas. LOP dapat ditugaskan kembali dari Inbox Waspang TIF.');
     }
 
     public function download(Request $request, int $lop, int $document)
@@ -246,9 +272,9 @@ class Pt3PreparationController extends Controller
             ->firstOrFail();
     }
 
-    private function canAssign(Pt3Preparation $preparation): bool
+    private function canAssign(Pt3Preparation $preparation, bool $boqReady): bool
     {
         return $preparation->canAssignMitra()
-            && in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
+            && ($boqReady || ! in_array($preparation->lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true));
     }
 }

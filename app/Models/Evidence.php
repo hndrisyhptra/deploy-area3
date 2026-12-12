@@ -16,6 +16,8 @@ class Evidence extends Model
         'project_id',
         'lop_id',
         'boq_item_id',
+        'installation_unit',
+        'installation_phase',
         'lop_kronologi_id',
         'uploaded_by',
         'stage',

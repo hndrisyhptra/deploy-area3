@@ -187,6 +187,7 @@
                                 <i class="fa-solid fa-camera"></i>
                             </div>
                             <p class="mt-2.5 text-xs font-black text-[#0F4FAF]">Pilih Eviden</p>
+                            <p class="mt-0.5 text-[10px] text-slate-500">Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per berkas</p>
                             <p id="uploadAcceptHint" class="text-[10px] text-slate-400 mt-0.5">JPG, PNG, WEBP · Auto Compress</p>
                         </div>
                         <input type="file" id="photoInput" accept="image/*" multiple class="hidden">

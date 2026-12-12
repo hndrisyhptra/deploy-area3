@@ -86,7 +86,10 @@
                                 </details>
                             @endif
                             @if($reviewer)
-                                @php($verificationStage = in_array($preparation->lop->status_progress, \App\Services\Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true))
+                                @php
+                                    $verificationStage = in_array($preparation->lop->status_progress, \App\Services\Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true);
+                                    $canChangeMitra = $preparation->canChangeMitra();
+                                @endphp
                                 @include('admin.preparation.row-actions', [
                                     'menuId' => 'preparation-menu-'.$preparation->lop_id,
                                     'detailUrl' => route('pt3.preparation.show', $preparation->lop_id),
@@ -96,9 +99,10 @@
                                         ? route('pt3.preparation.view-kml', $preparation->lop_id) : null,
                                     'verifyUrl' => $verificationStage && $preparation->review_status === 'pending'
                                         ? route('pt3.preparation.action-form', [$preparation->lop_id, 'review']) : null,
-                                    'assignUrl' => $verificationStage && $preparation->canAssignMitra()
-                                        && $preparation->lop->boq_plan_ready
+                                    'assignUrl' => $preparation->canAssignMitra()
+                                        && (!$verificationStage || $preparation->lop->boq_plan_ready)
                                         ? route('pt3.preparation.action-form', [$preparation->lop_id, 'assign']) : null,
+                                    'reassignUrl' => $canChangeMitra ? route('pt3.preparation.action-form', [$preparation->lop_id, 'reassign']) : null,
                                 ])
                             @else
                                 <a class="font-semibold text-blue-700 dark:text-blue-400" href="{{ route('pt3.preparation.show', $preparation->lop_id) }}">Detail LOP</a>

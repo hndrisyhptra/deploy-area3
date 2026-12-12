@@ -1,5 +1,7 @@
 <?php
 namespace App\Models;
+
+use App\Services\MitraAssignments;
 use Illuminate\Database\Eloquent\Model;
 
 class Pt2Lop extends Model
@@ -20,8 +22,12 @@ class Pt2Lop extends Model
 
     public function canAssignImportedMitra(): bool
     {
-        return ! $this->is_golive && $this->assignment?->teknisi_id === null
-            && in_array($this->status_progress, ['inisiasi', 'survey'], true);
+        return $this->assignment?->teknisi_id === null && MitraAssignments::isOpen($this);
+    }
+
+    public function canChangeImportedMitra(): bool
+    {
+        return $this->assignment?->teknisi_id !== null && MitraAssignments::isOpen($this);
     }
 
     public function boqItems()

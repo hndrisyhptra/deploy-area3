@@ -17,8 +17,12 @@ use App\Models\ProjectAssignment;
 use App\Models\ProjectStage;
 use App\Models\Pt3Preparation;
 use App\Models\User;
+use App\Services\DatabaseSchemaInspector;
 use App\Services\ProjectActivityService;
 use App\Services\ProjectKml;
+use App\Services\Pt3MitraEvidenceFlow;
+use App\Services\Pt3FinishingLabeling;
+use App\Services\Pt3PreparationWorkflow;
 use App\Services\TelegramWebhookEventService;
 use App\View\Pt3ExecutionReview;
 use Illuminate\Http\Request;
@@ -799,10 +803,25 @@ class ProjectController extends Controller
         }
 
         return DB::transaction(function () use ($evidence): bool {
+            $preparation = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
+                ? Pt3Preparation::where('project_id', $evidence->project_id)->lockForUpdate()->first()
+                : null;
+            $managedLop = null;
+            if ($preparation) {
+                abort_unless($preparation->review_status === 'assigned', 403);
+                app(Pt3PreparationWorkflow::class)->assertSingleLopProject($preparation);
+                $managedLop = $preparation->lop()->lockForUpdate()->firstOrFail();
+                $evidence = Evidence::whereKey($evidence->getKey())->lockForUpdate()->firstOrFail();
+                abort_if($evidence->lop_id !== null && (int) $evidence->lop_id !== (int) $managedLop->getKey(), 403);
+                if ($evidence->status === 'approved') {
+                    return false;
+                }
+            }
+
             $evidence->loadMissing(['boqItem', 'project']);
             $oldStatus = $evidence->status;
             $evidenceLabel = $this->evidenceLabel($evidence);
-            $lopId = Lop::where('project_id', $evidence->project_id)->value('id_lop');
+            $lopId = $managedLop?->getKey() ?? Lop::where('project_id', $evidence->project_id)->value('id_lop');
 
             $evidence->forceFill([
                 'status' => 'approved',
@@ -849,9 +868,11 @@ class ProjectController extends Controller
                 ]);
             }
 
-            $project = $this->reconcileProjectStageFromApprovedEvidence((int) $evidence->project_id);
+            $project = $this->reconcileProjectStageFromApprovedEvidence((int) $evidence->project_id, $managedLop);
+            $project?->setRelation('pt3Preparation', $preparation);
 
-            if ($project) {
+            $flow = $project && $managedLop ? new Pt3MitraEvidenceFlow($project) : null;
+            if ($project && (! $flow || ($flow->approvedForFinalization() && $flow->labelingApproved()))) {
                 $summary = $project->progressSummary();
                 $programSap = strtoupper($project->lop?->program_sap ?? '');
                 $isPt2 = str_contains($programSap, 'PT2') || str_contains($programSap, 'PT-2') || str_contains($programSap, 'PT 2');
@@ -861,7 +882,8 @@ class ProjectController extends Controller
                     ->where('activity_type', 'project_completed')
                     ->exists();
 
-                if (! $isPt2 && ! $isClosed && ($summary['finishingDone'] ?? false) && ! $alreadyCompleteLogged) {
+                $constructionComplete = $managedLop ? $summary['instalasiDone'] : $summary['finishingDone'];
+                if (! $isPt2 && ! $isClosed && $constructionComplete && ! $alreadyCompleteLogged) {
                     ProjectActivityService::log([
                         'project_id' => $project->id_project,
                         'lop_id' => $lopId,
@@ -889,7 +911,7 @@ class ProjectController extends Controller
         });
     }
 
-    private function reconcileProjectStageFromApprovedEvidence(int $projectId): ?Project
+    private function reconcileProjectStageFromApprovedEvidence(int $projectId, ?Lop $managedLop = null): ?Project
     {
         for ($attempt = 0; $attempt < 3; $attempt++) {
             $project = Project::with([
@@ -900,9 +922,17 @@ class ProjectController extends Controller
                 'lop.goliveSubmission',
             ])->find($projectId);
 
-            $lop = $project?->lop;
+            $lop = $managedLop ?? $project?->lop;
 
             if (! $project || ! $lop) {
+                return $project;
+            }
+
+            if ($managedLop) {
+                $project->setRelation('lop', $managedLop);
+                (new Pt3MitraEvidenceFlow($project))->advance((int) auth()->id());
+                $managedLop->load('stage');
+
                 return $project;
             }
 
@@ -1190,10 +1220,10 @@ class ProjectController extends Controller
         $evidenceLabel = $this->evidenceLabel($evidence);
 
         // 2. UPDATE HANYA PADA 1 ID INI SAJA (Jangan pakai where stage / evidence_type massal)
-        $evidence->update([
+        $evidence->forceFill([
             'status' => 'pending',
             'review_note' => null,
-        ]);
+        ])->save();
 
         // 3. Catat activity log & notifikasi (opsional, sesuaikan dengan kode Anda)
         $lopId = Lop::where('project_id', $evidence->project_id)->value('id_lop');
@@ -1308,8 +1338,11 @@ class ProjectController extends Controller
             ->latest('id_evidence')->get();
         $materialSource = $step !== 'preparation' ? $project->materialProgressItems() : null;
         $stepperStates = $this->goDeployStepperStates($project);
+        $savedLabeling = $step === 'labeling'
+            ? (new Pt3FinishingLabeling($project->getRelation('pt3Preparation')->labeling_item_ids, $evidences))->reviewSelection()
+            : null;
 
-        return view('admin.evidences.go-deploy.index', compact('project', 'step', 'evidences', 'materialSource', 'stepperStates'));
+        return view('admin.evidences.go-deploy.index', compact('project', 'step', 'evidences', 'materialSource', 'stepperStates', 'savedLabeling'));
     }
 
     private function goDeployReviewProject(int $id): Project
@@ -1322,7 +1355,7 @@ class ProjectController extends Controller
             'Pilih LOP yang tepat untuk membuka review pada project dengan beberapa LOP.');
         $lop = $project->lops()->findOrFail($preparation->lop_id);
 
-        return $project->setRelation('lop', $lop);
+        return $project->setRelation('lop', $lop)->setRelation('pt3Preparation', $preparation);
     }
 
     private function goDeployStepperStates(Project $project): array
@@ -1331,12 +1364,13 @@ class ProjectController extends Controller
         $evidences = $project->evidences()
             ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
             ->whereIn('stage', ['persiapan', 'persiapan_instalasi', 'material_delivery', 'instalasi', 'pengukuran', 'finishing'])
-            ->toBase()->distinct()->get(['stage', 'evidence_type', 'status']);
+            ->toBase()->distinct()->get(['stage', 'evidence_type', 'status', 'boq_item_id']);
 
         return Pt3ExecutionReview::stepperStates(
             $evidences,
             $lop->status_progress,
             $lop->is_golive || $lop->status_progress === 'golive',
+            $project->getRelation('pt3Preparation')->labeling_item_ids,
         );
     }
 
@@ -1513,8 +1547,21 @@ class ProjectController extends Controller
             return back()->with('error', 'LOP tidak dapat disubmit pada status saat ini.');
         }
 
-        if (! ($summary['finishingDone'] ?? false) || $currentSequence !== 9) {
+        $preparation = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
+            ? Pt3Preparation::where('lop_id', $lop->getKey())->where('project_id', $project->getKey())->first()
+            : null;
+        $project->setRelation('pt3Preparation', $preparation);
+        $flow = $preparation ? new Pt3MitraEvidenceFlow($project) : null;
+        $goDeployApprovalsComplete = ! $flow || $flow->approvedForFinalization();
+        $labelingApproved = ! $flow || $flow->labelingApproved();
+        $finishingComplete = $flow ? $summary['instalasiDone'] && $labelingApproved : $summary['finishingDone'];
+
+        if (! $finishingComplete || $currentSequence !== 9 || ! $goDeployApprovalsComplete) {
             $blockers = collect();
+
+            if (! $goDeployApprovalsComplete) {
+                $blockers->push('approval eviden Persiapan Instalasi, slot per unit Instalasi, atau Pengukuran belum lengkap');
+            }
 
             if (! ($summary['instalasiDone'] ?? false)) {
                 $blockers->push('approval eviden Instalasi belum lengkap');
@@ -1524,7 +1571,9 @@ class ProjectController extends Controller
                 $blockers->push('approval lima item Pengukuran belum lengkap');
             }
 
-            if (($summary['finishingApproved'] ?? 0) < ($summary['finishingTotal'] ?? 0)) {
+            if (! $labelingApproved) {
+                $blockers->push('pilihan atau persetujuan foto Pelabelan belum lengkap');
+            } elseif (! $flow && ($summary['finishingApproved'] ?? 0) < ($summary['finishingTotal'] ?? 0)) {
                 $blockers->push('approval eviden Final Finishing belum lengkap');
             }
 
@@ -1538,7 +1587,20 @@ class ProjectController extends Controller
             );
         }
 
-        DB::transaction(function () use ($lop, $project, $submission): void {
+        $submission = DB::transaction(function () use ($lop, $project, $submission, $preparation): ?LopGoliveSubmission {
+            if ($preparation) {
+                $locked = Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+                $lop = $locked->lop()->lockForUpdate()->firstOrFail();
+                $submission = $lop->goliveSubmission()->lockForUpdate()->first();
+                $project->setRelation('pt3Preparation', $locked)->setRelation('lop', $lop)->load('evidences');
+                $flow = new Pt3MitraEvidenceFlow($project);
+                if ($locked->review_status !== 'assigned' || $lop->status_progress !== 'finishing' || $lop->is_golive
+                    || ! $submission || $submission->isSubmitted() || ! $submission->isComplete()
+                    || ! $flow->approvedForFinalization() || ! $flow->labelingApproved()) {
+                    return null;
+                }
+            }
+
             $submission->submission_status = LopGoliveSubmission::STATUS_SUBMITTED;
             $submission->submitted_by = auth()->id();
             $submission->submitted_at = now();
@@ -1567,7 +1629,12 @@ class ProjectController extends Controller
                 'status_before' => 'finishing',
                 'status_after' => 'fi_ogp_golive',
             ]);
+
+            return $submission;
         });
+        if (! $submission) {
+            return back()->with('error', 'Status LOP atau syarat FI-OGP berubah. Muat ulang halaman sebelum submit.');
+        }
 
         TelegramWebhookEventService::publishSdiVerificationRequested(
             'PT3',

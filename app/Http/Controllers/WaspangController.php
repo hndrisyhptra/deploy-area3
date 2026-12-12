@@ -22,7 +22,12 @@ use App\Models\Pt3Preparation;
 use App\Models\SiteSurvey;
 use App\Models\User;
 use App\Services\DatabaseSchemaInspector;
+use App\Services\EvidenceUploadLimits;
 use App\Services\ProjectActivityService;
+use App\Services\Pt3FinishingLabeling;
+use App\Services\Pt3InstallationEvidence;
+use App\Services\Pt3InstallationPreparation;
+use App\Services\Pt3MitraEvidenceFlow;
 use App\Services\Pt3PreparationWorkflow;
 use App\Services\SurveyPreparationService;
 use App\Services\TelegramWebhookEventService;
@@ -221,6 +226,7 @@ class WaspangController extends Controller
                 $preparation->project_id => Pt3ExecutionReview::mitraProgress(
                     $preparation->lop,
                     $projectsById->get($preparation->project_id)->evidences,
+                    $preparation->labeling_item_ids,
                 ),
             ]);
     }
@@ -334,12 +340,16 @@ class WaspangController extends Controller
         $evidences = $project->evidences ?? collect();
 
         if ($project->getRelation('pt3Preparation')) {
-            $preparationEvidences = $evidences->filter(fn (Evidence $evidence) => $evidence->lop_id === null
-                || (int) $evidence->lop_id === (int) $lop->id_lop)->sortByDesc('created_at');
+            $preparationEvidences = Pt3InstallationPreparation::forLop($lop, $evidences)->sortByDesc('created_at');
             $evidenceGroups = (new Pt3ExecutionReview($preparationEvidences))->preparation();
             $materialDeliveryEvidences = $evidenceGroups['delivery'];
             $mosEvidences = $evidenceGroups['mos'];
-            $step['material_delivery']['review_state'] = Pt3ExecutionReview::evidenceState(
+            $mitraUploads = new Pt3MitraEvidenceFlow($project);
+            $installationReady = $mitraUploads->submitted('persiapan_instalasi');
+            $step['material_delivery']['active'] = Pt3InstallationPreparation::canUploadEvidence($lop, $preparationEvidences, 'delivery');
+            $canEditMos = Pt3InstallationPreparation::canEditEvidence($lop);
+            $canUploadMos = Pt3InstallationPreparation::canUploadEvidence($lop, $preparationEvidences, 'mos');
+            $step['material_delivery']['review_state'] = Pt3InstallationPreparation::evidenceState(
                 $materialDeliveryEvidences, $materialDeliveryEvidences->isNotEmpty(),
             );
             $step['material_delivery']['done'] = $step['material_delivery']['review_state'] === 'approved';
@@ -347,7 +357,7 @@ class WaspangController extends Controller
             $kendalaCategories = KendalaCategory::active()->get();
 
             return view('waspang.show', compact('project', 'lop', 'summary', 'seq', 'stageCode', 'step',
-                'materialDeliveryEvidences', 'mosEvidences', 'kronologis', 'kendalaCategories'));
+                'materialDeliveryEvidences', 'mosEvidences', 'canEditMos', 'canUploadMos', 'mitraUploads', 'installationReady', 'kronologis', 'kendalaCategories'));
         }
 
         $perizinanEvidences = $evidences->where('stage', 'perizinan')
@@ -456,11 +466,11 @@ class WaspangController extends Controller
         $seq = $lop->stage?->sequence;
         abort_if($project->getRelation('pt3Preparation') && in_array($lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
             403, 'Selesaikan Material Delivery terlebih dahulu.');
-        abort_if($seq !== null && $seq < 6, 403, 'Selesaikan Step 1 Persiapan terlebih dahulu.');
 
         if ($project->getRelation('pt3Preparation')) {
             return redirect()->route('waspang.projects.persiapan', $project->id_project);
         }
+        abort_if($seq !== null && $seq < 6, 403, 'Selesaikan Step 1 Persiapan terlebih dahulu.');
 
         $evidences = $project->evidences ?? collect();
 
@@ -515,6 +525,9 @@ class WaspangController extends Controller
     public function instalasi($id)
     {
         $project = $this->getAssignedProject($id);
+        $mitraUploads = $this->requireManagedPreviousUploads($project, 'instalasi');
+        $persiapanComplete = $mitraUploads || $this->isPersiapanUploaded($id);
+        abort_unless($persiapanComplete, 403);
 
         // Section AD: sumber item Material = ronde BOQ Survey TERBARU yang
         // sudah selesai (kalau ada) -- else fallback BOQ Plan murni
@@ -523,22 +536,27 @@ class WaspangController extends Controller
         // master designator = 'material' tetap dipakai sbg filter Material
         // (lihat catatan lama di dashboard()) supaya item non-"M-" (mis.
         // project Konstruksi Eksternal) tetap muncul.
-        $materialSource = $project->materialProgressItems();
+        $materialSource = $mitraUploads?->materialSource() ?? $project->materialProgressItems();
         $materialBoqItems = $materialSource['items'];
         $materialSourceType = $materialSource['source'];
         $materialSourceRound = $materialSource['round'];
 
-        $persiapanComplete = $this->isPersiapanUploaded($id);
-
-        abort_if(! $persiapanComplete, 403);
-
         $boqTotal = $materialBoqItems->count();
-        $uploadedBoqIds = $project->evidences->where('stage', 'instalasi')->where('evidence_type', 'progress_boq')
-            ->whereNotNull('boq_item_id')->keyBy('boq_item_id');
-        $boqUploaded = $materialBoqItems->filter(fn ($boq) => $uploadedBoqIds->has($boq->id_boq))->count();
+        $installationChecklists = $mitraUploads?->installationChecklists() ?? collect();
+        if ($mitraUploads) {
+            $boqUploaded = $installationChecklists->filter(fn (Pt3InstallationEvidence $item) => $item->submitted())->count();
+        } else {
+            $uploadedBoqIds = $project->evidences->where('stage', 'instalasi')->where('evidence_type', 'progress_boq')
+                ->whereNotNull('boq_item_id')->keyBy('boq_item_id');
+            $boqUploaded = $materialBoqItems->filter(fn ($boq) => $uploadedBoqIds->has($boq->id_boq))->count();
+        }
+        $unitItem = $installationChecklists->filter(fn (Pt3InstallationEvidence $item) => $item->perUnit());
+        $selectedUnitItem = $unitItem->has(request()->integer('boq_item'))
+            ? request()->integer('boq_item')
+            : $unitItem->keys()->first();
 
         $instalasiComplete = $boqTotal > 0 && $boqUploaded >= $boqTotal;
-        $pengukuranComplete = $this->isPengukuranUploaded($id);
+        $pengukuranComplete = $mitraUploads?->submitted('pengukuran') ?? $this->isPengukuranUploaded($id);
         $finishingComplete = $this->isFinishingUploaded($id);
 
         $revisionHistories = $materialBoqItems->isEmpty() ? collect() : EvidenceRevisionHistory::query()
@@ -552,22 +570,25 @@ class WaspangController extends Controller
             ->groupBy('boq_item_id');
 
         $project->setRelation('boqItems', $materialBoqItems);
+        $maxPhotoBytes = EvidenceUploadLimits::effectiveFileBytes();
 
         return view('waspang.steps.instalasi', compact(
             'project', 'boqTotal', 'boqUploaded', 'persiapanComplete',
             'instalasiComplete', 'pengukuranComplete', 'finishingComplete', 'revisionHistories',
-            'materialSourceType', 'materialSourceRound'
+            'materialSourceType', 'materialSourceRound', 'mitraUploads', 'maxPhotoBytes', 'installationChecklists', 'selectedUnitItem'
         ));
     }
 
     public function pengukuran($id)
     {
         $project = $this->getAssignedProject($id);
-        $currentStage = $project->lop?->status_progress;
-        // Pisahkan cache progress dari instance yang dipakai untuk tampilan.
-        $this->maybeAdvancePengukuranStage(clone $project);
-        if ($currentStage !== $project->lop?->status_progress) {
-            $project->load('lop.stage');
+        $mitraUploads = $this->requireManagedPreviousUploads($project, 'pengukuran');
+        if (! $mitraUploads) {
+            $currentStage = $project->lop?->status_progress;
+            $this->maybeAdvancePengukuranStage(clone $project);
+            if ($currentStage !== $project->lop?->status_progress) {
+                $project->load('lop.stage');
+            }
         }
 
         $revisionHistories = [
@@ -612,14 +633,15 @@ class WaspangController extends Controller
         // (tidak auto-create di sini, murni baca; baris baru hanya dibuat
         // saat waspang menandai "Tidak Ada" atau saat admin approve eviden,
         // lihat toggleMeasurementCheck() & ProjectController::approveEvidence()).
-        $measurementChecks = $project->lop
+        $measurementChecks = $mitraUploads?->measurementChecks() ?? ($project->lop
             ? LopMeasurementCheck::where('lop_id', $project->lop->id_lop)->get()->keyBy('item_key')
-            : collect();
+            : collect());
 
         return view('waspang.steps.pengukuran', compact(
             'project',
             'revisionHistories',
-            'measurementChecks'
+            'measurementChecks',
+            'mitraUploads'
         ));
     }
 
@@ -685,6 +707,7 @@ class WaspangController extends Controller
     public function toggleMeasurementCheck(Request $request, $project, $itemKey)
     {
         $project = $this->getAssignedProject($project);
+        $this->requireManagedPreviousUploads($project, 'pengukuran');
 
         abort_unless(in_array($itemKey, LopMeasurementCheck::ITEMS, true), 404);
 
@@ -693,7 +716,7 @@ class WaspangController extends Controller
             'note' => 'nullable|string|max:500',
         ]);
 
-        $lop = Lop::where('project_id', $project->id_project)->first();
+        $lop = $project->lop;
 
         abort_if(! $lop, 404, 'LOP belum tersedia untuk project ini.');
 
@@ -727,7 +750,11 @@ class WaspangController extends Controller
         // WaspangController::pengukuran()), supaya aturannya selalu 1 sumber
         // & konsisten (PT2/hold/drop/golive tidak disentuh, urutan sequence
         // tidak boleh dilompati).
-        $this->maybeAdvancePengukuranStage($project);
+        if ($project->getRelation('pt3Preparation')) {
+            $mitraUploads = $this->syncManagedUploadProgress($project);
+        } else {
+            $this->maybeAdvancePengukuranStage($project);
+        }
 
         ProjectActivityService::log([
             'project_id' => $project->id_project,
@@ -745,7 +772,7 @@ class WaspangController extends Controller
 
         // Jika kombinasi eviden + pilihan N/A sudah melengkapi seluruh lima
         // item Pengukuran, minta Admin assigner melakukan review.
-        $this->publishStageSubmittedEvent($project, 'pengukuran');
+        $this->publishStageSubmittedEvent($project, 'pengukuran', $mitraUploads ?? null);
 
         return back()->with('success', $wantsNotApplicable ? 'Item ditandai Tidak Ada.' : 'Penanda Tidak Ada dibatalkan.');
     }
@@ -1366,7 +1393,9 @@ class WaspangController extends Controller
 
         $request->validate([
             'photos' => 'required|array|min:1',
-            'photos.*' => 'image|max:10240',
+            'photos.*' => 'image|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'photos.*.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
         ]);
 
         $projectFolder = $this->evidenceLopFolder($project->id_project);
@@ -1633,7 +1662,9 @@ class WaspangController extends Controller
             'event_date' => 'required|date',
             'note' => 'required|string|max:2000',
             'files' => 'nullable|array',
-            'files.*' => 'file|mimes:jpg,jpeg,png,pdf|max:10240',
+            'files.*' => 'file|mimes:jpg,jpeg,png,pdf|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'files.*.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
         ]);
 
         $projectFolder = $this->evidenceLopFolder($project->id_project);
@@ -1783,14 +1814,16 @@ class WaspangController extends Controller
 
         abort_if(! $lop, 404, 'LOP belum tersedia untuk project ini.');
 
+        if ($project->getRelation('pt3Preparation')) {
+            return back()->with('error', Pt3InstallationPreparation::UPLOAD_REQUIRED);
+        }
+
         if ($lop->status_progress !== 'material_delivery') {
             return back()->with('error', 'LOP sudah tidak berada di tahap Material Delivery.');
         }
 
         $hasEvidence = Evidence::where('project_id', $project->id_project)
             ->where('stage', 'material_delivery')
-            ->when($project->getRelation('pt3Preparation'), fn ($query) => $query->where(fn ($match) => $match
-                ->where('lop_id', $lop->id_lop)->orWhereNull('lop_id'))->where('status', '!=', 'rejected'))
             ->exists();
 
         if (! $hasEvidence) {
@@ -1810,10 +1843,7 @@ class WaspangController extends Controller
             'stage' => 'material_delivery',
         ]);
 
-        if (! $project->getRelation('pt3Preparation') || ! ProjectActivityLog::where('lop_id', $lop->id_lop)
-            ->where('stage', 'material_delivery')->where('activity_type', 'webhook_stage_review_requested')->exists()) {
-            $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
-        }
+        $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
 
         return back()->with('success', 'Material Delivery selesai. Persiapan tuntas, lanjut ke Instalasi.');
     }
@@ -1833,6 +1863,20 @@ class WaspangController extends Controller
         $lop = $project->lop;
 
         abort_if(! $lop, 404, 'LOP belum tersedia untuk project ini.');
+
+        if ($preparation = $project->getRelation('pt3Preparation')) {
+            // Selaraskan LOP yang unggahannya sudah lengkap sebelum transisi otomatis berlaku.
+            DB::transaction(function () use ($preparation, $request): void {
+                $locked = Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+                abort_unless($locked->review_status === 'assigned' && (int) $locked->mitra_id === (int) $request->user()->getKey(), 403);
+                $lop = $locked->lop()->lockForUpdate()->firstOrFail();
+                $evidences = $this->preparationEvidences($lop);
+                abort_unless(Pt3InstallationPreparation::isSubmitted($lop, $evidences), 403, Pt3InstallationPreparation::UPLOAD_REQUIRED);
+                Pt3InstallationPreparation::advanceIfSubmitted($lop, $evidences, (int) $request->user()->getKey());
+            }, 3);
+
+            return redirect()->route('waspang.projects.instalasi', $project->getKey());
+        }
 
         if ($lop->status_progress !== 'persiapan_instalasi') {
             return back()->with('error', 'LOP sudah tidak berada di tahap Persiapan Instalasi.');
@@ -1922,11 +1966,74 @@ class WaspangController extends Controller
     public function finishing($id)
     {
         $project = $this->getAssignedProject($id);
-        $mitraProgress = $project->getRelation('pt3Preparation')
-            ? Pt3ExecutionReview::mitraProgress($project->lop, $project->evidences)
-            : null;
+        $mitraUploads = $this->requireManagedPreviousUploads($project, 'finishing');
+        if ($mitraUploads) {
+            $labeling = $mitraUploads->labeling();
+            $materialSource = $mitraUploads->materialSource();
+            $canEdit = Pt3FinishingLabeling::editable($project->lop);
+            $mitraProgress = Pt3ExecutionReview::mitraProgress($project->lop, $project->evidences, $labeling->selectedIds);
 
-        return view('waspang.steps.finishing', compact('project', 'mitraProgress'));
+            return view('waspang.steps.labeling', compact('project', 'mitraUploads', 'labeling', 'materialSource', 'canEdit', 'mitraProgress'));
+        }
+
+        return view('waspang.steps.finishing', compact('project', 'mitraUploads'));
+    }
+
+    public function storeLabelingSelection(Request $request, $project)
+    {
+        $project = $this->getAssignedProject($project);
+        abort_unless($project->getRelation('pt3Preparation'), 404);
+        $data = $request->validate([
+            'decision' => 'required|in:selected,not_required',
+            'boq_item_ids' => 'required_if:decision,selected|exclude_if:decision,not_required|array|min:1',
+            'boq_item_ids.*' => 'integer|min:1|distinct',
+        ], ['boq_item_ids.required_if' => 'Pilih minimal satu designator, atau pilih Tidak Ada Item Pelabelan.']);
+
+        $ids = $data['decision'] === 'not_required' ? [] : array_map('intval', $data['boq_item_ids']);
+        sort($ids);
+        $changed = DB::transaction(function () use ($project, $ids): bool {
+            $flow = $this->lockLabelingProject($project);
+            $preparation = $project->getRelation('pt3Preparation');
+            if (collect($ids)->diff($flow->materialSource()['items']->pluck('id_boq'))->isNotEmpty()) {
+                throw ValidationException::withMessages(['boq_item_ids' => 'Pilih designator dari BOQ aktif LOP ini.']);
+            }
+            $previous = $preparation->labeling_item_ids;
+            if ($previous === $ids) {
+                return false;
+            }
+
+            $preparation->labeling_item_ids = $ids;
+            $preparation->save();
+            ProjectActivityService::log([
+                'project_id' => $project->getKey(), 'lop_id' => $project->lop->getKey(),
+                'activity_type' => 'labeling_selection_saved', 'stage' => 'finishing',
+                'title' => $ids === [] ? 'Tidak Ada Item Pelabelan' : 'Pilihan Pelabelan Disimpan',
+                'meta' => ['previous_item_ids' => $previous, 'boq_item_ids' => $ids],
+            ]);
+
+            return true;
+        }, 3);
+        if ($changed) {
+            $this->publishStageSubmittedEvent($project, 'finishing', new Pt3MitraEvidenceFlow($project));
+        }
+
+        return back()->with('success', $ids === [] ? 'Tidak Ada Item Pelabelan tersimpan.' : 'Pilihan item pelabelan tersimpan.');
+    }
+
+    private function lockLabelingProject(Project $project): Pt3MitraEvidenceFlow
+    {
+        abort_unless(app(DatabaseSchemaInspector::class)->hasColumn('pt3_preparations', 'labeling_item_ids'),
+            503, 'Penyimpanan pilihan pelabelan belum aktif.');
+        $preparation = Pt3Preparation::whereKey($project->getRelation('pt3Preparation')->getKey())->lockForUpdate()->firstOrFail();
+        abort_unless($preparation->review_status === 'assigned' && (int) $preparation->mitra_id === (int) auth()->id(), 403);
+        $lop = $preparation->lop()->lockForUpdate()->firstOrFail();
+        abort_unless(Pt3FinishingLabeling::editable($lop), 403, 'Pelabelan terkunci pada tahap LOP ini.');
+        $project->setRelation('pt3Preparation', $preparation)->setRelation('lop', $lop)->load('evidences');
+
+        $flow = $this->requireManagedPreviousUploads($project, 'finishing');
+        $flow->advance((int) auth()->id());
+
+        return $flow;
     }
 
     public function reviewFinal($id)
@@ -2191,6 +2298,44 @@ class WaspangController extends Controller
         return $barangTibaUploaded && $perizinanUploaded;
     }
 
+    private function requireManagedPreviousUploads(Project $project, string $stage): ?Pt3MitraEvidenceFlow
+    {
+        if (! $project->getRelation('pt3Preparation')) {
+            return null;
+        }
+
+        $uploads = new Pt3MitraEvidenceFlow($project);
+        $error = $uploads->accessError($stage);
+        abort_if($error !== null, 403, $error);
+
+        return $uploads;
+    }
+
+    private function syncManagedUploadProgress(Project $project): ?Pt3MitraEvidenceFlow
+    {
+        return DB::transaction(function () use ($project): ?Pt3MitraEvidenceFlow {
+            $preparation = Pt3Preparation::whereKey($project->getRelation('pt3Preparation')->getKey())->lockForUpdate()->first();
+            if (! $preparation || $preparation->review_status !== 'assigned' || (int) $preparation->mitra_id !== (int) auth()->id()) {
+                return null;
+            }
+
+            $lop = $preparation->lop()->lockForUpdate()->firstOrFail();
+            $project->setRelation('lop', $lop)->load('evidences');
+            $uploads = new Pt3MitraEvidenceFlow($project);
+            $uploads->advance((int) auth()->id());
+
+            return $uploads;
+        }, 3);
+    }
+
+    private function preparationEvidences(Lop $lop): Collection
+    {
+        return Evidence::where('project_id', $lop->project_id)
+            ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
+            ->whereIn('evidence_type', ['material_delivery', 'mos'])
+            ->get(['lop_id', 'stage', 'evidence_type', 'status']);
+    }
+
     private function isPersiapanUploaded($projectId)
     {
         // Revisi stepper (Step 2 "Persiapan Instalasi" kini halaman sendiri,
@@ -2320,6 +2465,7 @@ class WaspangController extends Controller
     public function uploadEvidence(Request $request, $id)
     {
         $project = $this->getAssignedProject($id);
+        $isInstallation = $request->input('stage') === 'instalasi' && $request->input('evidence_type') === 'progress_boq';
 
         $request->validate([
             // Sub-step Persiapan (Survey/Perizinan/Material Delivery) tidak
@@ -2329,39 +2475,99 @@ class WaspangController extends Controller
             'stage' => 'required|in:persiapan,instalasi,pengukuran,finishing,survey,perizinan,material_delivery',
             'evidence_type' => 'required|string|max:100',
             'photos' => 'required|array',
-            'photos.*' => 'required|file|max:10240', // Max 10MB
+            'photos.*' => 'required|file|max:'.EvidenceUploadLimits::FILE_KIB,
             'description' => 'nullable|string',
             'latitude' => 'nullable',
             'longitude' => 'nullable',
-            'boq_item_id' => 'nullable',
+            'boq_item_id' => $isInstallation ? 'nullable|integer|min:1' : 'nullable',
             'quantity_actual' => 'nullable|numeric|min:0',
-            'actual_reason' => 'nullable|string',
+            'actual_reason' => $isInstallation ? 'nullable|string|max:255' : 'nullable|string',
+        ], [
+            'photos.required' => 'Pilih minimal satu foto eviden.',
+            'photos.*.uploaded' => EvidenceUploadLimits::UPLOAD_FAILED_MESSAGE,
+            'photos.*.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
+            'quantity_actual.numeric' => 'Kuantitas aktual harus berupa angka.',
+            'quantity_actual.min' => 'Kuantitas aktual tidak boleh negatif.',
+            'actual_reason.max' => 'Alasan kuantitas aktual maksimal 255 karakter.',
         ]);
 
-        $projectFolder = $this->evidenceLopFolder($project->id_project);
         $stage = $request->stage;
         $type = $request->evidence_type;
         $lopId = $project->lop?->id_lop;
         $preparation = $project->getRelation('pt3Preparation');
+        $mitraUploads = null;
         if ($preparation) {
             abort_if(in_array($stage, ['survey', 'perizinan'], true), 403, 'Persiapan dokumen ditangani Admin TIF.');
-            abort_if($stage !== 'material_delivery' && in_array($project->lop?->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
-                403, 'Unggah eviden Material Delivery terlebih dahulu.');
-            if ($stage === 'material_delivery') {
+            if ($stage === 'material_delivery' || in_array($type, ['material_delivery', 'mos'], true)) {
+                $isMos = $type === 'mos';
                 $request->validate([
-                    'evidence_type' => 'required|in:material_delivery',
-                    'photos.*' => 'required|image|max:10240',
+                    'stage' => $isMos ? 'required|in:persiapan' : 'required|in:material_delivery',
+                    'evidence_type' => 'required|in:material_delivery,mos',
+                    'photos.*' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB,
                     'boq_item_id' => 'prohibited',
                 ]);
-                $this->uploadManagedMaterialDelivery($request, $project, $projectFolder);
+                $this->uploadManagedPreparationEvidence($request, $project, $this->evidenceLopFolder($project->id_project), $stage, $type);
 
-                return back()->with('success', 'Eviden berhasil diunggah. Status LOP Material Delivery.');
+                $message = ($isMos ? 'Eviden MoS' : 'Eviden Material Delivery').' berhasil diunggah untuk review.';
+
+                return $request->expectsJson() ? response()->json(['message' => $message]) : back()->with('success', $message);
             }
+            if ($stage === 'finishing') {
+                $data = $request->validate([
+                    'evidence_type' => 'required|in:final_boq',
+                    'boq_item_id' => 'required|integer|min:1',
+                    'photos.*' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB,
+                    'quantity_actual' => 'prohibited',
+                ]);
+                $this->saveLabelingPhotos($project, (int) $data['boq_item_id'], $request->file('photos'), $request->input('description'));
+                $message = 'Eviden pelabelan berhasil diunggah.';
+
+                return $request->expectsJson() ? response()->json(['message' => $message]) : back()->with('success', $message);
+            }
+            if (in_array($stage, ['instalasi', 'pengukuran'], true)) {
+                $mitraUploads = $this->requireManagedPreviousUploads($project, $stage);
+            }
+            abort_if(in_array($project->lop?->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
+                403, 'Unggah eviden Material Delivery terlebih dahulu.');
+        }
+        if ($isInstallation && ! $request->filled('boq_item_id')) {
+            throw ValidationException::withMessages(['boq_item_id' => 'Pilih item BOQ untuk eviden Instalasi.']);
         }
         $boqItem = $request->boq_item_id ? BoqItem::where('project_id', $project->id_project)
             ->when($preparation, fn ($query) => $query->where('lop_id', $preparation->lop_id))
-            ->findOrFail($request->boq_item_id) : null;
+            ->find($request->boq_item_id) : null;
+        if ($request->boq_item_id && ! $boqItem) {
+            abort_unless($isInstallation, 404);
+            throw ValidationException::withMessages(['boq_item_id' => 'Item BOQ tidak tersedia untuk penugasan ini. Muat ulang halaman dan pilih item kembali.']);
+        }
 
+        $installationSlot = [];
+        if ($isInstallation && $mitraUploads) {
+            $checklist = $mitraUploads->installationChecklists()->get($boqItem->getKey());
+            if (! $checklist) {
+                throw ValidationException::withMessages(['boq_item_id' => 'Item di luar BOQ Instalasi aktif. Muat ulang halaman dan pilih item kembali.']);
+            }
+            if ($checklist->perUnit()) {
+                abort_unless(Pt3InstallationPreparation::canEditEvidence($project->lop), 403, 'Eviden unit terkunci pada tahap LOP ini.');
+                $installationSlot = $request->validate([
+                    'installation_unit' => 'required|integer|min:1',
+                    'installation_phase' => 'required|string|max:12',
+                    'photos.*' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB,
+                ], [
+                    'installation_unit.required' => 'Pilih nomor unit dari grid Instalasi.',
+                    'installation_phase.required' => 'Pilih jenis foto dari grid Instalasi.',
+                ]);
+                unset($installationSlot['photos']);
+                if (! isset($checklist->phases((int) $installationSlot['installation_unit'])[$installationSlot['installation_phase']])) {
+                    throw ValidationException::withMessages(['installation_phase' => 'Slot foto tidak sesuai dengan nomor unit dan volume BOQ aktif.']);
+                }
+                $schema = app(DatabaseSchemaInspector::class);
+                abort_unless($schema->hasColumn('evidences', 'installation_unit') && $schema->hasColumn('evidences', 'installation_phase'),
+                    503, 'Penyimpanan slot foto Instalasi belum aktif pada server ini.');
+            }
+        }
+
+        $projectFolder = $this->evidenceLopFolder($project->id_project);
         foreach ($request->file('photos') as $photo) {
 
             $originalExtension = strtolower($photo->getClientOriginalExtension());
@@ -2381,6 +2587,7 @@ class WaspangController extends Controller
             $evidence = Evidence::create([
                 'project_id' => $project->id_project,
                 ...($preparation ? ['lop_id' => $preparation->lop_id] : []),
+                ...$installationSlot,
                 'boq_item_id' => $request->boq_item_id,
                 'uploaded_by' => auth()->user()->id_user,
                 'stage' => $stage,
@@ -2405,6 +2612,7 @@ class WaspangController extends Controller
                 'stage' => $evidence->stage,
                 'status_after' => 'pending',
                 'meta' => [
+                    ...$installationSlot,
                     'evidence_type' => $evidence->evidence_type,
                     'boq_item_id' => $evidence->boq_item_id,
                     'boq_designator' => $evidence->boqItem?->designator,
@@ -2474,45 +2682,111 @@ class WaspangController extends Controller
 
         // WEBHOOK EVENT: kalau seluruh eviden wajib tahap ini sudah lengkap
         // diunggah, kirim permintaan review ke admin yang meng-assign.
-        $this->publishStageSubmittedEvent($project, $stage);
+        $mitraUploads = $preparation && in_array($stage, ['instalasi', 'pengukuran'], true)
+            ? $this->syncManagedUploadProgress($project)
+            : null;
+        $this->publishStageSubmittedEvent($project, $stage, $mitraUploads);
+
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $isInstallation ? 'Eviden Instalasi berhasil disimpan.' : 'Eviden berhasil diunggah.']);
+        }
 
         return back()->with('success', 'Eviden berhasil diunggah');
     }
 
-    private function uploadManagedMaterialDelivery(Request $request, Project $project, string $folder): void
+    private function saveLabelingPhotos(Project $project, int $itemId, array $photos, ?string $description, ?int $replaceId = null): void
+    {
+        $paths = [];
+        $field = $replaceId === null ? 'photos' : 'file';
+        try {
+            DB::transaction(function () use ($project, $itemId, $photos, $description, $replaceId, $field, &$paths): void {
+                $flow = $this->lockLabelingProject($project);
+                $lop = $project->lop;
+                if (! in_array($itemId, $flow->labeling()->selectedIds ?? [], true)
+                    || ! $flow->materialSource()['items']->contains('id_boq', $itemId)) {
+                    throw ValidationException::withMessages([$field => 'Pilih designator ini sebagai item pelabelan terlebih dahulu.']);
+                }
+                $current = $replaceId === null ? null : $project->evidences()->where('stage', 'finishing')
+                    ->where('evidence_type', 'final_boq')->where('boq_item_id', $itemId)
+                    ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
+                    ->lockForUpdate()->findOrFail($replaceId);
+                abort_if($current && $current->status !== 'rejected', 403, 'Hanya eviden yang ditolak dapat diunggah ulang.');
+
+                $folder = $this->sanitizeFolderName($lop->lop_name, 'project-'.$project->getKey());
+                foreach ($photos as $photo) {
+                    $path = $photo->store("evidences/{$folder}/finishing/final_boq", 'public');
+                    if (! $path) {
+                        throw ValidationException::withMessages([$field => 'Foto pelabelan gagal disimpan.']);
+                    }
+                    $paths[] = $path;
+                    $previousPath = $current?->file_path;
+                    $evidence = $current ?? new Evidence([
+                        'project_id' => $project->getKey(), 'lop_id' => $lop->getKey(), 'boq_item_id' => $itemId,
+                        'stage' => 'finishing', 'evidence_type' => 'final_boq', 'description' => $description,
+                    ]);
+                    $evidence->forceFill([
+                        'file_path' => $path, 'uploaded_by' => auth()->id(), 'status' => 'pending', 'review_note' => null,
+                    ])->save();
+                    ProjectActivityService::log([
+                        'project_id' => $project->getKey(), 'lop_id' => $lop->getKey(), 'evidence_id' => $evidence->getKey(),
+                        'activity_type' => $current ? 'replace_evidence' : 'upload_evidence',
+                        'stage' => 'finishing', 'title' => $current ? 'Upload Ulang Eviden Pelabelan' : 'Upload Eviden Pelabelan',
+                        'status_after' => 'pending',
+                        'meta' => ['boq_item_id' => $itemId, 'file_path' => $path, 'previous_file_path' => $previousPath],
+                    ]);
+                }
+            });
+        } catch (\Throwable $exception) {
+            Storage::disk('public')->delete($paths);
+
+            throw $exception;
+        }
+
+        $project->load('evidences');
+        $this->publishStageSubmittedEvent($project, 'finishing', new Pt3MitraEvidenceFlow($project));
+    }
+
+    private function uploadManagedPreparationEvidence(Request $request, Project $project, string $folder, string $stage, string $type): void
     {
         $preparation = $project->getRelation('pt3Preparation');
+        $group = $type === 'mos' ? 'mos' : 'delivery';
+        $label = $type === 'mos' ? 'MoS (Material on Site)' : 'Material Delivery';
         $paths = [];
         try {
             foreach ($request->file('photos') as $photo) {
-                $path = $photo->store("evidences/{$folder}/material_delivery/material_delivery", 'public');
+                $path = $photo->store("evidences/{$folder}/{$stage}/{$type}", 'public');
                 if (! $path) {
-                    throw \Illuminate\Validation\ValidationException::withMessages(['photos' => 'Foto Material Delivery gagal disimpan.']);
+                    throw ValidationException::withMessages(['photos' => "Foto {$label} gagal disimpan."]);
                 }
                 $paths[] = $path;
             }
-            $started = DB::transaction(function () use ($preparation, $request, $paths): bool {
-                $locked = \App\Models\Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+            $needsReview = DB::transaction(function () use ($preparation, $request, $paths, $stage, $type, $group, $label): bool {
+                $locked = Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
                 abort_unless($locked->review_status === 'assigned' && (int) $locked->mitra_id === (int) $request->user()->getKey(), 403);
                 $lop = $locked->lop()->lockForUpdate()->firstOrFail();
-                abort_if($lop->is_golive || ! in_array($lop->status_progress, [...Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, 'material_delivery'], true), 403);
+                $evidences = $this->preparationEvidences($lop);
+                abort_unless(Pt3InstallationPreparation::canUploadEvidence($lop, $evidences, $group), 403, 'Eviden ini sudah tidak dapat ditambahkan pada tahap LOP saat ini.');
+                $firstInGroup = ! $evidences->contains(fn ($file) => Pt3InstallationPreparation::evidenceGroup($file) === $group);
                 foreach ($paths as $path) {
                     $evidence = Evidence::create([
                         'project_id' => $lop->project_id, 'lop_id' => $lop->id_lop, 'uploaded_by' => $request->user()->getKey(),
-                        'stage' => 'material_delivery', 'evidence_type' => 'material_delivery', 'file_path' => $path,
+                        'stage' => $stage, 'evidence_type' => $type, 'file_path' => $path,
                         'latitude' => $request->input('latitude'), 'longitude' => $request->input('longitude'),
                         'description' => $request->input('description'), 'status' => 'pending',
                     ]);
                     ProjectActivityService::log([
                         'project_id' => $lop->project_id, 'lop_id' => $lop->id_lop, 'evidence_id' => $evidence->getKey(),
-                        'activity_type' => 'upload_evidence', 'title' => 'Upload Eviden Material Delivery', 'stage' => 'material_delivery',
-                        'status_after' => 'pending', 'meta' => ['evidence_type' => 'material_delivery', 'file_path' => $path],
+                        'activity_type' => 'upload_evidence', 'title' => "Upload Eviden {$label}", 'stage' => $stage,
+                        'status_after' => 'pending', 'meta' => ['evidence_type' => $type, 'file_path' => $path],
                     ]);
                 }
-                $started = $lop->status_progress !== 'material_delivery';
-                $lop->advanceStage('material_delivery', $request->user()->getKey());
+                if ($group === 'delivery' && in_array($lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true)) {
+                    $lop->advanceStage('material_delivery', $request->user()->getKey());
+                }
 
-                return $started;
+                Pt3InstallationPreparation::advanceIfSubmitted($lop, $this->preparationEvidences($lop), (int) $request->user()->getKey());
+
+                return $firstInGroup;
             }, 3);
         } catch (\Throwable $e) {
             Storage::disk('public')->delete($paths);
@@ -2520,8 +2794,9 @@ class WaspangController extends Controller
             throw $e;
         }
 
-        if ($started) {
-            $this->publishPt3StageReviewRequested($project, 'material_delivery', 'Material Delivery');
+        if ($needsReview) {
+            $reviewStage = $type === 'mos' ? 'persiapan_instalasi' : 'material_delivery';
+            $this->publishPt3StageReviewRequested($project, $reviewStage, $label, ['evidence_type' => $type]);
         }
     }
 
@@ -2532,12 +2807,12 @@ class WaspangController extends Controller
      * meng-assign waspang ini. Submission yang sama tidak dikirim ulang, tetapi
      * upload koreksi sesudah reject dapat memicu permintaan review baru.
      */
-    private function publishStageSubmittedEvent($project, string $stage): void
+    private function publishStageSubmittedEvent($project, string $stage, ?Pt3MitraEvidenceFlow $mitraUploads = null): void
     {
         $isComplete = match ($stage) {
-            'instalasi' => $this->instalasiSubmittedComplete($project),
-            'pengukuran' => $this->measurementSubmittedComplete($project),
-            'finishing' => $this->finishingSubmittedComplete($project),
+            'instalasi' => $mitraUploads?->readyForReview('instalasi') ?? $this->instalasiSubmittedComplete($project),
+            'pengukuran' => $mitraUploads?->readyForReview('pengukuran') ?? $this->measurementSubmittedComplete($project),
+            'finishing' => $mitraUploads?->labeling()->readyForReview() ?? $this->finishingSubmittedComplete($project),
             default => false,
         };
 
@@ -2560,6 +2835,14 @@ class WaspangController extends Controller
         if ($stage === 'pengukuran' && $project->lop) {
             $latestCheckAt = LopMeasurementCheck::where('lop_id', $project->lop->id_lop)->max('updated_at');
             $latestSubmissionAt = collect([$latestSubmissionAt, $latestCheckAt])->filter()->sort()->last();
+        }
+        if ($stage === 'finishing' && $mitraUploads) {
+            $decisionAt = ProjectActivityLog::where('lop_id', $project->lop->getKey())
+                ->where('activity_type', 'labeling_selection_saved')->max('created_at');
+            $filesAt = Evidence::where('project_id', $project->getKey())->where('stage', 'finishing')
+                ->where('evidence_type', 'final_boq')
+                ->whereIn('boq_item_id', $mitraUploads->labeling()->selectedIds ?? [])->max('updated_at');
+            $latestSubmissionAt = collect([$decisionAt, $filesAt])->filter()->sort()->last();
         }
 
         if ($lastPublishedAt && $latestSubmissionAt && $lastPublishedAt >= $latestSubmissionAt) {
@@ -2720,19 +3003,42 @@ class WaspangController extends Controller
     public function replace(Request $request, $id)
     {
         $request->validate([
-            'file' => 'required|file|max:10240', // Maks 10MB
+            'file' => 'required|file|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'file.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
+            'file.uploaded' => EvidenceUploadLimits::UPLOAD_FAILED_MESSAGE,
         ]);
 
         $evidence = Evidence::findOrFail($id);
-        $this->authorizeMobileAssignment($evidence->project_id);
+        $preparation = $this->authorizeMobileAssignment($evidence->project_id);
+        abort_if($preparation && $evidence->lop_id !== null && (int) $evidence->lop_id !== (int) $preparation->lop_id, 403);
+        if ($preparation && Pt3InstallationPreparation::evidenceGroup($evidence) === 'mos') {
+            return $this->replaceManagedMos($request, $preparation, $evidence);
+        }
+        if ($preparation && $evidence->stage === 'finishing') {
+            $request->validate(['file' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB]);
+            $project = $evidence->project()->firstOrFail()->setRelation('pt3Preparation', $preparation);
+            $this->saveLabelingPhotos($project, (int) $evidence->boq_item_id, [$request->file('file')], null, (int) $evidence->getKey());
+
+            return back()->with('success', 'Foto pelabelan berhasil diunggah ulang untuk review.');
+        }
+
+        $isInstallationSlot = $preparation && $evidence->installation_unit !== null;
+        if ($isInstallationSlot) {
+            abort_unless($evidence->status === 'rejected'
+                && Pt3InstallationPreparation::canEditEvidence($preparation->lop()->firstOrFail()), 403);
+            $request->validate(['file' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB]);
+        }
+
         $projectFolder = $this->evidenceLopFolder($evidence->project_id);
         $stage = $evidence->stage;
         $type = $evidence->evidence_type;
 
         // 1. Hapus file fisik lama dari storage
-        if ($evidence->file_path && Storage::disk('public')->exists($evidence->file_path)) {
+        if (! $isInstallationSlot && $evidence->file_path && Storage::disk('public')->exists($evidence->file_path)) {
             Storage::disk('public')->delete($evidence->file_path);
         }
+        $previousPath = $evidence->file_path;
 
         // 2. Siapkan file baru
         $file = $request->file('file');
@@ -2750,6 +3056,9 @@ class WaspangController extends Controller
             $filename,
             'public'
         );
+        if (! $path) {
+            throw ValidationException::withMessages(['file' => 'Foto gagal disimpan. Coba unggah kembali.']);
+        }
 
         // 4. Update database (Pastikan review_note masuk $fillable ya di Model Evidence)
         $evidence->file_path = $path;
@@ -2760,7 +3069,7 @@ class WaspangController extends Controller
         // 5. Catat Log Aktivitas (Opsional agar History Rapi)
         ProjectActivityService::log([
             'project_id' => $evidence->project_id,
-            'lop_id' => Lop::where('project_id', $evidence->project_id)->value('id_lop'),
+            'lop_id' => $preparation?->lop_id ?? Lop::where('project_id', $evidence->project_id)->value('id_lop'),
             'evidence_id' => $evidence->id_evidence,
             'activity_type' => 'replace_evidence',
             'title' => 'Upload Ulang Eviden (Perbaikan)',
@@ -2770,10 +3079,63 @@ class WaspangController extends Controller
             'meta' => [
                 'evidence_type' => $evidence->evidence_type,
                 'boq_item_id' => $evidence->boq_item_id,
+                ...($isInstallationSlot ? ['previous_file_path' => $previousPath, 'file_path' => $path] : []),
             ],
         ]);
 
+        if ($preparation && in_array($stage, ['material_delivery', 'instalasi', 'pengukuran'], true)) {
+            $project = $evidence->project()->firstOrFail()->setRelation('pt3Preparation', $preparation);
+            $this->syncManagedUploadProgress($project);
+        }
+
         return back()->with('success', 'Eviden berhasil diperbarui. Status kembali pending.');
+    }
+
+    private function replaceManagedMos(Request $request, Pt3Preparation $preparation, Evidence $evidence)
+    {
+        $request->validate(['file' => 'required|image|max:'.EvidenceUploadLimits::FILE_KIB]);
+        $folder = $this->evidenceLopFolder($evidence->project_id);
+        $path = $request->file('file')->store("evidences/{$folder}/{$evidence->stage}/mos", 'public');
+        if (! $path) {
+            throw ValidationException::withMessages(['file' => 'Foto MoS gagal disimpan.']);
+        }
+
+        try {
+            $lop = DB::transaction(function () use ($preparation, $evidence, $path): Lop {
+                $locked = Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+                abort_unless($locked->review_status === 'assigned' && (int) $locked->mitra_id === (int) auth()->id(), 403);
+                $lop = $locked->lop()->lockForUpdate()->firstOrFail();
+                $current = Evidence::where('project_id', $lop->project_id)->lockForUpdate()->findOrFail($evidence->getKey());
+                abort_unless(($current->lop_id === null || (int) $current->lop_id === (int) $lop->getKey())
+                    && Pt3InstallationPreparation::evidenceGroup($current) === 'mos'
+                    && $current->status === 'rejected'
+                    && Pt3InstallationPreparation::canEditEvidence($lop), 403);
+
+                $previousPath = $current->file_path;
+                $current->forceFill([
+                    'file_path' => $path, 'status' => 'pending', 'review_note' => null, 'uploaded_by' => auth()->id(),
+                ])->save();
+                ProjectActivityService::log([
+                    'project_id' => $lop->project_id, 'lop_id' => $lop->getKey(), 'evidence_id' => $current->getKey(),
+                    'activity_type' => 'replace_evidence', 'title' => 'Upload Ulang Eviden MoS',
+                    'stage' => $current->stage, 'status_before' => 'rejected', 'status_after' => 'pending',
+                    'meta' => ['evidence_type' => 'mos', 'previous_file_path' => $previousPath, 'file_path' => $path],
+                ]);
+
+                Pt3InstallationPreparation::advanceIfSubmitted($lop, $this->preparationEvidences($lop), (int) auth()->id());
+
+                return $lop;
+            }, 3);
+        } catch (\Throwable $exception) {
+            Storage::disk('public')->delete($path);
+
+            throw $exception;
+        }
+
+        $project = Project::findOrFail($lop->project_id)->setRelation('lop', $lop);
+        $this->publishPt3StageReviewRequested($project, 'persiapan_instalasi', 'MoS (Material on Site)', ['evidence_type' => 'mos']);
+
+        return back()->with('success', 'Eviden MoS berhasil diunggah ulang untuk review.');
     }
 
     /**
@@ -2782,45 +3144,54 @@ class WaspangController extends Controller
      */
     public function deleteEvidence($id)
     {
-        $evidence = Evidence::findOrFail($id);
-        $this->authorizeMobileAssignment($evidence->project_id);
+        $projectId = Evidence::findOrFail($id, ['id_evidence', 'project_id'])->project_id;
+        $preparation = $this->authorizeMobileAssignment($projectId);
+        $path = DB::transaction(function () use ($id, $projectId, $preparation): string|false|null {
+            if ($preparation) {
+                $locked = Pt3Preparation::whereKey($preparation->getKey())->lockForUpdate()->firstOrFail();
+                abort_unless($locked->review_status === 'assigned' && (int) $locked->mitra_id === (int) auth()->id(), 403);
+            }
 
-        // Eviden yang sudah approved tidak boleh dihapus (samakan dengan guard
-        // di tampilan: @if($photo->status != 'approved')).
-        if ($evidence->status === 'approved') {
+            $evidence = Evidence::where('project_id', $projectId)->lockForUpdate()->findOrFail($id);
+            abort_if($preparation && $evidence->lop_id !== null && (int) $evidence->lop_id !== (int) $preparation->lop_id, 403);
+            if ($preparation && (Pt3InstallationPreparation::evidenceGroup($evidence) === 'mos' || $evidence->installation_unit !== null)) {
+                abort_unless(Pt3InstallationPreparation::canEditEvidence($locked->lop()->firstOrFail()), 403);
+            }
+            if ($preparation && $evidence->stage === 'finishing') {
+                abort_unless($evidence->evidence_type === 'final_boq'
+                    && in_array((int) $evidence->boq_item_id, $locked->labeling_item_ids ?? [], true)
+                    && Pt3FinishingLabeling::editable($locked->lop()->firstOrFail()), 403);
+            }
+
+            if ($evidence->status === 'approved') {
+                return false;
+            }
+
+            ProjectActivityService::log([
+                'project_id' => $projectId,
+                'lop_id' => $preparation?->lop_id ?? Lop::where('project_id', $projectId)->value('id_lop'),
+                'evidence_id' => $evidence->id_evidence,
+                'activity_type' => 'delete_evidence',
+                'title' => 'Hapus Eviden',
+                'description' => 'Waspang menghapus eviden (ID-'.$evidence->id_evidence.').',
+                'stage' => $evidence->stage,
+                'meta' => [
+                    'evidence_type' => $evidence->evidence_type,
+                    'boq_item_id' => $evidence->boq_item_id,
+                ],
+            ]);
+
+            $evidence->delete();
+
+            return $evidence->file_path;
+        }, 3);
+
+        if ($path === false) {
             return back()->with('error', 'Eviden yang sudah disetujui tidak bisa dihapus.');
         }
-
-        // 1. Hapus file fisik dari storage
-        if ($evidence->file_path && Storage::disk('public')->exists($evidence->file_path)) {
-            Storage::disk('public')->delete($evidence->file_path);
+        if ($path) {
+            Storage::disk('public')->delete($path);
         }
-
-        $projectId = $evidence->project_id;
-        $stage = $evidence->stage;
-        $evidenceId = $evidence->id_evidence;
-        $evidenceType = $evidence->evidence_type;
-        $boqItemId = $evidence->boq_item_id;
-
-        // 2. Catat Log Aktivitas SEBELUM baris eviden dihapus, supaya evidence_id
-        //    pada log masih menunjuk ke baris yang valid saat dicatat.
-        ProjectActivityService::log([
-            'project_id' => $projectId,
-            'lop_id' => Lop::where('project_id', $projectId)->value('id_lop'),
-            'evidence_id' => $evidenceId,
-            'activity_type' => 'delete_evidence',
-            'title' => 'Hapus Eviden',
-            'description' => 'Waspang menghapus eviden (ID-'.$evidenceId.').',
-            'stage' => $stage,
-            'status_after' => null,
-            'meta' => [
-                'evidence_type' => $evidenceType,
-                'boq_item_id' => $boqItemId,
-            ],
-        ]);
-
-        // 3. Hapus baris database
-        $evidence->delete();
 
         return back()->with('success', 'Foto eviden berhasil dihapus.');
     }
@@ -2873,7 +3244,9 @@ class WaspangController extends Controller
             'stage_code' => 'nullable|string|max:50',
             'description' => 'required|string|max:2000',
             'photos' => 'nullable|array',
-            'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:4096',
+            'photos.*' => 'image|mimes:jpg,jpeg,png,webp|max:'.EvidenceUploadLimits::FILE_KIB,
+        ], [
+            'photos.*.max' => EvidenceUploadLimits::FILE_LIMIT_MESSAGE,
         ]);
 
         if (! $request->kendala_category_id && ! $request->issue_type) {
@@ -2889,7 +3262,8 @@ class WaspangController extends Controller
         // input issue_type kalau form lama yg dipakai.
         $issueTypeValue = $kendalaCategory->name ?? $request->issue_type;
 
-        $lopId = Lop::where('project_id', $project->id_project)->value('id_lop');
+        $lopId = $project->getRelation('pt3Preparation')?->lop_id
+            ?? Lop::where('project_id', $project->id_project)->value('id_lop');
 
         $photoPaths = [];
 

@@ -92,6 +92,9 @@ class Pt3ExecutionReviewTest extends TestCase
 
     private function file(int $id, int $boq = 7): Evidence
     {
-        return (new Evidence)->forceFill(['id_evidence' => $id, 'boq_item_id' => $boq, 'status' => 'approved']);
+        return (new Evidence)->forceFill([
+            'id_evidence' => $id, 'boq_item_id' => $boq, 'stage' => 'instalasi',
+            'evidence_type' => 'progress_boq', 'status' => 'approved',
+        ]);
     }
 }

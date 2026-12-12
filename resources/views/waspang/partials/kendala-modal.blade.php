@@ -44,6 +44,7 @@
                     <div class="text-center">
                         <i class="fa-solid fa-camera text-amber-500 text-lg"></i>
                         <p class="text-xs font-black text-amber-700 mt-1">Ambil / Pilih Foto</p>
+                        <p class="mt-1 text-[10px] text-slate-500">Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per foto</p>
                     </div>
                     <input type="file" name="photos[]" id="kendalaModalPhotoInput" accept="image/*" multiple class="hidden">
                 </label>

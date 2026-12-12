@@ -67,10 +67,12 @@
                             @endif
                         </td>
                         <td class="px-4 py-3">
+                            @php($canChangeMitra = $lop->canChangeImportedMitra())
                             @include('admin.preparation.row-actions', [
                                 'menuId' => 'pt2-preparation-menu-'.$lop->getKey(),
                                 'detailsId' => 'pt2-ihld-'.$lop->getKey(),
                                 'assignUrl' => $lop->canAssignImportedMitra() ? route('waspang-tif.pt2.assign-form', $lop) : null,
+                                'reassignUrl' => $canChangeMitra ? route('waspang-tif.pt2.assign-form', ['lop' => $lop, 'action' => 'reassign']) : null,
                             ])
                         </td>
                     </tr>

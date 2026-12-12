@@ -132,6 +132,7 @@
             @endif
 
             {{-- HEADER AKSI & BULK APPROVE --}}
+            @unless($reviewReadOnly ?? false)
             <div class="flex flex-col md:flex-row md:items-center justify-between gap-4">
                 <p class="text-xs text-gray-500 leading-relaxed">
                     Periksa eviden di bawah ini. Anda dapat melakukan aksi approve/reject per foto atau menyetujui sekaligus.
@@ -153,6 +154,7 @@
                     </form>
                 @endif
             </div>
+            @endunless
 
             {{-- GRID FOTO / FILE EVIDEN --}}
             <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -163,6 +165,9 @@
                     @endphp
 
                     <div class="bg-white dark:bg-gray-950 rounded-lg border border-gray-200 dark:border-gray-800 p-2.5 shadow-sm flex flex-col transition-all hover:border-blue-300">
+                        @isset($phaseLabels[$evidenceId])
+                            <p class="mb-2 px-1 text-xs font-bold text-gray-600 dark:text-gray-300">{{ $phaseLabels[$evidenceId] }}</p>
+                        @endisset
                         
                         <div class="relative aspect-video rounded-xl overflow-hidden bg-gray-100 dark:bg-gray-800 group flex items-center justify-center">
                             
@@ -199,6 +204,7 @@
                         @endif
 
                         {{-- AKSI PER FOTO --}}
+                        @unless($reviewReadOnly ?? false)
                         <div class="mt-3 flex flex-col flex-1 justify-end" x-data="{ showReject: false }">
                             @if($evidence->status == 'approved')
                                 <div class="px-2 pb-1 flex justify-center">
@@ -244,6 +250,7 @@
                                 </div>
                             @endif
                         </div>
+                        @endunless
                     </div>
                 @empty
                     <div class="col-span-full py-10 text-center">
