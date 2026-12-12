@@ -9,19 +9,9 @@
     {{-- Logo --}}
     <div class="h-16 min-h-16 shrink-0 px-5 flex items-center justify-between border-b border-gray-200 dark:border-gray-800">
 
-        <div class="flex items-center gap-3">
-            <img src="{{ asset('images/logo-dompis-cons.png') }}" alt="Logo" class="w-9 h-9">
-
-            <div>
-                <h1 class="text-base font-black tracking-tight text-gray-900 dark:text-white">
-                    DOMPIS <span class="text-blue-600">Cons</span>
-                </h1>
-
-                <p class="text-xs text-gray-500">
-                    Officer Panel
-                </p>
-            </div>
-        </div>
+        <x-sidebar-brand>
+            Officer Panel
+        </x-sidebar-brand>
 
         <button @click="sidebarOpen = false"
                 class="w-9 h-9 rounded-xl border border-gray-200 dark:border-gray-700">

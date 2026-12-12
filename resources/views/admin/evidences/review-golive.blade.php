@@ -1,6 +1,6 @@
-@extends('layouts.admin')
+@extends('admin.evidences.partials.review-layout')
 
-@section('content')
+@section('review-content')
 
 @php
     // Section AF: halaman baru Stage 5/6 (FI-OGP Golive + Golive). Admin
@@ -27,26 +27,29 @@
     $docsComplete = $submission?->isComplete() ?? false;
     $isSubmitted = $submission?->isSubmitted() ?? false;
     $isLocked = $submission?->isLocked() ?? false;
+    $isWaspangTif = auth()->user()?->role === 'waspang_tif';
+    $fiOgpStatus = $isSubmitted
+        ? 'Terkunci · Menunggu Verifikasi SDI'
+        : ($docsComplete ? 'Draft Lengkap · Siap Submit' : 'Draft Belum Lengkap');
+    $hasCaptureUim = (bool) $verification?->capture_uim_path;
+    $goliveStatus = $hasCaptureUim ? 'Sudah GoLive' : ($isSubmitted ? 'Menunggu SDI' : 'Belum Disubmit');
+
 @endphp
 
-<div class="max-w-4xl mx-auto space-y-4">
-
-    @include('admin.evidences.partials.stepper')
-
     @if(session('success'))
-        <div class="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-sm font-bold">
+        <div role="status" class="rounded-lg border border-emerald-200 bg-emerald-50 p-4 text-sm font-bold text-emerald-700 dark:border-emerald-900 dark:bg-emerald-950/40 dark:text-emerald-300">
             {{ session('success') }}
         </div>
     @endif
 
     @if(session('error'))
-        <div class="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm font-bold">
+        <div role="alert" class="rounded-lg border border-gray-200 bg-red-50 p-4 text-sm font-bold text-red-700 dark:border-gray-800 dark:bg-red-950/30 dark:text-red-300">
             {{ session('error') }}
         </div>
     @endif
 
     @if($errors->any())
-        <div class="p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm">
+        <div role="alert" class="rounded-lg border border-gray-200 bg-red-50 p-4 text-sm text-red-700 dark:border-gray-800 dark:bg-red-950/30 dark:text-red-300">
             <ul class="list-disc list-inside">
                 @foreach($errors->all() as $error)
                     <li>{{ $error }}</li>
@@ -56,20 +59,15 @@
     @endif
 
     {{-- STEP 5: FI-OGP GOLIVE -- upload/perbarui dokumen --}}
-    <div class="bg-white dark:bg-gray-900 rounded-[2rem] border border-gray-200 dark:border-gray-800 p-6 shadow-sm">
-
-        <div class="flex items-center justify-between gap-3 mb-1">
-            <h2 class="text-lg font-black text-gray-900 dark:text-white">Step 6 · FI-OGP Golive</h2>
-            <span class="px-3 py-1 rounded-full text-xs font-bold {{ $isSubmitted ? 'bg-blue-100 text-blue-700' : ($docsComplete ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700') }}">
-                {{ $isSubmitted ? 'Terkunci · Menunggu Verifikasi SDI' : ($docsComplete ? 'Draft Lengkap · Siap Submit' : 'Draft Belum Lengkap') }}
-            </span>
-        </div>
-        <p class="text-xs text-gray-500 mb-5">
-            Upload dapat dilakukan bertahap melalui Save Draft. Tombol Submit aktif setelah keempat kategori memiliki minimal satu file. Setelah Submit, dokumen dikunci dan dikirim untuk verifikasi tim SDI.
-        </p>
+    <x-approval-stage-card
+        :heading="'Step '.($isWaspangTif ? 5 : 6).' — FI-OGP GoLive'"
+        description="Gunakan Save Draft untuk menyimpan dokumen sementara. Setelah keempat kategori lengkap, klik Submit untuk mengunci dokumen dan mengirimnya ke SDI."
+        :status="$fiOgpStatus"
+        :complete="$isSubmitted || $docsComplete"
+    >
 
         @if($isLocked)
-            <div class="mb-5 flex items-start gap-3 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
+            <div class="flex items-start gap-3 rounded-lg border border-blue-200 bg-blue-50 p-4 text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
                 <svg xmlns="http://www.w3.org/2000/svg" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" class="mt-0.5 shrink-0"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>
                 <div>
                     <p class="text-xs font-black">Dokumen sudah disubmit dan dikunci</p>
@@ -83,7 +81,7 @@
 
             @foreach($docs as $doc)
                 @php $doneCategory = count($doc['files']) > 0; @endphp
-                <div class="border border-gray-200 dark:border-gray-800 rounded-2xl p-4">
+                <div class="rounded-lg border border-gray-200 p-4 dark:border-gray-800">
                     <div class="flex items-center justify-between gap-3 mb-2">
                         <label class="text-sm font-bold text-gray-800 dark:text-gray-200">{{ $doc['label'] }}</label>
                         <span class="text-[10px] font-bold px-2 py-0.5 rounded-full {{ $doneCategory ? 'bg-emerald-100 text-emerald-700' : 'bg-gray-100 text-gray-400' }}">
@@ -96,7 +94,7 @@
                     @if(count($doc['files']) > 0)
                         <ul class="mb-3 space-y-1.5">
                             @foreach($doc['files'] as $fileIndex => $path)
-                                <li class="flex items-center justify-between gap-2 bg-slate-50 dark:bg-gray-800 border border-slate-200 dark:border-gray-700 rounded-xl px-3 py-2 text-xs">
+                                <li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800">
                                     <a href="{{ Storage::url($path) }}" target="_blank" class="font-bold text-blue-600 hover:underline truncate">
                                         {{ basename($path) }} ↗
                                     </a>
@@ -113,7 +111,7 @@
                     <input type="file" id="file-{{ $doc['key'] }}" name="{{ $doc['key'] }}[]" accept="{{ $doc['accept'] }}" multiple
                         onchange="golivePreviewFiles('{{ $doc['key'] }}', this)"
                         {{ $isLocked ? 'disabled' : '' }}
-                        class="block w-full text-xs text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                        class="block w-full text-xs text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
                     <p class="text-[10px] text-gray-400 mt-1">{{ $doc['hint'] }}</p>
 
                     {{-- Preview file yg BARU dipilih (belum di-submit), + tombol hapus
@@ -138,11 +136,11 @@
 
             @unless($isLocked)
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <button type="submit" class="h-11 rounded-xl border border-blue-200 bg-blue-50 text-sm font-bold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
+                    <button type="submit" class="h-11 rounded-lg border border-blue-200 bg-blue-50 text-sm font-bold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
                         Save Draft
                     </button>
                     <button type="submit" form="golive-submit-form" {{ $docsComplete ? '' : 'disabled' }}
-                            class="h-11 rounded-xl bg-blue-600 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-gray-700 dark:disabled:text-gray-400">
+                            class="h-11 rounded-lg bg-blue-600 text-sm font-bold text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:bg-gray-300 disabled:text-gray-500 dark:disabled:bg-gray-700 dark:disabled:text-gray-400">
                         Submit
                     </button>
                 </div>
@@ -180,35 +178,38 @@
                 @endforeach
             @endforeach
         @endunless
-    </div>
+    </x-approval-stage-card>
 
     {{-- STEP 6: GOLIVE -- status verifikasi SDI (read-only di sisi Admin) --}}
-    <div class="bg-white dark:bg-gray-900 rounded-[2rem] border border-gray-200 dark:border-gray-800 p-6 shadow-sm">
-
-        <div class="flex items-center justify-between gap-3 mb-1">
-            <h2 class="text-lg font-black text-gray-900 dark:text-white">Step 7 · Golive (Verifikasi SDI)</h2>
-            <span class="px-3 py-1 rounded-full text-xs font-bold {{ $verification?->capture_uim_path ? 'bg-emerald-100 text-emerald-700' : ($isSubmitted ? 'bg-amber-100 text-amber-700' : 'bg-gray-100 text-gray-500') }}">
-                {{ $verification?->capture_uim_path ? 'Sudah Golive' : ($isSubmitted ? 'Menunggu SDI' : 'Belum Disubmit') }}
-            </span>
-        </div>
+    <x-approval-stage-card
+        id="verifikasi-sdi"
+        class="scroll-mt-20"
+        :heading="'Step '.($isWaspangTif ? 6 : 7).' — GoLive (Verifikasi SDI)'"
+        :status="$goliveStatus"
+        :complete="$hasCaptureUim"
+    >
 
         @if($verification?->capture_uim_path)
-            <p class="text-xs text-gray-500 mb-3">
+            <p class="text-xs text-gray-600 dark:text-gray-400">
                 Capture UIM sudah diverifikasi oleh {{ $verification->verifiedBy?->name ?? $verification->verifiedBy?->username ?? '-' }}
                 pada {{ optional($verification->verified_at)->format('d M Y H:i') }}.
             </p>
-            <a href="{{ Storage::url($verification->capture_uim_path) }}" target="_blank" class="text-xs font-bold text-blue-600 hover:underline">Lihat Capture UIM ↗</a>
+            <a href="{{ Storage::url($verification->capture_uim_path) }}" target="_blank" class="inline-block text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Lihat Capture UIM ↗</a>
         @elseif($isSubmitted)
-            <p class="text-xs text-gray-500">
+            <p class="text-xs text-gray-600 dark:text-gray-400">
                 Dokumen sudah dikirim dan dikunci. LOP akan tercatat bergerak pada tahap Golive setelah SDI mengunggah dan memverifikasi Capture UIM.
             </p>
         @else
-            <p class="text-xs text-gray-500">Draft FI-OGP belum disubmit sehingga belum masuk antrean verifikasi SDI.</p>
+            <p class="text-xs text-gray-600 dark:text-gray-400">Draft FI-OGP belum disubmit sehingga belum masuk antrean verifikasi SDI.</p>
         @endif
-    </div>
+    </x-approval-stage-card>
 
-</div>
+    @include('admin.evidences.partials.review-navigation', [
+        'previous' => [route('admin.evidences.review.finishing', $project->getKey()), 'Finishing'],
+    ])
+@endsection
 
+@section('review-scripts')
 <script>
 // Revisi (permintaan user): review (preview) & hapus PILIHAN file (belum
 // ter-upload) sebelum submit, sekarang mendukung BANYAK file sekaligus per
@@ -248,7 +249,7 @@ function golivePreviewFiles(key, input) {
 
     files.forEach(function (file, idx) {
         var row = document.createElement('div');
-        row.className = 'flex items-center gap-2 bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 rounded-xl px-3 py-2';
+        row.className = 'flex items-center gap-2 bg-blue-50 dark:bg-blue-950/40 border border-blue-100 dark:border-blue-900 rounded-lg px-3 py-2';
 
         var nameEl = document.createElement('span');
         nameEl.className = 'text-xs font-bold text-blue-700 dark:text-blue-300 truncate flex-1';

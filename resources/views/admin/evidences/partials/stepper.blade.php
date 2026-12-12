@@ -1,3 +1,6 @@
+@if(auth()->user()?->role === 'waspang_tif')
+    @include('admin.evidences.go-deploy.stepper')
+@else
 @php
     // Section AP: ditambahkan step "Persiapan" (baru) di depan supaya
     // stepper Approval Konstruksi selaras dgn stepper Waspang terbaru
@@ -50,15 +53,16 @@
     $step6Done = (bool) ($project->lop?->goliveSubmission?->isSubmitted());
     $step7Done = (bool) ($project->lop?->is_golive) || ($seq !== null && $seq >= 11);
 
-    // Helper kelas Tailwind: 2 warna murni (emerald/amber) + ring saat
-    // sedang dibuka ($isCurrent).
-    $stepCircleClass = function (bool $done, bool $isCurrent) {
-        $base = $done ? 'bg-emerald-500 text-white' : 'bg-amber-400 text-white';
-        $ring = $isCurrent ? ($done ? 'ring-4 ring-emerald-100 dark:ring-emerald-900/30' : 'ring-4 ring-amber-100 dark:ring-amber-900/30') : '';
-
-        return trim($base.' '.$ring);
-    };
-    $stepLabelClass = fn (bool $done) => $done ? 'text-emerald-600 dark:text-emerald-500' : 'text-amber-500';
+    $projectId = $project->id_project;
+    $steps = [
+        ['Persiapan', route('admin.evidences.review.persiapan', $projectId), $step1Done, $isStep1],
+        ['Persiapan Instalasi', route('admin.evidences.review.project', $projectId), $step2Done, $isStep2],
+        ['Instalasi', route('admin.evidences.review.instalasi', $projectId), $step3Done, $isStep3],
+        ['Ukur', route('admin.evidences.review.pengukuran', $projectId), $step4Done, $isStep4],
+        ['Finish', route('admin.evidences.review.finishing', $projectId), $step5Done, $isStep5],
+        ['FI-OGP', route('admin.evidences.review.golive', $projectId), $step6Done, $isStep6],
+        ['Golive', route('admin.evidences.review.golive', $projectId), $step7Done, false],
+    ];
 @endphp
 
 <div class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 p-5 shadow-sm">
@@ -80,76 +84,6 @@
         </a>
     </div>
 
-    {{-- STEPPER PROGRESS (7 tahap: Persiapan/Persiapan Instalasi/Instalasi/Pengukuran/Finishing/FI-OGP Golive/Golive) --}}
-    <div class="mt-6 flex items-center justify-between px-1 overflow-x-auto">
-
-        {{-- STEP 1: PERSIAPAN --}}
-        <a href="{{ route('admin.evidences.review.persiapan', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step1Done, $isStep1) }}">
-                {{ $step1Done ? '✓' : '1' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step1Done) }}">Persiapan</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 2: PERSIAPAN INSTALASI --}}
-        <a href="{{ route('admin.evidences.review.project', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step2Done, $isStep2) }}">
-                {{ $step2Done ? '✓' : '2' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step2Done) }}">Persiapan Instalasi</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 3: INSTALASI --}}
-        <a href="{{ route('admin.evidences.review.instalasi', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step3Done, $isStep3) }}">
-                {{ $step3Done ? '✓' : '3' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step3Done) }}">Instalasi</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 4: PENGUKURAN --}}
-        <a href="{{ route('admin.evidences.review.pengukuran', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step4Done, $isStep4) }}">
-                {{ $step4Done ? '✓' : '4' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step4Done) }}">Ukur</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 5: FINISHING --}}
-        <a href="{{ route('admin.evidences.review.finishing', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step5Done, $isStep5) }}">
-                {{ $step5Done ? '✓' : '5' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step5Done) }}">Finish</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 6: FI-OGP GOLIVE (upload dokumen Admin) --}}
-        <a href="{{ route('admin.evidences.review.golive', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step6Done, $isStep6) }}">
-                {{ $step6Done ? '✓' : '6' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step6Done) }}">FI-OGP</p>
-        </a>
-
-        <div class="flex-1 h-0.5 bg-gray-200 dark:bg-gray-800 mx-1 rounded-full min-w-[12px]"></div>
-
-        {{-- STEP 7: GOLIVE (verifikasi SDI, capture UIM) --}}
-        <a href="{{ route('admin.evidences.review.golive', $project->id_project) }}" class="flex flex-col items-center w-14 sm:w-16 group transition-all shrink-0">
-            <div class="w-9 h-9 rounded-full flex items-center justify-center text-sm font-black shadow-sm transition-all {{ $stepCircleClass($step7Done, false) }}">
-                {{ $step7Done ? '✓' : '7' }}
-            </div>
-            <p class="mt-2 text-[10px] font-bold uppercase tracking-wider text-center {{ $stepLabelClass($step7Done) }}">Golive</p>
-        </a>
-
-    </div>
+    @include('admin.evidences.partials.step-links', ['stepperLabel' => 'Tahapan Approval Konstruksi'])
 </div>
+@endif

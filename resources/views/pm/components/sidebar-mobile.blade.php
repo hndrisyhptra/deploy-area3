@@ -1,19 +1,9 @@
 <div class="flex flex-col w-64 bg-white dark:bg-gray-900 border-r border-gray-200 dark:border-gray-800 min-h-screen shadow-xl">
 
     <div class="h-16 px-5 flex items-center border-b border-gray-200 dark:border-gray-800 justify-between">
-        <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-md shadow-indigo-200 dark:shadow-none">
-                D
-            </div>
-            <div>
-                <h1 class="text-base font-bold text-gray-900 dark:text-white">
-                    Dompis Cons
-                </h1>
-                <p class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    Project Manager
-                </p>
-            </div>
-        </div>
+        <x-sidebar-brand>
+            Project Manager
+        </x-sidebar-brand>
         <button @click="sidebarOpen = false" class="text-gray-500 hover:text-gray-700 dark:hover:text-gray-300 lg:hidden focus:outline-none">
             <svg xmlns="http://www.w3.org/2000/svg" width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                 <line x1="18" y1="6" x2="6" y2="18"></line>

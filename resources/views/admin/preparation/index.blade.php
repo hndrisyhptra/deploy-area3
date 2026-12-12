@@ -90,6 +90,8 @@
                                 @include('admin.preparation.row-actions', [
                                     'menuId' => 'preparation-menu-'.$preparation->lop_id,
                                     'detailUrl' => route('pt3.preparation.show', $preparation->lop_id),
+                                    'evidenceReviewUrl' => $preparation->review_status === 'assigned'
+                                        ? route('admin.evidences.review.project', $preparation->project_id) : null,
                                     'kmlUrl' => $preparation->lop->project?->kml_file
                                         ? route('pt3.preparation.view-kml', $preparation->lop_id) : null,
                                     'verifyUrl' => $verificationStage && $preparation->review_status === 'pending'

@@ -108,7 +108,8 @@
             </div>
 
             {{-- PROGRESS BAR ENGINE --}}
-            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden">
+            <div class="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden" role="progressbar"
+                 aria-label="Persentase LOP selesai" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progressPercent }}">
                 {{-- Menggunakan bg-[#1565D8] untuk warna indigo murni yang solid --}}
                 <div class="h-full bg-[#1565D8] rounded-full transition-all duration-500" style="width: {{ $progressPercent }}%"></div>
             </div>

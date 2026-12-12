@@ -5,18 +5,7 @@
 
     @php
         $evidences = $project->evidences ?? collect();
-        $boqItems = $project->boqItems ?? collect();
-        $boqTotal = $boqItems->count();
-
-        $boqUploaded = $boqItems->filter(function ($boq) use ($evidences) {
-            return $evidences
-                ->where('stage', 'instalasi')
-                ->where('evidence_type', 'progress_boq')
-                ->where('boq_item_id', $boq->id_boq)
-                ->count() > 0;
-        })->count();
-
-        $instalasiUploadedComplete = $boqTotal > 0 && $boqUploaded == $boqTotal;
+        $instalasiUploadedComplete = $instalasiComplete;
         $referenceLabel = ($materialSourceType ?? 'plan') === 'survey_round'
             ? 'Volume BOQ Survey Tahap '.($materialSourceRound?->round_number ?? '-')
             : 'Volume BOQ Plan';
@@ -53,7 +42,7 @@
     <div class="px-4 mt-6">
         <div class="flex items-center justify-between mb-1.5 gap-2">
             <div>
-                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Step 3 Instalasi</h2>
+                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Step {{ $project->getRelation('pt3Preparation') ? 2 : 3 }} Instalasi</h2>
                 <p class="text-[11px] text-slate-500">Tap item untuk melihat foto/riwayat & upload</p>
             </div>
             @if($instalasiUploadedComplete ?? false)
@@ -248,7 +237,7 @@
     <div class="px-4 mt-6">
         @if($instalasiUploadedComplete ?? false)
             <a href="{{ route('waspang.projects.pengukuran', $project->id_project) }}" class="h-11 w-full rounded-xl bg-[#1565D8] text-white inline-flex items-center justify-center text-sm font-bold shadow-sm hover:bg-[#0F4FAF] transition">
-                Next Step 4 - Pengukuran <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
+                Next Step {{ $project->getRelation('pt3Preparation') ? 3 : 4 }} - Pengukuran <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
             </a>
         @else
             <button disabled class="h-11 w-full rounded-xl bg-slate-200 text-slate-400 inline-flex items-center justify-center text-sm font-bold cursor-not-allowed">

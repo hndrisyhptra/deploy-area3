@@ -38,38 +38,14 @@
         @forelse($projects as $project)
             @php
                 $evidences = $project->evidences ?? collect();
-                $boqItems = $project->boqItems ?? collect();
-
-                // 1. PERSIAPAN DONE
-                $persiapanDone = $evidences->where('stage', 'persiapan')->where('evidence_type', 'barang_tiba')->where('status', 'approved')->count() > 0
-                    && $evidences->where('stage', 'persiapan')->where('evidence_type', 'perizinan')->where('status', 'approved')->count() > 0;
-
-                // 2. INSTALASI DONE
-                $materialBoqItems = $boqItems->filter(function ($boq) {
-                    return str_starts_with($boq->designator, 'M-') || optional($boq->designatorData)->type === 'material';
-                });
-                $boqTotal = $materialBoqItems->count();
-                $boqDone = $materialBoqItems->filter(function ($boq) use ($evidences) {
-                    return $evidences->where('stage', 'instalasi')->where('evidence_type', 'progress_boq')->where('boq_item_id', $boq->id_boq)->where('status', 'approved')->count() > 0;
-                })->count();
-                $instalasiDone = $boqTotal > 0 && $boqDone == $boqTotal;
-
-                // 3. PENGUKURAN (Opsional & Fleksibel)
-                $hasOtdr = $evidences->where('stage', 'pengukuran')->where('evidence_type', 'otdr')->count() > 0;
-                $hasOpm = $evidences->where('stage', 'pengukuran')->where('evidence_type', 'opm')->count() > 0;
-                $hasDalam = $evidences->where('stage', 'pengukuran')->where('evidence_type', 'kedalaman')->count() > 0;
-
-                $pengukuranApproved = $evidences->where('stage', 'pengukuran')->where('status', 'approved')->count() == $evidences->where('stage', 'pengukuran')->count();
-                $pengukuranDone = ($hasOtdr || $hasOpm || $hasDalam) ? $pengukuranApproved : true;
-
-                // 4. FINISHING DONE
-                $finishingDone = $evidences->where('stage', 'finishing')->where('status', 'approved')->count() > 0;
-
-                // ATURAN SINKRONISASI KELULUSAN 100% (Sama dengan Dashboard & Inbox)
-                $allStepDone = ($persiapanDone && $instalasiDone && $finishingDone);
-                $progress = $allStepDone ? 100 : 0; // Karena halaman ini khusus LOP Finish, idealnya selalu 100%
-
-                $lastUpdate = optional($evidences->sortByDesc('updated_at')->first())->updated_at ?? $project->updated_at;
+                $mitraProgress = $progressByProject->get($project->getKey());
+                $progress = $mitraProgress['percent'] ?? 100;
+                $measurements = $evidences->where('stage', 'pengukuran');
+                $pengukuranDone = $mitraProgress
+                    ? $mitraProgress['states']['pengukuran'] === 'approved'
+                    : ($measurements->whereIn('evidence_type', ['otdr', 'opm', 'kedalaman'])->isEmpty()
+                        || $measurements->every(fn ($file) => $file->status === 'approved'));
+                $lastUpdate = $evidences->max('updated_at') ?? $project->updated_at;
             @endphp
 
             <div class="bg-white border border-slate-100 border-l-[4px] border-l-emerald-600 rounded-3xl p-4 shadow-xs">
@@ -92,7 +68,7 @@
                 {{-- STEPPER STATUS BADGES --}}
                 <div class="flex flex-wrap gap-1 mt-3.5 text-[9px] font-extrabold">
                     <span class="px-2 py-0.5 rounded-md border bg-red-50 border-red-200 text-red-600">
-                        ✓ Persiapan
+                        ✓ {{ $mitraProgress ? 'Persiapan Instalasi' : 'Persiapan' }}
                     </span>
 
                     <span class="px-2 py-0.5 rounded-md border bg-blue-50 border-blue-200 text-[#1565D8]">
@@ -109,14 +85,15 @@
                 </div>
 
                 {{-- PROGRESS BAR SOLID INDIGO --}}
-                <div class="mt-4 h-1.5 bg-slate-100 rounded-full overflow-hidden">
-                    <div class="h-full bg-[#1565D8] rounded-full transition-all duration-300" style="width: 100%"></div>
+                <div class="mt-4 h-1.5 bg-slate-100 rounded-full overflow-hidden" role="progressbar"
+                     aria-label="Progres pekerjaan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progress }}">
+                    <div class="h-full bg-[#1565D8] rounded-full transition-all duration-300" style="width: {{ $progress }}%"></div>
                 </div>
 
                 <div class="flex items-center justify-between mt-3 pt-2.5 border-t border-slate-50">
                     <div>
                         <p class="text-[10px] text-slate-400 font-medium">Total Progress</p>
-                        <p class="text-sm font-black text-[#1565D8]">100%</p>
+                        <p class="text-sm font-black text-[#1565D8]">{{ $progress }}%</p>
                     </div>
 
                     <div class="text-right">

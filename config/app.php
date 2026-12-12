@@ -13,7 +13,8 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'Laravel'),
+    'name' => env('APP_NAME', 'IMPACT'),
+    'full_name' => 'InfraNexia Management Project Administration Control and Tracking',
 
     /*
     |--------------------------------------------------------------------------

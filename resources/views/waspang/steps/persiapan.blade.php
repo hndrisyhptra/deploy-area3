@@ -3,7 +3,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Persiapan</title>
+    <title>Persiapan - {{ config('app.name') }}</title>
+    <x-app-favicon />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 

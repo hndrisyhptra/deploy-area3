@@ -8,9 +8,9 @@
     <meta name="theme-color" content="#0f172a">
     <meta name="csrf-token" content="{{ csrf_token() }}">
 
-    <title>@yield('title', 'Survey Lapangan') - DOMPIS Cons</title>
+    <title>@yield('title', 'Survey Lapangan') - {{ config('app.name') }}</title>
 
-    <link rel="icon" type="image/png" href="{{ asset('images/logo-dompis-cons.png') }}">
+    <x-app-favicon />
 
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">

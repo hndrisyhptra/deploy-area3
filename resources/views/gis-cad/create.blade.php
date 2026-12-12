@@ -62,7 +62,7 @@
                 </div>
                 <p class="text-sm font-black text-slate-900">Gunakan Data Survey Existing</p>
             </div>
-            <p class="text-[11px] text-slate-500 mb-3">Titik &amp; rute yang sudah ditagging lewat Survey Lapangan Dompis Cons.</p>
+            <p class="text-[11px] text-slate-500 mb-3">Titik dan rute yang sudah ditandai lewat Survey Lapangan {{ config('app.name') }}.</p>
 
             <div class="space-y-2">
                 @forelse($surveys as $survey)

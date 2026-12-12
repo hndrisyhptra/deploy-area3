@@ -3,54 +3,31 @@
 <div class="min-h-screen flex bg-white">
 
     {{-- LEFT IMAGE --}}
-    <div class="hidden lg:block lg:w-2/3 relative overflow-hidden">
+    <div class="relative hidden flex-1 overflow-hidden lg:block">
 
         <img
             src="{{ asset('images/login-bg.webp') }}"
             class="absolute inset-0 w-full h-full object-cover"
-            alt="Login Background">
+            alt="">
 
         {{-- Overlay --}}
         <div class="absolute inset-0 bg-gradient-to-r from-black/40 via-black/15 to-transparent"></div>
 
         {{-- Optional Text --}}
-        <div class="absolute bottom-12 left-12 text-white max-w-xl">
-
-            <h2 class="text-5xl font-black leading-tight">
-                DOMPIS CONS
-            </h2>
-
-            <p class="mt-4 text-xl text-gray-100 leading-relaxed">
-                Digital Monitoring Project Information System Construction
-                <br>
-                Telkom Akses Area 3
-            </p>
-
-        </div>
 
     </div>
 
 
     {{-- RIGHT LOGIN --}}
-   <div class="w-full lg:w-[35%] bg-white flex items-center justify-center">
+   <main class="flex w-full items-center justify-center bg-white px-6 py-10 sm:px-10 lg:w-[42%] lg:shrink-0 xl:w-[36%]">
 
-    <div class="w-full max-w-md px-10">
+    <div class="w-full max-w-md">
 
         {{-- Logo --}}
-        <div class="mb-12">
-
-            <img
-                src="{{ asset('images/logo-dompis-cons.png') }}"
-                class="w-20 h-20 rounded-2xl shadow-md">
-
-            <h1 class="mt-6 text-4xl font-black text-gray-900">
-                DOMPIS CONS
-            </h1>
-
-            <p class="mt-2 text-gray-500">
-                Digital Operation Monitoring Project Information System
-            </p>
-
+        <div class="mb-8 sm:mb-10">
+            <h1 class="sr-only">{{ config('app.name') }}</h1>
+            <x-application-logo alt="" class="h-auto w-full max-w-80" />
+            <p class="mt-3 max-w-sm text-sm font-medium leading-relaxed text-gray-600 sm:text-base">{{ config('app.full_name') }}</p>
         </div>
 
         <x-auth-session-status
@@ -66,7 +43,7 @@
             {{-- Username --}}
             <div>
 
-                <label
+                <label for="username"
                     class="block text-sm font-semibold text-gray-700 mb-2">
 
                     Username
@@ -104,7 +81,7 @@
             {{-- Password --}}
             <div>
 
-                <label
+                <label for="password"
                     class="block text-sm font-semibold text-gray-700 mb-2">
 
                     Password
@@ -190,12 +167,12 @@
         </form>
 
         <div class="mt-12 text-sm text-gray-400">
-            © {{ date('Y') }} DOMPIS CONS
+            © {{ date('Y') }} {{ config('app.name') }}
         </div>
 
     </div>
 
-</div>
+</main>
 </div>
 
 

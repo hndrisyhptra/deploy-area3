@@ -9,6 +9,7 @@
 --}}
 @php
     $photosRejectedCount = $photos->where('status', 'rejected')->count();
+    $readOnly = $readOnly ?? false;
 @endphp
 
 @if($photosRejectedCount > 0)
@@ -16,7 +17,7 @@
         <i class="fa-solid fa-circle-exclamation mt-0.5"></i>
         <div>
             <p class="font-bold mb-0.5">Terdapat Eviden Ditolak</p>
-            <p>Silakan ketuk (tap) pada foto yang bergaris merah di bawah untuk mengunggah ulang sesuai catatan Admin.</p>
+            <p>{{ $readOnly ? 'Lihat catatan reviewer dan unggah ulang melalui aplikasi Mitra.' : 'Silakan ketuk (tap) pada foto yang bergaris merah di bawah untuk mengunggah ulang sesuai catatan Admin.' }}</p>
         </div>
     </div>
 @endif
@@ -54,6 +55,7 @@
                             </div>
                         @endif
 
+                        @unless($readOnly)
                         <form method="POST" action="{{ route('waspang.evidence.replace', $photo->id_evidence) }}" enctype="multipart/form-data"
                               class="absolute inset-0 z-20 flex items-center justify-center bg-black/60 opacity-0 hover:opacity-100 transition-opacity duration-200">
                             @csrf
@@ -63,10 +65,11 @@
                                 <input type="file" name="file" class="hidden" onchange="handleReplaceFileChange(this)" accept="image/*,.sor,application/pdf">
                             </label>
                         </form>
+                        @endunless
                     @endif
                 </div>
 
-                @if($photo->status != 'approved')
+                @if(! $readOnly && $photo->status != 'approved')
                     <form method="POST" action="{{ route('waspang.evidence.delete', $photo->id_evidence) }}" class="absolute -top-1.5 -right-1.5 z-50" onsubmit="return confirm('Hapus eviden ini?')">
                         @csrf @method('DELETE')
                         <button type="submit" title="Hapus foto" class="w-7 h-7 rounded-full bg-red-600 hover:bg-red-700 text-white flex items-center justify-center text-sm font-black shadow-lg border-2 border-white transition active:scale-90">×</button>

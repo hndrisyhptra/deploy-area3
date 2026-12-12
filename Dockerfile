@@ -1,4 +1,4 @@
-# Image produksi Dompis Cons (Laravel 12 + Apache mod_php + Python GIS worker).
+# Image produksi IMPACT (Laravel 12 + Apache mod_php + Python GIS worker).
 # Dipakai oleh 3 service di docker-compose.yml: app (web), queue, scheduler.
 
 ########################################

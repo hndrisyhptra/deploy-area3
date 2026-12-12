@@ -26,10 +26,10 @@
         : 'Volume BOQ Plan';
     $finishingBoqItems = $materialBoqItems;
 
-    $totalEvidence = $evidences->count();
-    $approvedEvidence = $evidences->where('status', 'approved')->count();
-    $pendingEvidence = $evidences->where('status', 'pending')->count();
-    $rejectedEvidence = $evidences->where('status', 'rejected')->count();
+    $finishingEvidences = $evidences->where('stage', 'finishing');
+    $approvedEvidence = $finishingEvidences->where('status', 'approved')->count();
+    $pendingEvidence = $finishingEvidences->where('status', 'pending')->count();
+    $rejectedEvidence = $finishingEvidences->where('status', 'rejected')->count();
 
     // Section AK: SEBELUMNYA $readyForUt dihitung dari SELURUH eviden
     // project ($project->evidences, lintas SEMUA stage: persiapan/
@@ -48,7 +48,7 @@
     // yg BENAR-BENAR wajib finishing evidence saat ini (bukan hitungan
     // mentah lintas stage), sekaligus mensyaratkan tahap2 sebelumnya
     // (persiapan/instalasi/pengukuran) sudah selesai juga.
-    $readyForUt = $project->progressSummary()['finishingDone'] ?? false;
+    $readyForUt = $mitraProgress['complete'] ?? $project->progressSummary()['finishingDone'];
 @endphp
 
 {{-- HEADER --}}
@@ -136,7 +136,7 @@
 <div class="px-4 mt-5">
     <div class="flex items-center justify-between gap-2">
         <div>
-            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Step 5 Finishing</h2>
+            <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Step {{ $project->getRelation('pt3Preparation') ? 4 : 5 }} Finishing</h2>
             <p class="text-[11px] text-slate-500">Tap item untuk Upload Eviden Final</p>
         </div>
         @if(($materialSourceType ?? 'plan') === 'survey_round')

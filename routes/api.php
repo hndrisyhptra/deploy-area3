@@ -6,7 +6,7 @@ use Illuminate\Support\Facades\Route;
 /*
 |--------------------------------------------------------------------------
 | WEBHOOK API -- diambil (pull) oleh tim eksternal untuk diintegrasikan ke
-| Bot Telegram mereka sendiri. Dompis Cons hanya menyediakan data event,
+| Bot Telegram mereka sendiri. IMPACT menyediakan data event,
 | tidak mengirim pesan Telegram apa pun. Diamankan lewat token statis
 | (lihat VerifyWebhookApiToken, config/services.php: telegram.webhook_api_token).
 |--------------------------------------------------------------------------

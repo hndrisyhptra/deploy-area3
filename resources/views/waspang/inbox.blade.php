@@ -3,14 +3,7 @@
 @section('content')
 {{--
     Revisi (permintaan user):
-    1. Persentase progress disamakan dgn Project::progressSummary() (posisi
-       sequence 11-tahap yang SUDAH BENAR utk flow baru) -- SEBELUMNYA
-       halaman ini pakai kalkulasi sendiri (persiapanDone/instalasiDone/dst
-       dari eviden mentah) yang TIDAK punya fallback sequence-aware,
-       sehingga LOP flow baru (yang sudah tidak lagi menulis eviden
-       stage='persiapan') bisa macet keliatan 0%/33% padahal sebenarnya
-       sudah lebih jauh. Lihat catatan lengkap di
-       Project::progressSummary() & isProjectReadyUt().
+    1. Persentase PT3 Go Deploy mengikuti tahap kerja Mitra yang disetujui.
     2. Badge stepper "○ Persiapan / ○ Instalasi / ○ Pengukuran / ○
        Finishing" DIHAPUS (permintaan user).
     3. Badge status pojok kanan atas SEKARANG pakai label status_progress
@@ -101,16 +94,11 @@
     <div class="px-4 mt-4 space-y-4">
         @forelse($projects as $project)
             @php
-                // Revisi (permintaan user): persentase & status stage SEKARANG
-                // pakai Project::progressSummary() -- 1 sumber kebenaran yang
-                // sudah sequence-aware (benar utk LOP flow baru), dipakai jg
-                // oleh Dashboard/Timeline/dsb. Kalkulasi lama (persiapanDone/
-                // instalasiDone/dst dari eviden mentah tanpa fallback
-                // sequence) DIHAPUS dari sini.
                 $evidences = $project->evidences ?? collect();
-                $summary = $project->progressSummary();
-                $progress = $summary['progress'];
-                $allDone = $summary['finishingDone'];
+                $mitraProgress = $progressByProject->get($project->getKey());
+                $summary = $mitraProgress ? [] : $project->progressSummary();
+                $allDone = $mitraProgress['complete'] ?? $summary['finishingDone'];
+                $progress = $mitraProgress['percent'] ?? ($allDone ? 100 : $summary['progress']);
 
                 // Status pojok kanan atas: label status_progress LOP YANG
                 // SEBENARNYA (termasuk Hold/Drop apa adanya, BUKAN "Selesai"/
@@ -121,7 +109,7 @@
                 $statusLabel = $rawStage?->label ?? 'Persiapan';
                 $statusColors = \App\Models\Project::stageColorClasses($rawStage?->color);
 
-                $lastUpdate = optional($evidences->sortByDesc('updated_at')->first())->updated_at ?? $project->updated_at;
+                $lastUpdate = $evidences->max('updated_at') ?? $project->updated_at;
 
                 $kendalaIssue = $project->issues->where('status', 'kendala')->sortByDesc('created_at')->first();
             @endphp
@@ -144,7 +132,8 @@
                 </div>
 
                 {{-- PROGRESS BAR --}}
-                <div class="mt-4 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden">
+                <div class="mt-4 h-1.5 bg-slate-100 dark:bg-slate-800 rounded-full overflow-hidden" role="progressbar"
+                     aria-label="Progres pekerjaan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progress }}">
                     <div class="h-full {{ $statusColors['progress'] }} rounded-full transition-all duration-300" style="width: {{ $progress }}%"></div>
                 </div>
 

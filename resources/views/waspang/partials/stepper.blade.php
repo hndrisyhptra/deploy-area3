@@ -15,39 +15,18 @@
     //   5. Finishing            -> sequence 9
     //   6. Selesai              -> sequence 10-11 (FI-OGP Golive/Golive) -- belum ada
     //      halaman waspang sendiri, jadi cuma indikator status (tidak bisa diklik).
-    $summary = $project->progressSummary();
+    $usesGoDeploy = (bool) $project->getRelation('pt3Preparation');
+    $summary = $usesGoDeploy ? $project->listProgressSummary() : $project->progressSummary();
     $seq = $summary['effectiveStageSequence'];
+    $evidences = $project->evidences ?? collect();
 
-    $rejectedByStage = fn (string $stage) => ($project->evidences ?? collect())
-        ->where('stage', $stage)->where('status', 'rejected')->isNotEmpty();
-
-    $step1Rejected = $rejectedByStage('persiapan') && ($seq === null || $seq <= 5);
-    $step2Rejected = $rejectedByStage('persiapan') && ($seq === null || $seq === 6);
-    $step3Rejected = $rejectedByStage('instalasi');
-    $step4Rejected = $rejectedByStage('pengukuran');
-    $step5Rejected = $rejectedByStage('finishing');
-
-    // "Selesai" (checkmark hijau) & "terbuka" (boleh diklik) murni dari
-    // posisi sequence -- fallback ke boolean lama HANYA kalau LOP/kode
-    // stage tak dikenal (edge-case, lihat Project::progressSummary()).
+    // Tahapan yang dapat dibuka mengikuti posisi LOP. Status review ditetapkan
+    // terpisah setelah daftar tahap dibentuk.
     $step1Done = $seq !== null ? $seq > 5 : false;
     $step2Done = $seq !== null ? $seq > 6 : ($summary['persiapanDone'] ?? false);
     $step3Done = $seq !== null ? $seq > 7 : ($summary['instalasiDone'] ?? false);
     $step4Done = $seq !== null ? $seq > 8 : ($summary['pengukuranDone'] ?? false);
     $step5Done = $seq !== null ? $seq > 9 : ($summary['finishingDone'] ?? false);
-
-    // Section AD (revisi): checklist stepper 2 warna. HIJAU ($stepNDone di
-    // atas) tetap murni posisi sequence/approval admin -- TIDAK diubah,
-    // supaya status_progress LOP & gate lanjut-step tetap seperti sekarang.
-    // KUNING ($stepNUploaded) = Waspang sudah selesai upload SEMUA foto
-    // wajib tahap itu (status eviden apapun -- pending atau approved),
-    // indikator visual "progres upload saya" independen dari approval.
-    $uploadFlags = $project->stepUploadFlags();
-    $step1Uploaded = ! $step1Done && ($uploadFlags['persiapanUploaded'] ?? false);
-    $step2Uploaded = ! $step2Done && ($uploadFlags['persiapanInstalasiUploaded'] ?? false);
-    $step3Uploaded = ! $step3Done && ($uploadFlags['instalasiUploaded'] ?? false);
-    $step4Uploaded = ! $step4Done && ($uploadFlags['pengukuranUploaded'] ?? false);
-    $step5Uploaded = ! $step5Done && ($uploadFlags['finishingUploaded'] ?? false);
 
     $route = Route::currentRouteName();
     // FIX (Stage 4d): 'waspang.projects.show' cuma dipakai utk redirect ke
@@ -110,9 +89,7 @@
             'href' => route('waspang.projects.show', $project->id_project),
             'open' => true,
             'done' => $step1Done,
-            'uploaded' => $step1Uploaded,
             'active' => $isStep1,
-            'rejected' => $step1Rejected,
         ],
         [
             'number' => 2,
@@ -120,9 +97,7 @@
             'href' => route('waspang.projects.persiapan-instalasi', $project->id_project),
             'open' => $step2Open,
             'done' => $step2Done,
-            'uploaded' => $step2Uploaded,
             'active' => $isStep2,
-            'rejected' => $step2Rejected,
         ],
         [
             'number' => 3,
@@ -130,9 +105,7 @@
             'href' => route('waspang.projects.instalasi', $project->id_project),
             'open' => $step3Open,
             'done' => $step3Done,
-            'uploaded' => $step3Uploaded,
             'active' => $isStep3,
-            'rejected' => $step3Rejected,
         ],
         [
             'number' => 4,
@@ -140,9 +113,7 @@
             'href' => route('waspang.projects.pengukuran', $project->id_project),
             'open' => $step4Open,
             'done' => $step4Done,
-            'uploaded' => $step4Uploaded,
             'active' => $isStep4,
-            'rejected' => $step4Rejected,
         ],
         [
             'number' => 5,
@@ -150,11 +121,39 @@
             'href' => route('waspang.projects.finishing', $project->id_project),
             'open' => $step5Open,
             'done' => $step5Done,
-            'uploaded' => $step5Uploaded,
             'active' => $isStep5,
-            'rejected' => $step5Rejected,
         ],
     ];
+
+    if ($usesGoDeploy) {
+        $preparationPage = route('waspang.projects.persiapan', $project->id_project);
+        array_shift($segments);
+        $segments[0]['href'] = $preparationPage;
+        $segments[0]['active'] = $isStep1 || $isStep2;
+        $segments[0]['open'] = true;
+        $mitraProgress = $mitraProgress ?? \App\View\Pt3ExecutionReview::mitraProgress($project->lop, $evidences);
+        foreach (\App\View\Pt3ExecutionReview::MITRA_STAGES as $index => $stage) {
+            $state = $mitraProgress['states'][$stage];
+            $segments[$index]['number'] = $index + 1;
+            $segments[$index]['done'] = $state === 'approved';
+            $segments[$index]['uploaded'] = $state === 'pending';
+            $segments[$index]['rejected'] = $state === 'rejected';
+            if ($segments[$index]['active']) {
+                $title = 'Step '.($index + 1).' · '.$segments[$index]['label'];
+            }
+        }
+        if ($isStep3) {
+            $backUrl = $preparationPage;
+        }
+    } else {
+        $unreviewed = $evidences->reject(fn ($file) => $file->status === 'approved')->groupBy('stage');
+        foreach ([['survey', 'perizinan', 'material_delivery'], ['persiapan'], ['instalasi'], ['pengukuran'], ['finishing']] as $index => $stages) {
+            $files = $unreviewed->only($stages)->collapse();
+            $segments[$index]['done'] = $segments[$index]['done'] && $files->isEmpty();
+            $segments[$index]['uploaded'] = $files->isNotEmpty();
+            $segments[$index]['rejected'] = $files->contains('status', 'rejected');
+        }
+    }
 @endphp
 
 <div class="bg-[#1565D8] text-white px-5 pt-6 pb-6 rounded-b-[2rem] shadow-lg shadow-slate-900/10">
@@ -189,61 +188,55 @@
         @endif
     </div>
 
-    {{-- STEPPER UTAMA: 1-6 (Persiapan / Persiapan Instalasi / Instalasi / Pengukuran / Finishing / Selesai) --}}
     <div class="relative mt-5 px-1">
         {{-- garis penghubung --}}
         <div class="absolute top-4 left-4 right-4 h-0.5 bg-white/25 rounded-full"></div>
 
-        <div class="relative grid grid-cols-5 text-center gap-0.5">
+        <nav aria-label="Tahapan pekerjaan Mitra" class="relative grid {{ $usesGoDeploy ? 'grid-cols-4' : 'grid-cols-5' }} text-center gap-0.5">
             @foreach($segments as $seg)
                 @php
-                    // Aturan warna sesuai spesifikasi:
-                    // - Aktif   -> circle biru & text biru, background putih
-                    // - Selesai -> icon check hijau
-                    // - Belum aktif -> abu-abu
-                    // - Ditolak (state tambahan, di luar 3 aturan di atas) -> merah
                     $circleClass = match(true) {
                         $seg['rejected'] => 'bg-white text-red-600 ring-2 ring-red-500',
-                        $seg['active'] => 'bg-white text-[#1565D8] ring-2 ring-[#1565D8]',
                         $seg['done'] => 'bg-white text-emerald-600 ring-2 ring-emerald-500',
-                        // KUNING: sudah upload lengkap, masih menunggu admin approve.
-                        $seg['uploaded'] ?? false => 'bg-white text-amber-500 ring-2 ring-amber-400',
+                        $seg['uploaded'] => 'bg-white text-amber-600 ring-2 ring-amber-400',
+                        $seg['active'] => 'bg-white text-[#1565D8] ring-2 ring-[#1565D8]',
                         default => 'bg-slate-100 text-slate-400',
                     };
                     $labelClass = match(true) {
                         $seg['rejected'] => 'text-red-100',
+                        $seg['uploaded'] => 'text-amber-100',
                         $seg['active'], $seg['done'] => 'text-white',
-                        ($seg['uploaded'] ?? false) => 'text-amber-100',
                         default => 'text-blue-200/70',
                     };
+                    $status = \App\View\Pt3ExecutionReview::stepperStatusLabel(match (true) {
+                        $seg['rejected'] => 'rejected',
+                        $seg['done'] => 'approved',
+                        $seg['uploaded'] => 'pending',
+                        default => 'incomplete',
+                    });
+                    $icon = match (true) {
+                        $seg['rejected'] => 'fa-exclamation',
+                        $seg['done'] => 'fa-check',
+                        $seg['uploaded'] => 'fa-clock',
+                        default => null,
+                    };
+                    $tag = $seg['open'] && $seg['href'] ? 'a' : 'div';
                 @endphp
 
-                @if($seg['open'] && $seg['href'])
-                    <a href="{{ $seg['href'] }}" class="z-10 flex flex-col items-center gap-1 transition active:scale-95">
-                        <div class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black shadow-sm {{ $circleClass }}">
-                            @if($seg['rejected'])
-                                <i class="fa-solid fa-exclamation"></i>
-                            @elseif($seg['done'] || ($seg['uploaded'] ?? false))
-                                <i class="fa-solid fa-check"></i>
-                            @else
-                                {{ $seg['number'] }}
-                            @endif
-                        </div>
-                        <p class="text-[9px] font-bold leading-tight {{ $labelClass }}">{{ $seg['label'] }}</p>
-                    </a>
-                @else
-                    <div class="z-10 flex flex-col items-center gap-1 {{ $seg['open'] ? '' : 'opacity-90' }}">
-                        <div class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black shadow-sm {{ $circleClass }}">
-                            @if($seg['done'] || ($seg['uploaded'] ?? false))
-                                <i class="fa-solid fa-check"></i>
-                            @else
-                                {{ $seg['number'] }}
-                            @endif
-                        </div>
-                        <p class="text-[9px] font-bold leading-tight {{ $labelClass }}">{{ $seg['label'] }}</p>
+                <{{ $tag }} @if($tag === 'a') href="{{ $seg['href'] }}" @endif
+                    @if($seg['active']) aria-current="page" @endif
+                    title="{{ $status }}"
+                    class="z-10 flex flex-col items-center gap-1 {{ $tag === 'a' ? 'transition active:scale-95' : 'opacity-90' }}">
+                    <div aria-hidden="true" class="w-7 h-7 rounded-full flex items-center justify-center text-[11px] font-black shadow-sm {{ $circleClass }}">
+                        @if($icon)
+                            <i class="fa-solid {{ $icon }}"></i>
+                        @else
+                            {{ $seg['number'] }}
+                        @endif
                     </div>
-                @endif
+                    <p class="text-[9px] font-bold leading-tight {{ $labelClass }}">{{ $seg['label'] }}<span class="sr-only">. {{ $status }}</span></p>
+                </{{ $tag }}>
             @endforeach
-        </div>
+        </nav>
     </div>
 </div>

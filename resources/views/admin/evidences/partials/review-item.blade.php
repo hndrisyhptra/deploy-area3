@@ -55,14 +55,15 @@
     {{-- HEADER KATEGORI / DESIGNATOR (JUDUL UTAMA) --}}
     <button type="button"
             @click="open = !open"
-            class="w-full p-5 flex items-center justify-between gap-4 hover:bg-gray-50 dark:hover:bg-gray-800/50 transition">
+            :aria-expanded="open"
+            class="flex w-full items-center justify-between gap-2 p-4 transition hover:bg-gray-50 dark:hover:bg-gray-800/50 sm:gap-4">
 
-        <div class="flex items-center gap-4 min-w-0">
-            <div class="w-10 h-10 rounded-2xl border {{ $statusClass }} flex items-center justify-center text-sm font-black shrink-0 shadow-sm">
+        <div class="flex min-w-0 items-center gap-2 sm:gap-4">
+            <div class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border text-sm font-black shadow-sm {{ $statusClass }}">
                 {{ $iconText }}
             </div>
             <div class="text-left min-w-0">
-                <h3 class="text-base font-black text-gray-900 dark:text-white truncate font-mono tracking-tight">
+                <h3 class="break-words font-mono text-sm font-black tracking-tight text-gray-900 dark:text-white sm:text-base">
                     {{ $title }}
                 </h3>
                 @if(!empty($subtitle_item_name ?? null))
@@ -70,17 +71,21 @@
                         {{ $subtitle_item_name }}
                     </p>
                 @endif
-                <p class="text-xs font-medium text-gray-500 truncate mt-0.5">
-                    Total {{ $total }} Foto · <span class="text-emerald-600 font-bold">{{ $approvedCount }} Approved</span> · <span class="text-amber-600 font-bold">{{ $pendingCount }} Pending</span>
+                <p class="mt-0.5 text-xs font-medium text-gray-500 dark:text-gray-400">
+                    @if($total === 0 && isset($emptySummary))
+                        {{ $emptySummary }}
+                    @else
+                        Total {{ $total }} Foto · <span class="font-bold text-emerald-600 dark:text-emerald-400">{{ $approvedCount }} Approved</span> · <span class="font-bold text-amber-600 dark:text-amber-400">{{ $pendingCount }} Pending</span>
+                    @endif
                 </p>
             </div>
         </div>
 
-        <div class="flex items-center gap-3 shrink-0">
-            <span class="px-3 py-1.5 rounded-xl border text-xs font-black uppercase tracking-wider {{ $statusClass }}">
+        <div class="flex shrink-0 items-center gap-1.5 sm:gap-3">
+            <span class="{{ ($compact ?? false) ? 'sr-only' : '' }} rounded-lg border px-2 py-1 text-[10px] font-bold uppercase tracking-wide {{ $statusClass }}">
                 {{ $statusLabel }}
             </span>
-            <div class="w-8 h-8 rounded-full bg-gray-100 dark:bg-gray-800 flex items-center justify-center text-gray-500 transition-transform duration-300" :class="open ? 'rotate-180' : ''">
+            <div class="flex h-7 w-7 items-center justify-center rounded-full bg-gray-100 text-gray-500 transition-transform duration-300 dark:bg-gray-800 dark:text-gray-400" :class="open ? 'rotate-180' : ''">
                 <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
             </div>
         </div>

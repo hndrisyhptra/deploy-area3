@@ -2,19 +2,9 @@
 
     <!-- Header Aplikasi -->
     <div class="h-16 px-5 flex items-center border-b border-gray-200 dark:border-gray-800">
-        <div class="flex items-center gap-3">
-            <div class="w-10 h-10 rounded-2xl bg-indigo-600 text-white flex items-center justify-center font-bold shadow-md shadow-indigo-200 dark:shadow-none">
-                D
-            </div>
-            <div>
-                <h1 class="text-base font-bold text-gray-900 dark:text-white">
-                    Dompis Cons
-                </h1>
-                <p class="text-xs font-semibold text-indigo-600 dark:text-indigo-400">
-                    Project Manager
-                </p>
-            </div>
-        </div>
+        <x-sidebar-brand>
+            Project Manager
+        </x-sidebar-brand>
     </div>
 
     <!-- Navigasi Menu PM (5 Menu Esensial) -->

@@ -15,10 +15,12 @@ use App\Models\Project;
 use App\Models\ProjectActivityLog;
 use App\Models\ProjectAssignment;
 use App\Models\ProjectStage;
+use App\Models\Pt3Preparation;
 use App\Models\User;
 use App\Services\ProjectActivityService;
 use App\Services\ProjectKml;
 use App\Services\TelegramWebhookEventService;
+use App\View\Pt3ExecutionReview;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -1091,6 +1093,10 @@ class ProjectController extends Controller
      */
     public function reviewPersiapan($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            return redirect()->route('admin.evidences.review.project', $id);
+        }
+
         $project = Project::with([
             'evidences',
         ])->findOrFail($id);
@@ -1151,6 +1157,10 @@ class ProjectController extends Controller
 
     public function reviewProject($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            return $this->goDeployReview($id, 'preparation');
+        }
+
         $project = Project::with([
             'evidences',
             'boqItems',
@@ -1219,6 +1229,10 @@ class ProjectController extends Controller
     // STEP 2 - REVIEW INSTALASI
     public function reviewInstalasi($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            return $this->goDeployReview($id, 'installation');
+        }
+
         $project = Project::with([
             'boqItems.designatorData',
             'boqItems.designatorDataByCode',
@@ -1236,6 +1250,15 @@ class ProjectController extends Controller
     // STEP 4 - REVIEW PENGUKURAN
     public function reviewPengukuran($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            $project = $this->goDeployReviewProject((int) $id);
+            $project->load(['evidences' => fn ($query) => $query->where('stage', 'pengukuran')
+                ->where(fn ($lop) => $lop->where('lop_id', $project->lop->getKey())->orWhereNull('lop_id'))]);
+            $stepperStates = $this->goDeployStepperStates($project);
+
+            return view('admin.evidences.review-pengukuran', compact('project', 'stepperStates'));
+        }
+
         $project = Project::with([
             'evidences',
             'boqItems',
@@ -1249,6 +1272,10 @@ class ProjectController extends Controller
     // STEP 5 - REVIEW FINISHING
     public function reviewFinishing($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            return $this->goDeployReview($id, 'labeling');
+        }
+
         $project = Project::with([
             'boqItems.designatorData',
             'boqItems.designatorDataByCode',
@@ -1267,9 +1294,63 @@ class ProjectController extends Controller
         return view('admin.evidences.review-finishing', compact('materialBoqItems', 'materialSource', 'project'));
     }
 
+    private function goDeployReview(int $id, string $step)
+    {
+        $project = $this->goDeployReviewProject($id);
+        $lop = $project->lop;
+        $stages = match ($step) {
+            'preparation' => ['persiapan', 'persiapan_instalasi', 'material_delivery', 'perizinan'],
+            'installation' => ['instalasi'],
+            'labeling' => ['finishing'],
+        };
+        $evidences = $project->evidences()->whereIn('stage', $stages)
+            ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
+            ->latest('id_evidence')->get();
+        $materialSource = $step !== 'preparation' ? $project->materialProgressItems() : null;
+        $stepperStates = $this->goDeployStepperStates($project);
+
+        return view('admin.evidences.go-deploy.index', compact('project', 'step', 'evidences', 'materialSource', 'stepperStates'));
+    }
+
+    private function goDeployReviewProject(int $id): Project
+    {
+        $preparation = Pt3Preparation::forDistrict(auth()->user())
+            ->where('project_id', $id)->where('review_status', 'assigned')
+            ->firstOrFail();
+        $project = Project::with('assignment.waspang')->findOrFail($id);
+        abort_if($project->lops()->whereKeyNot($preparation->lop_id)->exists(), 409,
+            'Pilih LOP yang tepat untuk membuka review pada project dengan beberapa LOP.');
+        $lop = $project->lops()->findOrFail($preparation->lop_id);
+
+        return $project->setRelation('lop', $lop);
+    }
+
+    private function goDeployStepperStates(Project $project): array
+    {
+        $lop = $project->lop;
+        $evidences = $project->evidences()
+            ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
+            ->whereIn('stage', ['persiapan', 'persiapan_instalasi', 'material_delivery', 'instalasi', 'pengukuran', 'finishing'])
+            ->toBase()->distinct()->get(['stage', 'evidence_type', 'status']);
+
+        return Pt3ExecutionReview::stepperStates(
+            $evidences,
+            $lop->status_progress,
+            $lop->is_golive || $lop->status_progress === 'golive',
+        );
+    }
+
     // STEP 6 - REVIEW / UPLOAD DOKUMEN FI-OGP GOLIVE (Section AF)
     public function reviewGolive($id)
     {
+        if (auth()->user()->role === 'waspang_tif') {
+            $project = $this->goDeployReviewProject((int) $id);
+            $project->lop->load(['goliveSubmission', 'goliveVerification']);
+            $stepperStates = $this->goDeployStepperStates($project);
+
+            return view('admin.evidences.review-golive', compact('project', 'stepperStates'));
+        }
+
         $project = Project::with([
             'lop.goliveSubmission',
             'lop.goliveVerification',

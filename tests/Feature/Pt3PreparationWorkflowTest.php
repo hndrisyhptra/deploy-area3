@@ -166,12 +166,47 @@ class Pt3PreparationWorkflowTest extends TestCase
             'project_id' => $lop->project_id, 'waspang_id' => $mitra->getKey(), 'assigned_by' => $reviewer->getKey(),
         ]);
 
+        $webReview = route('admin.evidences.review.project', $lop->project_id);
+        $this->get(route('pt3.preparation.index'))->assertOk()->assertSee('Review Eviden Go Deploy');
+        $this->get(route('admin.evidences.review.persiapan', $lop->project_id))->assertRedirect($webReview);
+        $this->get($webReview)->assertOk()->assertSee('Eviden Material Delivery')
+            ->assertSee('Eviden MoS (Material on Site)')->assertSee('Menunggu unggahan Mitra')
+            ->assertSee('aria-label="Tahapan Go Deploy"', false)
+            ->assertSee('rounded-full text-sm font-black text-white shadow-sm')
+            ->assertSee('aria-current="page"', false)
+            ->assertDontSee('Eviden Barang / Material Tiba');
+        $this->actingAs($outside)->get($webReview)->assertForbidden();
+
         $this->actingAs($otherMitra)->post($upload)->assertForbidden();
         $this->actingAs($mitra)->from($show)->post($upload, [
             'stage' => 'material_delivery', 'evidence_type' => 'material_delivery',
             'photos' => [UploadedFile::fake()->create('invalid.pdf', 4, 'application/pdf')],
         ])->assertSessionHasErrors('photos.0');
         $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $mitraPreparation = route('waspang.projects.persiapan', $lop->project_id);
+        DB::unprepared(<<<'SQL'
+            CREATE TABLE boq_survey_rounds (id INTEGER PRIMARY KEY, lop_id INTEGER, status TEXT, round_number INTEGER);
+            CREATE TABLE lop_kronologis (id INTEGER PRIMARY KEY, lop_id INTEGER, event_date TEXT);
+            CREATE TABLE kendala_categories (id INTEGER PRIMARY KEY, is_active BOOL, sort_order INTEGER);
+            CREATE TABLE lop_measurement_checks (id INTEGER PRIMARY KEY, lop_id INTEGER);
+            CREATE TABLE lop_golive_submissions (id INTEGER PRIMARY KEY, lop_id INTEGER);
+            CREATE TABLE lop_golive_verifications (id INTEGER PRIMARY KEY, lop_id INTEGER);
+            CREATE TABLE project_issues (id INTEGER PRIMARY KEY, project_id INTEGER);
+            CREATE TABLE evidence_revision_histories (id INTEGER PRIMARY KEY, project_id INTEGER, evidence_id INTEGER,
+                stage TEXT, evidence_type TEXT, created_at TEXT);
+            ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER;
+        SQL);
+        foreach (['instalasi' => 7, 'pengukuran' => 8, 'finishing' => 9, 'fi_ogp_golive' => 10] as $stage => $sequence) {
+            DB::table('project_stages')->insertOrIgnore([
+                'code' => $stage, 'label' => ucfirst($stage), 'sequence' => $sequence,
+            ]);
+        }
+        $this->get(route('waspang.projects.show', $lop->project_id))->assertRedirect($mitraPreparation);
+        $this->get($mitraPreparation)->assertOk()->assertSee('Step 1 · Persiapan Instalasi')
+            ->assertSee('Eviden Material Delivery')->assertSee('Eviden MoS (Material on Site)')
+            ->assertSee('Menunggu unggahan MoS dari aplikasi Mitra.')
+            ->assertDontSee('Step 1 · Persiapan</h1>', false)
+            ->assertDontSee('4. Material Delivery')->assertDontSee('Lanjut Step 2 - Persiapan Instalasi');
         $this->get(route('waspang.projects.persiapan-instalasi', $lop->project_id))->assertForbidden();
         $this->post($upload, [
             'stage' => 'instalasi', 'evidence_type' => 'progress_boq',
@@ -187,9 +222,81 @@ class Pt3PreparationWorkflowTest extends TestCase
         }
         $this->assertSame(1, $lop->stageHistories()->where('stage_code', 'material_delivery')->count());
         $this->assertDatabaseHas('evidences', ['lop_id' => $id, 'stage' => 'material_delivery', 'status' => 'pending']);
+        $this->get($mitraPreparation)->assertOk()->assertDontSee('Selesai Persiapan');
+        $this->actingAs($reviewer)->get($webReview)->assertOk()->assertSee('Total 2 Foto');
         $this->actingAs($admin)->post(route('admin.evidences.approve', 1))->assertForbidden();
         $this->actingAs($mitra)->post(route('waspang.material-delivery.finish', $lop->project_id))->assertRedirect();
         $this->assertSame('persiapan_instalasi', $lop->fresh()->status_progress);
+        $this->get(route('waspang.projects.persiapan-instalasi', $lop->project_id))->assertRedirect($mitraPreparation);
+
+        DB::table('evidences')->insert([
+            'project_id' => $lop->project_id, 'lop_id' => $id, 'uploaded_by' => $mitra->getKey(),
+            'stage' => 'persiapan', 'evidence_type' => 'mos', 'file_path' => 'mos.jpg', 'status' => 'pending',
+        ]);
+        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'instalasi']);
+
+        $this->get($mitraPreparation)->assertOk()
+            ->assertSee('Persiapan Instalasi<span class="sr-only">. Menunggu review</span>', false)
+            ->assertSee('aria-valuenow="0"', false)
+            ->assertSee('fa-solid fa-clock');
+        $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="0"', false);
+        $this->actingAs($reviewer)->get($webReview)->assertOk()
+            ->assertSee('aria-label="Persiapan Instalasi. Menunggu review"', false)
+            ->assertDontSee('aria-label="Persiapan Instalasi. Disetujui"', false);
+        foreach (['pengukuran', 'golive'] as $page) {
+            $this->get(route('admin.evidences.review.'.$page, $lop->project_id))->assertOk()
+                ->assertSee('aria-label="Persiapan Instalasi. Menunggu review"', false);
+        }
+
+        $workEvidence = DB::table('evidences')->where('lop_id', $id);
+        (clone $workEvidence)->where('evidence_type', 'material_delivery')->update(['status' => 'approved']);
+        $this->get($webReview)->assertOk()->assertSee('aria-label="Persiapan Instalasi. Menunggu review"', false);
+        (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'approved']);
+        $this->get($webReview)->assertOk()->assertSee('aria-label="Persiapan Instalasi. Disetujui"', false);
+        $this->actingAs($mitra)->get($mitraPreparation)->assertOk()
+            ->assertSee('Persiapan Instalasi<span class="sr-only">. Disetujui</span>', false)
+            ->assertSee('aria-valuenow="25"', false);
+        $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="25"', false);
+
+        (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'rejected']);
+        $this->get($mitraPreparation)->assertOk()
+            ->assertSee('Persiapan Instalasi<span class="sr-only">. Eviden ditolak</span>', false);
+        $this->actingAs($reviewer)->get($webReview)->assertOk()
+            ->assertSee('aria-label="Persiapan Instalasi. Eviden ditolak"', false);
+
+        DB::unprepared('ALTER TABLE designators ADD COLUMN progress_category TEXT');
+        DB::table('designators')->where('designator', 'M-CABLE')->update(['progress_category' => 'ODP']);
+
+        $this->actingAs($reviewer)->get(route('admin.evidences.review.instalasi', $lop->project_id))
+            ->assertOk()->assertSee('0/30 terunggah')->assertSee('ODP 10')->assertSee('Before')->assertSee('After');
+        $labelingReview = route('admin.evidences.review.finishing', $lop->project_id);
+        $this->get($labelingReview)->assertOk()->assertSee('Menunggu pilihan item pelabelan')->assertDontSee('Tidak Ada Item Pelabelan');
+        view()->share('mobileReview', ['labeling' => ['decision' => 'not_required']]);
+        $this->get($labelingReview)->assertOk()->assertSee('Tidak Ada Item Pelabelan')->assertDontSee('Menunggu pilihan item pelabelan');
+
+        (clone $workEvidence)->where('evidence_type', 'mos')->update(['status' => 'approved']);
+        DB::table('evidences')->insert([
+            'project_id' => $lop->project_id, 'lop_id' => $id, 'stage' => 'instalasi',
+            'boq_item_id' => DB::table('boq_items')->where('lop_id', $id)->value('id_boq'),
+            'evidence_type' => 'progress_boq', 'status' => 'approved',
+        ]);
+        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'finishing']);
+        foreach (['instalasi' => 2, 'pengukuran' => 3, 'finishing' => 4] as $page => $number) {
+            $url = route('waspang.projects.'.$page, $lop->project_id);
+            $this->actingAs($otherMitra)->get($url)->assertForbidden();
+            $this->actingAs($mitra)->get($url)->assertOk()
+                ->assertSee('Step '.$number.' · '.ucfirst($page))
+                ->assertSee('aria-label="Tahapan pekerjaan Mitra"', false);
+        }
+        $this->get($mitraPreparation)->assertOk()->assertSee('aria-valuenow="75"', false);
+        $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="75"', false);
+        $this->get(route('waspang.ready-ut'))->assertOk()->assertDontSee('LOP Kupang');
+        DB::table('lops')->where('id_lop', $id)->update(['status_progress' => 'fi_ogp_golive']);
+        $this->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()
+            ->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
+        $this->get(route('waspang.ready-ut'))->assertOk()->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
+        $this->get(route('waspang.dashboard'))->assertOk()
+            ->assertSee('1 dari 1 LOP Selesai')->assertSee('aria-valuenow="100"', false);
     }
 
     private function uploadBoq(User $admin, string $ihld, int $quantity): void

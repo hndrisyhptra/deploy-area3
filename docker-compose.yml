@@ -1,4 +1,4 @@
-# Dompis Cons — stack produksi (app + queue + scheduler + MariaDB)
+# IMPACT — stack produksi (app + queue + scheduler + MariaDB)
 #
 # Persiapan sekali saja:
 #   1. cp .env.docker.example .env   lalu isi APP_KEY, DB_PASSWORD, dst.

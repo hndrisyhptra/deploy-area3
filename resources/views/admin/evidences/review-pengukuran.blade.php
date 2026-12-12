@@ -1,6 +1,6 @@
-@extends('layouts.admin')
+@extends('admin.evidences.partials.review-layout')
 
-@section('content')
+@section('review-content')
 
 @php
     $requirements = [
@@ -57,45 +57,15 @@
     }
 
     $pengukuranCompleted = $approvedCount >= count($requirements);
+    $isWaspangTif = auth()->user()?->role === 'waspang_tif';
 @endphp
 
-<div class="max-w-4xl mx-auto space-y-4">
-
-    {{-- HEADER --}}
-    <div>
-        <h1 class="text-xl font-bold text-gray-900 dark:text-white">
-            Approval Eviden
-        </h1>
-        <p class="text-sm text-gray-500">
-            Pilih project untuk mulai review step by step
-        </p>
-    </div>
-
-    {{-- HEADER & STEPPER COMPONENT --}}
-    @include('admin.evidences.partials.stepper')
-
-    {{-- Step Title Card --}}
-    <div class="bg-white dark:bg-gray-900 rounded-2xl border border-gray-200 dark:border-gray-800 overflow-hidden shadow-sm">
-        <div class="h-1 bg-red-500"></div>
-
-        <div class="p-4 flex items-center justify-between gap-3">
-            <div>
-                <h2 class="text-base font-bold text-gray-900 dark:text-white">
-                    Step 4 — Pengukuran
-                </h2>
-                <p class="text-xs text-gray-500 mt-1">
-                    Review eviden OTDR, File SOR, OPM, Kedalaman Galian, dan Pengukuran Lainnya
-                </p>
-            </div>
-
-            <span class="px-3 py-1 rounded-full text-xs font-bold
-                {{ $pengukuranCompleted
-                    ? 'bg-green-100 text-green-700'
-                    : 'bg-yellow-100 text-yellow-700' }}">
-                {{ $approvedCount }}/{{ count($requirements) }} Selesai
-            </span>
-        </div>
-    </div>
+    <x-approval-stage-card
+        :heading="'Step '.($isWaspangTif ? 3 : 4).' — Pengukuran'"
+        description="Review eviden OTDR, File SOR, OPM, Kedalaman Galian, dan Pengukuran Lainnya"
+        :status="$approvedCount.'/'.count($requirements).' Selesai'"
+        :complete="$pengukuranCompleted"
+    />
 
     {{-- REVIEW LIST MENGGUNAKAN KOMPONEN REVIEW-ITEM --}}
     <div class="space-y-4">
@@ -120,21 +90,9 @@
         @endforeach
     </div>
 
-    {{-- Footer Navigation --}}
-    <div class="flex items-center justify-between pt-2">
-
-        <a href="{{ route('admin.evidences.review.instalasi', $project->id_project) }}"
-           class="h-10 px-5 rounded-xl border border-gray-300 dark:border-gray-700 bg-white dark:bg-gray-900 text-sm font-bold inline-flex items-center justify-center hover:bg-gray-50 transition">
-            ← Step 3 Instalasi
-        </a>
-
-        <a href="{{ route('admin.evidences.review.finishing', $project->id_project) }}"
-           class="h-10 px-5 rounded-xl bg-gray-900 text-white text-sm font-bold inline-flex items-center justify-center hover:bg-gray-800 transition">
-            Step Berikutnya (Finish) →
-        </a>
-
-    </div>
-
-</div>
+    @include('admin.evidences.partials.review-navigation', [
+        'previous' => [route('admin.evidences.review.instalasi', $project->id_project), 'Instalasi'],
+        'next' => [route('admin.evidences.review.finishing', $project->id_project), 'Finishing'],
+    ])
 
 @endsection

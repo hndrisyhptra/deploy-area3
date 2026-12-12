@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """
-gis_to_dxf.py - Worker untuk fitur "GIS to CAD Generator" Dompis Cons.
+gis_to_dxf.py - Worker untuk fitur "GIS to CAD Generator" IMPACT.
 
 Dipanggil oleh app/Services/Gis/PythonDxfWorkerService.php lewat subprocess.
 Tugasnya CUMA dua:
@@ -307,7 +307,7 @@ def resolve_layer_and_block(point_type: str, custom_layers: dict):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Generate DXF AutoCAD dari dataset GIS survey Dompis Cons.")
+    parser = argparse.ArgumentParser(description="Generate DXF AutoCAD dari dataset GIS survey IMPACT.")
     parser.add_argument("--input", required=True, help="Path file JSON dataset (points/polylines).")
     parser.add_argument("--output", required=True, help="Path tujuan file DXF.")
     parser.add_argument("--template", default="standard_fttx", help="standard_fttx (default) atau custom.")

@@ -18,13 +18,17 @@ use App\Models\Project;
 use App\Models\ProjectActivityLog;
 use App\Models\ProjectAssignment;
 use App\Models\ProjectIssue;
+use App\Models\Pt3Preparation;
 use App\Models\SiteSurvey;
 use App\Models\User;
+use App\Services\DatabaseSchemaInspector;
 use App\Services\ProjectActivityService;
 use App\Services\Pt3PreparationWorkflow;
 use App\Services\SurveyPreparationService;
 use App\Services\TelegramWebhookEventService;
+use App\View\Pt3ExecutionReview;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -37,17 +41,22 @@ class WaspangController extends Controller
     public function dashboard()
     {
         $userId = auth()->user()->id_user;
+        $usesGoDeploy = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
 
         $projects = Project::with([
             'boqItems:id_boq,project_id,designator_id,designator,quantity_plan',
             'boqItems.designatorData:id_designator,type',
             'lop.stage',
-            'evidences' => fn ($query) => $query->where('status', 'approved')
-                ->select(['project_id', 'boq_item_id', 'stage', 'evidence_type', 'status']),
+            'evidences' => fn ($query) => $query
+                ->select(['project_id', 'boq_item_id', 'stage', 'evidence_type', 'status'])
+                ->when($usesGoDeploy, fn ($items) => $items->addSelect('lop_id'),
+                    fn ($items) => $items->where('status', 'approved'))
+                ->distinct(),
         ])
             ->withMax('evidences', 'updated_at')
             ->whereHas('assignments', fn ($query) => $query->where('waspang_id', $userId))
             ->get();
+        $progressByProject = $this->goDeployProgressByProject($projects);
 
         $totalAssigned = $projects->count();
         $statPreparation = 0;
@@ -56,6 +65,21 @@ class WaspangController extends Controller
         $activeProjectsCount = 0;
 
         foreach ($projects as $project) {
+            if ($progress = $progressByProject->get($project->getKey())) {
+                if ($progress['complete']) {
+                    $statFinish++;
+                } else {
+                    $activeProjectsCount++;
+                    if ($progress['states']['persiapan_instalasi'] === 'approved') {
+                        $statInstallation++;
+                    } else {
+                        $statPreparation++;
+                    }
+                }
+
+                continue;
+            }
+
             $approved = $project->evidences->where('status', 'approved');
             $preparationTypes = $approved->where('stage', 'persiapan')->pluck('evidence_type')->flip();
             $hasPreparationEvidence = $preparationTypes->has(['barang_tiba', 'perizinan']);
@@ -138,14 +162,15 @@ class WaspangController extends Controller
                 });
             })
             ->latest('updated_at')
-            ->get()
-            ->filter(function ($project) use ($filter) {
-                $isReadyUt = $this->isProjectReadyUt($project);
+            ->get();
+        $progressByProject = $this->goDeployProgressByProject($projects);
+        $projects = $projects->filter(function ($project) use ($filter, $progressByProject) {
+            $isReadyUt = $progressByProject->get($project->getKey())['complete'] ?? $this->isProjectReadyUt($project);
 
-                return $filter === 'complete' ? $isReadyUt : ! $isReadyUt;
-            });
+            return $filter === 'complete' ? $isReadyUt : ! $isReadyUt;
+        });
 
-        return view('waspang.inbox', compact('projects', 'search', 'filter'));
+        return view('waspang.inbox', compact('projects', 'search', 'filter', 'progressByProject'));
     }
 
     public function readyUt()
@@ -169,12 +194,35 @@ class WaspangController extends Controller
                 });
             })
             ->latest('updated_at')
-            ->get()
-            ->filter(function ($project) {
-                return $this->isProjectReadyUt($project);
-            });
+            ->get();
+        $progressByProject = $this->goDeployProgressByProject($projects);
+        $projects = $projects->filter(fn ($project) => $progressByProject->get($project->getKey())['complete']
+            ?? $this->isProjectReadyUt($project));
 
-        return view('waspang.ready-ut', compact('projects', 'search'));
+        return view('waspang.ready-ut', compact('projects', 'search', 'progressByProject'));
+    }
+
+    private function goDeployProgressByProject(Collection $projects): Collection
+    {
+        if ($projects->isEmpty() || ! app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            return collect();
+        }
+
+        $projectsById = $projects->keyBy('id_project');
+
+        return Pt3Preparation::query()
+            ->whereIn('project_id', $projectsById->keys())
+            ->where('review_status', 'assigned')
+            ->where('mitra_id', auth()->id())
+            ->with('lop')
+            ->get()
+            ->filter(fn (Pt3Preparation $preparation) => $preparation->lop !== null)
+            ->mapWithKeys(fn (Pt3Preparation $preparation) => [
+                $preparation->project_id => Pt3ExecutionReview::mitraProgress(
+                    $preparation->lop,
+                    $projectsById->get($preparation->project_id)->evidences,
+                ),
+            ]);
     }
 
     private function isProjectReadyUt($project): bool
@@ -285,6 +333,23 @@ class WaspangController extends Controller
 
         $evidences = $project->evidences ?? collect();
 
+        if ($project->getRelation('pt3Preparation')) {
+            $preparationEvidences = $evidences->filter(fn (Evidence $evidence) => $evidence->lop_id === null
+                || (int) $evidence->lop_id === (int) $lop->id_lop)->sortByDesc('created_at');
+            $evidenceGroups = (new Pt3ExecutionReview($preparationEvidences))->preparation();
+            $materialDeliveryEvidences = $evidenceGroups['delivery'];
+            $mosEvidences = $evidenceGroups['mos'];
+            $step['material_delivery']['review_state'] = Pt3ExecutionReview::evidenceState(
+                $materialDeliveryEvidences, $materialDeliveryEvidences->isNotEmpty(),
+            );
+            $step['material_delivery']['done'] = $step['material_delivery']['review_state'] === 'approved';
+            $kronologis = $lop->kronologis()->with('creator')->get();
+            $kendalaCategories = KendalaCategory::active()->get();
+
+            return view('waspang.show', compact('project', 'lop', 'summary', 'seq', 'stageCode', 'step',
+                'materialDeliveryEvidences', 'mosEvidences', 'kronologis', 'kendalaCategories'));
+        }
+
         $perizinanEvidences = $evidences->where('stage', 'perizinan')
             ->where('evidence_type', '!=', 'ba_kp')
             ->sortByDesc('created_at')->values();
@@ -293,14 +358,6 @@ class WaspangController extends Controller
             ->sortByDesc('created_at')->values();
         $materialDeliveryEvidences = $evidences->where('stage', 'material_delivery')
             ->sortByDesc('created_at')->values();
-
-        if ($project->getRelation('pt3Preparation')) {
-            $kronologis = $lop->kronologis()->with('creator')->get();
-            $kendalaCategories = KendalaCategory::active()->get();
-
-            return view('waspang.show', compact('project', 'lop', 'summary', 'seq', 'stageCode', 'step',
-                'materialDeliveryEvidences', 'kronologis', 'kendalaCategories'));
-        }
 
         $boqItems = ($project->boqItems ?? collect())
             ->where('lop_id', $lop->id_lop)
@@ -400,6 +457,10 @@ class WaspangController extends Controller
         abort_if($project->getRelation('pt3Preparation') && in_array($lop->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
             403, 'Selesaikan Material Delivery terlebih dahulu.');
         abort_if($seq !== null && $seq < 6, 403, 'Selesaikan Step 1 Persiapan terlebih dahulu.');
+
+        if ($project->getRelation('pt3Preparation')) {
+            return redirect()->route('waspang.projects.persiapan', $project->id_project);
+        }
 
         $evidences = $project->evidences ?? collect();
 
@@ -501,26 +562,13 @@ class WaspangController extends Controller
 
     public function pengukuran($id)
     {
-
-        // Self-heal: kalau semua item Pengukuran sudah lengkap/Tidak Ada
-        // tapi status_progress LOP masih nyangkut di 'pengukuran' (mis. LOP
-        // lama yg item2-nya ditandai N/A SEBELUM gate auto-advance di
-        // toggleMeasurementCheck() ada, atau transisi lain yg sempat
-        // terlewat), majukan DULU di sini sebelum $project utk view
-        // di-fetch -- supaya "Posisi" di header stepper (resources/views/
-        // waspang/partials/stepper.blade.php) tidak pernah nyangkut
-        // permanen walau Waspang sudah benar2 selesai. Pakai instance
-        // TERPISAH (bukan $project di bawah) supaya progressSummary()
-        // cache milik $project yg dipakai view tidak ikut basi kalau
-        // status_progress berubah di tengah request ini.
-        $this->maybeAdvancePengukuranStage(
-            Project::with(['evidences', 'lop.stage'])->findOrFail($id)
-        );
-        $project = Project::with([
-            'evidences',
-            'boqItems',
-            'lop.stage',
-        ])->findOrFail($id);
+        $project = $this->getAssignedProject($id);
+        $currentStage = $project->lop?->status_progress;
+        // Pisahkan cache progress dari instance yang dipakai untuk tampilan.
+        $this->maybeAdvancePengukuranStage(clone $project);
+        if ($currentStage !== $project->lop?->status_progress) {
+            $project->load('lop.stage');
+        }
 
         $revisionHistories = [
             'otdr' => EvidenceRevisionHistory::where('project_id', $project->id_project)
@@ -1873,13 +1921,12 @@ class WaspangController extends Controller
 
     public function finishing($id)
     {
-        $project = Project::with([
-            'evidences',
-            'boqItems',
-            'lop.stage',
-        ])->findOrFail($id);
+        $project = $this->getAssignedProject($id);
+        $mitraProgress = $project->getRelation('pt3Preparation')
+            ? Pt3ExecutionReview::mitraProgress($project->lop, $project->evidences)
+            : null;
 
-        return view('waspang.steps.finishing', compact('project'));
+        return view('waspang.steps.finishing', compact('project', 'mitraProgress'));
     }
 
     public function reviewFinal($id)
@@ -2099,20 +2146,27 @@ class WaspangController extends Controller
     private function getAssignedProject($id)
     {
         $preparation = $this->authorizeMobileAssignment($id);
+        $project = Project::with(['boqItems.designatorData', 'boqItems.designatorDataByCode', 'evidences', 'lop.stage', 'lops.stage'])
+            ->findOrFail($id);
 
-        return Project::with(['boqItems.designatorData', 'boqItems.designatorDataByCode', 'evidences', 'lop.stage', 'lops.stage'])
-            ->findOrFail($id)->setRelation('pt3Preparation', $preparation);
+        if ($preparation) {
+            $lop = $project->lops->find($preparation->lop_id);
+            abort_unless($lop, 404, 'LOP tidak tersedia pada penugasan ini.');
+            $project->setRelation('lop', $lop);
+        }
+
+        return $project->setRelation('pt3Preparation', $preparation);
     }
 
-    private function authorizeMobileAssignment($projectId): ?\App\Models\Pt3Preparation
+    private function authorizeMobileAssignment($projectId): ?Pt3Preparation
     {
         $userId = auth()->id();
         abort_unless(ProjectAssignment::where('project_id', $projectId)->where('waspang_id', $userId)->exists(), 403);
 
-        if (! app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+        if (! app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
             return null;
         }
-        $preparation = \App\Models\Pt3Preparation::where('project_id', $projectId)->first();
+        $preparation = Pt3Preparation::where('project_id', $projectId)->first();
         if ($preparation) {
             abort_unless($preparation->review_status === 'assigned' && (int) $preparation->mitra_id === (int) $userId, 403);
             app(\App\Services\Pt3PreparationWorkflow::class)->assertSingleLopProject($preparation);

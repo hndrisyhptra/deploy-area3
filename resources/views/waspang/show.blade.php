@@ -4,19 +4,9 @@
 <div class="min-h-screen max-w-md mx-auto bg-[#F8FAFC] pb-28">
 
     @php
-        // Stage 4d (refactor Persiapan 5 sub-step): lihat
-        // ANALISA_REFACTOR_PERSIAPAN.md bag. Q.2 utk spec lengkap. Semua
-        // variabel di bawah ($summary, $seq, $stageCode, $step, dst) sudah
-        // disiapkan controller (WaspangController::persiapan()) -- view ini
-        // TIDAK menghitung ulang status dari evidence, murni menampilkan
-        // posisi NYATA LOP (project_stages.sequence) supaya selalu sinkron.
-        // Section AQ (permintaan user): setelah eviden Finishing disetujui
-        // (finishingDone), progress yg ditampilkan ke Waspang HARUS 100% --
-        // step Waspang memang cuma sampai Finishing (FI-OGP Golive & Golive
-        // murni tahap Admin/SDI, di luar jangkauan Waspang), padahal formula
-        // progress standar (sequence-based, 11 tahap) masih mentok di 80% di
-        // titik ini karena 2 tahap terakhir itu belum dijangkau LOP.
-        $progressPercent = ($summary['finishingDone'] ?? false) ? 100 : ($summary['progress'] ?? 0);
+        $usesGoDeploy = (bool) $project->getRelation('pt3Preparation');
+        $mitraProgress = $usesGoDeploy ? \App\View\Pt3ExecutionReview::mitraProgress($lop, $project->evidences) : null;
+        $progressPercent = $mitraProgress['percent'] ?? (($summary['finishingDone'] ?? false) ? 100 : ($summary['progress'] ?? 0));
     @endphp
 
     {{-- HEADER & STEPPER --}}
@@ -35,7 +25,8 @@
                     <p class="text-lg font-black text-[#1565D8] mt-0.5">{{ $progressPercent }}%</p>
                 </div>
             </div>
-            <div class="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden">
+            <div class="mt-3 h-2 rounded-full bg-slate-100 overflow-hidden" role="progressbar"
+                 aria-label="Progres pekerjaan" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ $progressPercent }}">
                 <div class="h-full bg-[#1565D8] rounded-full transition-all" style="width: {{ $progressPercent }}%"></div>
             </div>
         </div>
@@ -73,12 +64,12 @@
 
         <div class="flex items-center justify-between mb-1">
             <div>
-                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">Step 1 · Persiapan</h2>
-                <p class="text-[11px] text-slate-500">Lengkapi sub-step berikut secara berurutan</p>
+                <h2 class="text-xs font-bold text-slate-400 uppercase tracking-wider">{{ $usesGoDeploy ? 'Eviden Persiapan Instalasi' : 'Step 1 · Persiapan' }}</h2>
+                <p class="text-[11px] text-slate-500">{{ $usesGoDeploy ? 'Lengkapi Material Delivery dan Material on Site sebelum Instalasi.' : 'Lengkapi sub-step berikut secara berurutan' }}</p>
             </div>
         </div>
 
-        @unless($project->getRelation('pt3Preparation'))
+        @unless($usesGoDeploy)
         {{-- SUB-STEP 1: INISIASI (read-only, informasional) --}}
         <div x-data="{ open: false }" class="bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
             <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
@@ -191,26 +182,41 @@
 
         @endunless
         {{-- SUB-STEP 4: MATERIAL DELIVERY --}}
-        <div x-data="{ open: {{ $step['material_delivery']['active'] ? 'true' : 'false' }} }" class="bg-white rounded-2xl border overflow-hidden shadow-xs {{ $step['material_delivery']['active'] ? 'border-[#1565D8]/40' : 'border-slate-200' }}">
+        @php
+            $delivery = $step['material_delivery'];
+            $deliveryState = $delivery['review_state'] ?? null;
+            $deliveryBadge = match ($deliveryState) {
+                'approved' => 'bg-emerald-100 text-emerald-700',
+                'pending' => 'bg-amber-100 text-amber-800',
+                'rejected' => 'bg-red-100 text-red-700',
+                default => $delivery['done'] ? 'bg-emerald-100 text-emerald-700'
+                    : ($delivery['active'] ? 'bg-blue-100 text-[#1565D8]' : 'bg-slate-100 text-slate-500'),
+            };
+            $deliveryLabel = $deliveryState && $deliveryState !== 'incomplete'
+                ? \App\View\Pt3ExecutionReview::stepperStatusLabel($deliveryState)
+                : ($delivery['done'] ? 'Selesai' : ($delivery['active'] ? 'Aktif' : 'Menunggu'));
+        @endphp
+        <div x-data="{ open: {{ $delivery['active'] ? 'true' : 'false' }} }" class="bg-white rounded-2xl border overflow-hidden shadow-xs {{ $delivery['active'] ? 'border-[#1565D8]/40' : 'border-slate-200' }}">
             <button type="button" @click="open = !open" class="w-full p-4 flex items-center justify-between gap-3 text-left">
                 <div class="flex items-center gap-3 min-w-0">
                     <div class="w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold shrink-0
                         {{ $step['material_delivery']['done'] ? 'bg-emerald-50 text-emerald-600' : ($step['material_delivery']['active'] ? 'bg-blue-50 text-[#1565D8]' : 'bg-slate-50 text-slate-400') }}">
                         @if($step['material_delivery']['done'])
                             <i class="fa-solid fa-check"></i>
+                        @elseif($usesGoDeploy)
+                            <i class="fa-solid fa-truck"></i>
                         @else
                             4
                         @endif
                     </div>
                     <div class="min-w-0">
-                        <h3 class="text-sm font-bold text-slate-900 tracking-tight">4. Material Delivery</h3>
+                        <h3 class="text-sm font-bold text-slate-900 tracking-tight">{{ $usesGoDeploy ? 'Eviden Material Delivery' : '4. Material Delivery' }}</h3>
                         <p class="text-[10.5px] font-medium text-slate-400 mt-0.5">{{ $materialDeliveryEvidences->count() }} Eviden Terlampir</p>
                     </div>
                 </div>
                 <div class="flex items-center gap-2 shrink-0">
-                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide
-                        {{ $step['material_delivery']['done'] ? 'bg-emerald-100 text-emerald-700' : ($step['material_delivery']['active'] ? 'bg-blue-100 text-[#1565D8]' : 'bg-slate-100 text-slate-500') }}">
-                        {{ $step['material_delivery']['done'] ? 'Selesai' : ($step['material_delivery']['active'] ? 'Aktif' : 'Menunggu') }}
+                    <span class="px-2 py-0.5 rounded-md text-[10px] font-bold uppercase tracking-wide {{ $deliveryBadge }}">
+                        {{ $deliveryLabel }}
                     </span>
                     <i class="fa-solid text-[10px] text-slate-400 transition-transform" :class="open ? 'fa-chevron-up' : 'fa-chevron-down'"></i>
                 </div>
@@ -225,7 +231,7 @@
                         <i class="fa-solid fa-camera mr-1"></i> Upload Eviden (Deskripsi Opsional)
                     </button>
 
-                    @if($lop->status_progress === 'material_delivery' && $materialDeliveryEvidences->contains(fn ($evidence) => $evidence->status !== 'rejected'))
+                    @if(! $usesGoDeploy && $lop->status_progress === 'material_delivery' && $materialDeliveryEvidences->contains(fn ($evidence) => $evidence->status !== 'rejected'))
                     <form method="POST" action="{{ route('waspang.material-delivery.finish', $project->id_project) }}" onsubmit="return confirm('Material Delivery selesai? Lanjut ke Persiapan Instalasi.')">
                         @csrf
                         <button type="submit" class="h-11 w-full rounded-xl bg-[#1565D8] hover:bg-[#0F4FAF] text-white text-sm font-black transition shadow-sm">
@@ -238,30 +244,41 @@
                 @endif
             </div>
         </div>
+
+        @if($usesGoDeploy)
+            <section class="space-y-3 rounded-lg border border-slate-200 bg-white p-4 shadow-xs">
+                <div class="flex items-center gap-3">
+                    <span aria-hidden="true" class="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-[#1565D8]">
+                        <i class="fa-solid fa-boxes-stacked"></i>
+                    </span>
+                    <div>
+                        <h3 class="text-sm font-bold text-slate-900">Eviden MoS (Material on Site)</h3>
+                        <p class="text-xs text-slate-500">{{ $mosEvidences->count() }} eviden terlampir</p>
+                    </div>
+                </div>
+                @if($mosEvidences->isEmpty())
+                    <p class="text-xs text-slate-500">Menunggu unggahan MoS dari aplikasi Mitra.</p>
+                @else
+                    @include('waspang.partials.evidence-photo-grid', ['photos' => $mosEvidences, 'readOnly' => true])
+                @endif
+            </section>
+        @endif
     </div>
 
-    {{-- CTA FINAL Step 1 -- FIX: sebelumnya tombol ini langsung POST ke
-         finishPersiapanInstalasi() (butuh eviden Barang Tiba & Perizinan yg
-         BELUM tentu sudah diupload krn halamannya sendiri belum pernah
-         dibuka) dgn label salah "Instalasi" -- padahal Persiapan Instalasi
-         adalah STEP 2 TERSENDIRI (lihat waspang/steps/persiapan-instalasi.
-         blade.php), Instalasi sebenarnya Step 3. Sekarang jadi LINK biasa
-         ke halaman Step 2 tsb (evidence & tombol finish-nya ada DI SANA),
-         label & penomoran disamakan ke seluruh step (1 Persiapan -> 2
-         Persiapan Instalasi -> 3 Instalasi -> 4 Pengukuran -> 5 Finishing). --}}
     <div class="px-4 mt-4">
-        @if($lop->status_progress === 'persiapan_instalasi')
+        @if(! $usesGoDeploy && $lop->status_progress === 'persiapan_instalasi')
             <a href="{{ route('waspang.projects.persiapan-instalasi', $project->id_project) }}" class="h-11 w-full rounded-xl bg-[#1565D8] text-white inline-flex items-center justify-center text-sm font-bold shadow-sm hover:bg-[#0F4FAF] transition">
                 Lanjut Step 2 - Persiapan Instalasi <i class="fa-solid fa-chevron-right ml-2 text-xs"></i>
             </a>
         @elseif($seq !== null && $seq > 6)
             {{-- Sudah pernah lanjut sebelumnya (mis. waspang balik lagi ke halaman ini) --}}
             <a href="{{ route('waspang.projects.instalasi', $project->id_project) }}" class="h-11 w-full rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 inline-flex items-center justify-center text-sm font-bold transition">
-                <i class="fa-solid fa-circle-check mr-2"></i> Persiapan Selesai -- Lihat Step 3 Instalasi
+                <i class="fa-solid fa-circle-check mr-2"></i>
+                {{ $usesGoDeploy ? 'Lihat Step 2 Instalasi' : 'Persiapan Selesai -- Lihat Step 3 Instalasi' }}
             </a>
-        @else
+        @elseif(! $usesGoDeploy)
             <button disabled class="h-11 w-full rounded-xl bg-slate-200 text-slate-400 inline-flex items-center justify-center text-sm font-bold cursor-not-allowed">
-                {{ $project->getRelation('pt3Preparation') ? 'Selesaikan Material Delivery Terlebih Dahulu' : 'Lengkapi 4 Sub-step Persiapan Terlebih Dahulu' }}
+                Lengkapi 4 Sub-step Persiapan Terlebih Dahulu
             </button>
         @endif
     </div>

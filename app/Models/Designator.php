@@ -10,6 +10,7 @@ class Designator extends Model
     public const PROGRESS_CATEGORIES = [
         'KABEL',
         'TIANG',
+        'ODP',
         'GALIAN',
         'OTHER',
     ];

@@ -7,8 +7,8 @@ use App\Models\TelegramWebhookEvent;
 use Illuminate\Http\Request;
 
 /**
- * API untuk tim eksternal MENGAMBIL (pull) event notifikasi dari Dompis Cons,
- * lalu diintegrasikan ke Bot Telegram mereka sendiri. Dompis Cons hanya
+ * API untuk tim eksternal MENGAMBIL (pull) event notifikasi dari IMPACT,
+ * lalu diintegrasikan ke Bot Telegram mereka sendiri. IMPACT hanya
  * menyediakan data event -- TIDAK mengirim pesan Telegram apa pun.
  *
  * Auth: header `Authorization: Bearer <TELEGRAM_WEBHOOK_API_TOKEN>` atau
