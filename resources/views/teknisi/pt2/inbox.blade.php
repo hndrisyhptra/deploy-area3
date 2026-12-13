@@ -96,7 +96,7 @@
                 | Jika LOP sudah ditandai Go Live, status final.
                 | Prioritas tertinggi.
                 */
-                if ((int) $lop->is_golive === 1) {
+                if (\App\Services\LopClosingWorkflow::isGolive($lop)) {
 
                     $isGoLive = true;
 
@@ -257,6 +257,7 @@
                     @if($isGoLive)
 
                         <div class="grid grid-cols-3 gap-2">
+                            @include('closing.mitra-links', ['items' => collect([$lop]), 'type' => 'pt2'])
 
                             <div class="col-span-2 h-10 flex items-center justify-center rounded-xl bg-emerald-50 text-emerald-600 border border-emerald-200 text-[11px] font-black">
                                 🎉 GO LIVE

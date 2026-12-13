@@ -19,6 +19,8 @@ use App\Http\Controllers\TeknisiPt2Controller;
 use App\Http\Controllers\AdminPt2Controller;
 use App\Http\Controllers\Pt2AssignmentController;
 use App\Http\Controllers\Pt3PreparationController;
+use App\Http\Controllers\LopClosingController;
+use App\Http\Controllers\Pt3ClosingDocumentController;
 use App\Http\Middleware\CheckPt3EvidenceReview;
 use App\Http\Controllers\SdiController;
 use App\Http\Controllers\ProgramController;
@@ -821,6 +823,40 @@ Route::delete('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::cla
 Route::middleware(['auth', 'role:waspang_tif'])->prefix('waspang-tif/pt2/lop/{lop}')->name('waspang-tif.pt2.')->group(function () {
     Route::get('/timeline', [Pt2AssignmentController::class, 'timeline'])->whereNumber('lop')->name('timeline');
     Route::get('/boq', [Pt2AssignmentController::class, 'boq'])->whereNumber('lop')->name('boq');
+});
+
+Route::middleware('auth')->prefix('closing')->name('closing.')->group(function () {
+    Route::middleware('role:admin_tif')->group(function () {
+        Route::get('/requests', [LopClosingController::class, 'index'])->name('admin.index');
+        Route::post('/{type}/{lop}/approve', [LopClosingController::class, 'approve'])
+            ->whereIn('type', ['pt3', 'pt2'])->whereNumber('lop')->name('admin.approve');
+    });
+    Route::middleware('role:waspang_tif')->group(function () {
+        Route::get('/checklist', [LopClosingController::class, 'index'])->name('waspang.index');
+        Route::post('/{type}/{lop}/verify/{step}', [LopClosingController::class, 'verify'])
+            ->whereIn('type', ['pt3', 'pt2'])->whereNumber('lop')
+            ->whereIn('step', array_keys(\App\Models\LopClosing::VERIFICATIONS))->name('waspang.verify');
+    });
+    Route::prefix('pt3/{lop}/word')->where(['lop' => '[0-9]+'])->name('pt3.word.')->group(function () {
+        Route::middleware('role:waspang_tif')->group(function () {
+            Route::get('/photos', [Pt3ClosingDocumentController::class, 'evidence'])->name('evidence');
+            Route::get('/{kind}', [Pt3ClosingDocumentController::class, 'edit'])->whereIn('kind', ['baut', 'lact'])->name('edit');
+            Route::post('/{kind}', [Pt3ClosingDocumentController::class, 'save'])->whereIn('kind', ['baut', 'lact'])->name('save');
+            Route::get('/{kind}/photos/{photo}', [Pt3ClosingDocumentController::class, 'photo'])
+                ->whereIn('kind', ['baut', 'lact'])->whereUuid('photo')->name('photo');
+        });
+        Route::get('/{kind}/download', [Pt3ClosingDocumentController::class, 'download'])
+            ->middleware('role:waspang_tif,admin_tif')->whereIn('kind', ['baut', 'lact'])->name('download');
+    });
+    Route::post('/{type}/{lop}/request', [LopClosingController::class, 'submit'])->middleware('role:waspang,teknisi')
+        ->whereIn('type', ['pt3', 'pt2'])->whereNumber('lop')->name('mitra.submit');
+    Route::middleware('role:admin_tif,waspang_tif,waspang,teknisi')->group(function () {
+        Route::get('/{type}/{lop}', [LopClosingController::class, 'show'])
+            ->whereIn('type', ['pt3', 'pt2'])->whereNumber('lop')->name('show');
+        Route::get('/{type}/{lop}/documents/{step}', [LopClosingController::class, 'download'])
+            ->whereIn('type', ['pt3', 'pt2'])->whereNumber('lop')
+            ->whereIn('step', array_keys(\App\Models\LopClosing::STEPS))->name('download');
+    });
 });
 
 /*

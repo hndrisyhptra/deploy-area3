@@ -52,6 +52,7 @@
                     <th class="px-4 py-3">Status Order</th>
                     <th class="px-4 py-3">Kelengkapan</th>
                     <th class="px-4 py-3">Status</th>
+                    <th class="whitespace-nowrap px-4 py-3">SLA Go Deploy · 35 hari</th>
                     <th class="px-4 py-3">Aksi</th>
                 </tr>
             </thead>
@@ -72,6 +73,18 @@
                                 @if($preparation->mitra->mitra_name)
                                     <span class="block break-words text-xs text-slate-500 dark:text-slate-400">{{ $preparation->mitra->mitra_name }}</span>
                                 @endif
+                            @endif
+                        </td>
+                        <td class="min-w-40 px-4 py-3 text-xs">
+                            @php
+                                $sla = $goDeploySlas[$preparation->getKey()];
+                            @endphp
+                            <span @class([
+                                'font-semibold',
+                                'text-amber-800 dark:text-amber-300' => $sla['overdue'],
+                            ])>{{ $sla['status'] }}</span>
+                            @if($sla['due'])
+                                <span class="block text-slate-500 dark:text-slate-400">Tenggat {{ $sla['due'] }}</span>
                             @endif
                         </td>
                         <td class="px-4 py-3">
@@ -112,7 +125,7 @@
                         </td>
                     </tr>
                 @empty
-                    <tr><td colspan="7" class="px-4 py-10 text-center text-slate-500 dark:text-slate-400">Belum ada LOP pada daftar ini.</td></tr>
+                    <tr><td colspan="8" class="px-4 py-10 text-center text-slate-500 dark:text-slate-400">Belum ada LOP pada daftar ini.</td></tr>
                 @endforelse
             </tbody>
         </table>

@@ -18,6 +18,7 @@ use App\Models\ProjectStage;
 use App\Models\Pt3Preparation;
 use App\Models\User;
 use App\Services\DatabaseSchemaInspector;
+use App\Services\LopClosingWorkflow;
 use App\Services\ProjectActivityService;
 use App\Services\ProjectKml;
 use App\Services\Pt3MitraEvidenceFlow;
@@ -1351,6 +1352,9 @@ class ProjectController extends Controller
         abort_if($project->lops()->whereKeyNot($preparation->lop_id)->exists(), 409,
             'Pilih LOP yang tepat untuk membuka review pada project dengan beberapa LOP.');
         $lop = $project->lops()->findOrFail($preparation->lop_id);
+        if (LopClosingWorkflow::isGolive($lop) && app(DatabaseSchemaInspector::class)->hasTable('lop_closings')) {
+            $lop->load('closing');
+        }
 
         return $project->setRelation('lop', $lop)->setRelation('pt3Preparation', $preparation);
     }

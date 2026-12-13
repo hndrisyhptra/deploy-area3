@@ -13,6 +13,8 @@ class Pt2Lop extends Model
     protected $primaryKey = 'id_pt2_lop';
     protected $guarded = [];
 
+    protected $casts = ['golive_at' => 'datetime'];
+
     public function project()
     {
         return $this->belongsTo(Pt2Project::class, 'pt2_project_id', 'id_pt2_project');

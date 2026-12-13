@@ -37,6 +37,7 @@ class Pt3Preparation extends Model
             'submitted_at' => 'datetime',
             'reviewed_at' => 'datetime',
             'assigned_at' => 'datetime',
+            'go_deploy_started_at' => 'datetime',
             'labeling_item_ids' => 'array',
         ];
     }

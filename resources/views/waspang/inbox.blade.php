@@ -155,6 +155,7 @@
 
                 {{-- ACTION FORMS & BUTTONS --}}
                 <div class="mt-3.5 grid grid-cols-2 gap-2">
+                    @include('closing.mitra-links', ['items' => $closingLops->get($project->getKey(), collect()), 'type' => 'pt3'])
                     @if($allDone)
                         <a href="{{ route('waspang.projects.review_final', $project->id_project) }}"
                            class="h-10 col-span-2 inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md transition">

@@ -122,6 +122,16 @@ class Lop extends Model
         return $this->hasMany(BoqItem::class, 'lop_id', 'id_lop');
     }
 
+    public function closing()
+    {
+        return $this->hasOne(LopClosing::class, 'lop_id');
+    }
+
+    public function pt3ClosingDocuments()
+    {
+        return $this->hasMany(Pt3ClosingDocument::class, 'lop_id');
+    }
+
     public static function boqPlanReadySql(string $lopTable = 'lops'): string
     {
         return "{$lopTable}.package_id > 0 AND EXISTS (

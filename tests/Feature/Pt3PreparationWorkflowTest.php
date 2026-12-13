@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\ImportProcess;
 use App\Models\Lop;
 use App\Models\Pt2Lop;
+use App\Models\Pt3ClosingDocument;
 use App\Models\Pt3Preparation;
 use App\Models\User;
 use App\Services\Imports\PidImportService;
@@ -35,13 +36,13 @@ class Pt3PreparationWorkflowTest extends TestCase
                 kml_file TEXT, kml_lat REAL, kml_lng REAL, created_at TEXT, updated_at TEXT);
             CREATE TABLE lops (id_lop INTEGER PRIMARY KEY, project_id INTEGER, id_ihld TEXT COLLATE NOCASE, lop_name TEXT,
                 program_sap TEXT, branch TEXT, sto TEXT, batch TEXT, package_id INTEGER, start_tgl TEXT, mapping_status TEXT,
-                status_progress TEXT, sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, created_at TEXT, updated_at TEXT);
+                status_progress TEXT, sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, golive_at TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_projects (id_pt2_project INTEGER PRIMARY KEY, customer_id INTEGER, project_name TEXT,
                 pid TEXT, pid_sap TEXT, program TEXT, branch TEXT, sto TEXT, mitra_name TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_lops (id_pt2_lop INTEGER PRIMARY KEY, pt2_project_id INTEGER,
                 id_ihld TEXT COLLATE NOCASE, lop_name TEXT, pid_sap TEXT, branch TEXT, sto TEXT, tematik TEXT,
                 batch TEXT, mitra_name TEXT, no_sp TEXT, tgl_sp TEXT, tgl_toc TEXT, status_progress TEXT,
-                sdi_approval_status TEXT, is_golive BOOL DEFAULT 0,
+                sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, golive_at TEXT,
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
                 designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER, designator_id INTEGER, quantity_actual REAL);
@@ -92,6 +93,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         (require database_path('migrations/2026_12_10_130000_add_go_deploy_project_stage.php'))->up();
         (require database_path('migrations/2026_12_11_110000_add_mitra_name_to_users.php'))->up();
         (require database_path('migrations/2026_12_12_110000_add_labeling_item_ids_to_pt3_preparations.php'))->up();
+        (require database_path('migrations/2026_12_13_120000_add_go_deploy_started_at_to_pt3_preparations.php'))->up();
         DB::table('roles')->insert([
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
@@ -103,6 +105,273 @@ class Pt3PreparationWorkflowTest extends TestCase
         Storage::fake('public');
         Queue::fake();
         $this->withoutVite();
+    }
+
+    public function test_pt3_closing_routes_through_the_area_admin_and_branch_supervisor_in_order(): void
+    {
+        (require database_path('migrations/2026_12_13_110000_create_lop_closings_table.php'))->up();
+        (require database_path('migrations/2026_12_13_121000_add_baut_reconciliation_to_lop_closings.php'))->up();
+        (require database_path('migrations/2026_12_13_122000_create_pt3_closing_documents_table.php'))->up();
+        $this->travelTo(now()->setDate(2026, 12, 2)->setTime(8, 0));
+        DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
+        $admin = $this->account('admin_tif');
+        $otherArea = $this->account('admin_tif');
+        $otherArea->update(['area_id' => 4]);
+        $mitra = $this->account('waspang');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $reviewer->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $outside = $this->account('waspang_tif', 'MATARAM');
+        $outside->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $lop = $this->importIhld($admin, "CLOSING-PT3,LOP Closing Kupang,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->actingAs($reviewer)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
+            ->assertSessionHasNoErrors();
+        $args = ['pt3', $lop->getKey()];
+        $detail = route('closing.show', $args);
+        $submit = route('closing.mitra.submit', $args);
+        $approve = route('closing.admin.approve', $args);
+
+        $this->actingAs($mitra)->post($submit)->assertNotFound();
+        $lop->update(['status_progress' => 'golive', 'is_golive' => true, 'golive_at' => '2026-12-01 14:00:00']);
+        $this->actingAs($this->account('waspang'))->post($submit)->assertNotFound();
+        $this->actingAs($mitra)->get($detail)->assertOk()->assertSee('Opsional')->assertSee('Upload NDE Permintaan Uji Terima')
+            ->assertSee('SLA Closing · 7 hari')->assertSee('08 Dec 2026')->assertSee('Sisa 6 hari');
+        $this->post($submit)->assertSessionHasNoErrors();
+        $this->post($submit)->assertSessionHasErrors('closing');
+        $this->assertDatabaseHas('lop_closings', ['lop_id' => $lop->getKey(), 'request_path' => null, 'request_by' => $mitra->getKey()]);
+
+        $this->actingAs($reviewer)->get($detail)->assertNotFound();
+        $this->actingAs($otherArea)->get($detail)->assertNotFound();
+        $this->get(route('closing.admin.index'))->assertOk()->assertDontSee('LOP Closing Kupang');
+        $this->actingAs($admin)->get(route('closing.admin.index'))->assertOk()->assertSee('LOP Closing Kupang')
+            ->assertSee('aria-haspopup="dialog"', false)->assertSee('Proses Permintaan Uji Terima')
+            ->assertSee('id="closing-approval-document"', false)->assertSee('NDE Penunjukan Tim');
+        $this->get($detail)->assertOk()->assertSee('Upload NDE Penunjukan Tim');
+        $this->post($approve)->assertSessionHasErrors('document');
+        $this->postJson($approve)->assertUnprocessable()->assertJsonValidationErrors('document');
+        $this->postJson($approve, ['document' => UploadedFile::fake()->create('penunjukan.pdf', 20, 'application/pdf')])
+            ->assertOk()->assertJsonPath('message', 'Permintaan disetujui dan diteruskan ke Waspang TIF.')
+            ->assertSessionHas('success');
+        $this->get(route('closing.admin.index', ['tab' => 'history']))->assertOk()
+            ->assertSee('Lihat Detail')->assertSee('aria-haspopup="dialog"', false)
+            ->assertSee('Detail Persetujuan Uji Terima')->assertSee('Disetujui oleh')->assertSee('NDE Penunjukan Tim')
+            ->assertDontSee('Setujui & Kirim ke Waspang TIF')->assertDontSee('fileRequired\\u0022', false);
+        $this->get(route('closing.download', [...$args, 'appointment']))->assertDownload('NDE Penunjukan Tim.pdf');
+
+        $this->actingAs($outside)->get($detail)->assertNotFound();
+        $this->get(route('closing.waspang.index'))->assertOk()->assertDontSee('LOP Closing Kupang');
+        $this->actingAs($reviewer)->get(route('closing.waspang.index'))->assertOk()->assertSee('LOP Closing Kupang')
+            ->assertSee('Menunggu CT')->assertSee('Proses CT')->assertSee('aria-haspopup="dialog"', false)
+            ->assertSee('NDE Penunjukan Tim')->assertSee('Saya memverifikasi bahwa LOP ini lolos Commissioning Test.');
+        $this->get($detail)->assertOk()->assertSee('Verifikasi Lolos CT');
+        $rekon = route('closing.waspang.verify', [...$args, 'rekon']);
+        $this->post($rekon, ['confirmed' => 1])->assertSessionHasErrors('closing');
+        $this->post(route('closing.waspang.verify', [...$args, 'ut']), ['confirmed' => 1])->assertSessionHasErrors('closing');
+        $this->post(route('closing.waspang.verify', [...$args, 'ct']))->assertSessionHasErrors('confirmed');
+        $this->postJson(route('closing.waspang.verify', [...$args, 'ct']))
+            ->assertUnprocessable()->assertJsonValidationErrors('confirmed');
+        $this->postJson(route('closing.waspang.verify', [...$args, 'ct']), ['confirmed' => 1])
+            ->assertOk()->assertJsonPath('message', 'Commissioning Test (CT) berhasil disimpan.')->assertSessionHas('success');
+        $this->get(route('closing.waspang.index'))->assertOk()->assertSee('Proses UT');
+        $this->post(route('closing.waspang.verify', [...$args, 'ut']), [
+            'confirmed' => 1,
+            'document' => UploadedFile::fake()->create('bukti-ut.pdf', 20, 'application/pdf'),
+        ])->assertSessionHasNoErrors();
+        $this->get(route('closing.waspang.index'))->assertOk()->assertSee('Proses LACT');
+
+        $this->post(route('closing.waspang.verify', [...$args, 'lact']), ['confirmed' => 1])->assertSessionHasNoErrors();
+        $this->get(route('closing.waspang.index'))->assertOk()->assertSee('LOP Closing Kupang')->assertSee('Proses Rekon BAUT');
+        $this->get(route('closing.waspang.index', ['tab' => 'history']))->assertOk()->assertDontSee('LOP Closing Kupang');
+
+        $this->travelTo(now()->setDate(2026, 12, 8)->setTime(23, 0));
+        $this->get($detail)->assertOk()->assertSee('Tenggat hari ini');
+        $this->travelTo(now()->addDay());
+        $this->postJson($rekon)->assertUnprocessable()->assertJsonValidationErrors('confirmed');
+        $this->postJson($rekon, [
+            'confirmed' => 1,
+            'document' => UploadedFile::fake()->create('baut-rekon.pdf', 20, 'application/pdf'),
+        ])->assertOk()->assertJsonPath('message', 'Rekon BAUT berhasil disimpan.');
+        $this->travel(10)->days();
+        $this->get(route('closing.waspang.index'))->assertOk()->assertDontSee('LOP Closing Kupang');
+        $this->get(route('closing.waspang.index', ['tab' => 'history']))->assertOk()->assertSee('Closing Selesai')
+            ->assertSee('Lihat Detail')->assertSee('Detail Closing')->assertSee('Bukti Uji Terima')->assertSee('Terlambat 1 hari');
+        $this->get(route('closing.download', [...$args, 'ut']))->assertDownload('Bukti Uji Terima.pdf');
+        $this->get(route('closing.download', [...$args, 'rekon']))->assertDownload('Dokumen BAUT Hasil Rekon.pdf');
+        $this->get(route('admin.evidences.review.project', $lop->project_id))->assertOk()->assertSee('Tahapan Closing')->assertSee('Buka Closing');
+        $this->assertDatabaseHas('lops', ['id_lop' => $lop->getKey(), 'status_progress' => 'golive', 'is_golive' => 1]);
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $lop->getKey(), 'activity_type' => 'closing_rekon']);
+    }
+
+    public function test_pt2_untsel_mitra_can_submit_closing_with_an_optional_nde(): void
+    {
+        (require database_path('migrations/2026_12_13_110000_create_lop_closings_table.php'))->up();
+        (require database_path('migrations/2026_12_13_121000_add_baut_reconciliation_to_lop_closings.php'))->up();
+        (require database_path('migrations/2026_12_13_122000_create_pt3_closing_documents_table.php'))->up();
+        $this->travelTo(now()->setDate(2026, 12, 2)->setTime(8, 0));
+        $admin = $this->account('admin_tif');
+        $mitra = $this->account('waspang');
+        $project = DB::table('pt2_projects')->insertGetId(['program' => 'PT 2 UNTSEL', 'project_name' => 'Closing UNTSEL']);
+        $lop = DB::table('pt2_lops')->insertGetId([
+            'pt2_project_id' => $project, 'id_ihld' => 'CLOSING-UNTSEL', 'lop_name' => 'LOP Closing UNTSEL',
+            'branch' => 'KUPANG', 'status_progress' => 'fi_ogp_golive', 'sdi_approval_status' => 'approved',
+            'golive_at' => '2026-12-01 14:00:00',
+        ]);
+        DB::table('pt2_assignments')->insert(['pt2_project_id' => $project, 'pt2_lop_id' => $lop, 'teknisi_id' => $mitra->getKey()]);
+        DB::table('lop_ihld_metadata')->insert([
+            'pt2_lop_id' => $lop, 'ihld_location_id' => DB::table('ihld_locations')->where('branch', 'KUPANG')->value('id'),
+        ]);
+        $args = ['pt2', $lop];
+        $this->actingAs($mitra)->get(route('closing.show', $args))->assertOk()->assertSee('PT 2 UNTSEL')
+            ->assertSee('Sisa 6 hari');
+        $this->post(route('closing.mitra.submit', $args), ['document' => UploadedFile::fake()->create('permintaan.pdf', 10, 'application/pdf')])
+            ->assertSessionHasNoErrors();
+        $this->get(route('closing.download', [...$args, 'request']))->assertDownload('NDE Permintaan Uji Terima.pdf');
+        $this->actingAs($admin)->get(route('closing.admin.index', ['category' => 'pt2']))->assertOk()->assertDontSee('LOP Closing UNTSEL');
+        $this->get(route('closing.admin.index', ['category' => 'pt2_untsel']))->assertOk()->assertSee('LOP Closing UNTSEL');
+        $this->assertDatabaseHas('project_activity_logs', ['lop_id' => $lop, 'activity_type' => 'closing_request_pt2']);
+    }
+
+    public function test_go_deploy_sla_starts_at_first_valid_upload_and_freezes_at_golive(): void
+    {
+        $this->travelTo(now()->setDate(2026, 12, 1)->setTime(10, 0));
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $lop = $this->importIhld($admin, "SLA-PT3,LOP SLA Kupang,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $show = route('pt3.preparation.show', $lop);
+        $upload = route('pt3.preparation.upload', $lop);
+
+        $this->actingAs($admin)->get($show)->assertOk()->assertSee('Menunggu unggahan berkas Go Deploy');
+        $this->post($upload, ['category' => 'survey'])->assertSessionHasErrors('file');
+        $this->assertNull($lop->preparation()->value('go_deploy_started_at'));
+
+        $this->travel(2)->days();
+        $file = fn () => UploadedFile::fake()->create('survey.pdf', 20, 'application/pdf');
+        $this->post($upload, ['category' => 'survey', 'file' => $file()])->assertSessionHasNoErrors();
+        $this->assertSame('2026-12-03 10:00:00', $lop->preparation()->firstOrFail()->go_deploy_started_at->toDateTimeString());
+
+        $this->travel(1)->days();
+        $this->post($upload, ['category' => 'perizinan', 'file' => $file()])->assertSessionHasNoErrors();
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()
+            ->assertSee('SLA Go Deploy · 35 hari')->assertSee('Sisa 34 hari')->assertSee('07 Jan 2027');
+
+        $lop->update(['status_progress' => 'golive', 'is_golive' => true, 'golive_at' => '2027-01-07 21:00:00']);
+        $this->travelTo(now()->setDate(2027, 1, 25));
+        $this->actingAs($admin)->get($show)->assertOk()->assertSee('Tepat waktu · 35/35 hari');
+    }
+
+    public function test_pt3_word_documents_use_scoped_approved_photos_and_require_completed_ut(): void
+    {
+        (require database_path('migrations/2026_12_13_110000_create_lop_closings_table.php'))->up();
+        (require database_path('migrations/2026_12_13_121000_add_baut_reconciliation_to_lop_closings.php'))->up();
+        (require database_path('migrations/2026_12_13_122000_create_pt3_closing_documents_table.php'))->up();
+        $admin = $this->account('admin_tif');
+        $waspang = $this->account('waspang_tif', 'KUPANG');
+        $waspang->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $otherBranch = $this->account('waspang_tif', 'MATARAM');
+        $otherBranch->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $mitra = $this->account('waspang');
+        $lop = $this->importIhld($admin, "WORD-PT3,LOP Contoh Word,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $lop->update(['status_progress' => 'golive', 'is_golive' => true, 'golive_at' => '2026-12-01 14:00:00']);
+        $lop->boqItems()->update(['quantity_actual' => 12]);
+        $case = DB::table('lop_closings')->insertGetId([
+            'lop_id' => $lop->getKey(), 'request_at' => now(), 'appointment_at' => now(), 'ct_at' => now(),
+        ]);
+        $args = [$lop->getKey(), 'baut'];
+        $edit = route('closing.pt3.word.edit', $args);
+        $save = route('closing.pt3.word.save', $args);
+        $download = route('closing.pt3.word.download', $args);
+        $picker = route('closing.pt3.word.evidence', $lop);
+        $this->actingAs($waspang)->get($edit)->assertNotFound();
+        $this->getJson($picker)->assertNotFound();
+        $this->get(route('closing.show', ['pt3', $lop->getKey()]))->assertOk()->assertDontSee('Generate BAUT');
+
+        DB::table('lop_closings')->where('id', $case)->update(['ut_at' => now()]);
+        $this->actingAs($mitra)->get($edit)->assertForbidden();
+        $this->actingAs($otherBranch)->get($edit)->assertNotFound();
+        $this->actingAs($admin)->get($edit)->assertForbidden();
+        $this->actingAs($waspang)->get($edit)->assertOk()->assertSee('Generate BAUT PT3')->assertSee('Pilih Eviden')
+            ->assertSee('Galeri Eviden Disetujui')->assertSee('BOQ LOP')->assertSee('M-CABLE')
+            ->assertViewHas('boq', fn ($items) => $items->contains(fn ($item) => $item->designator === 'M-CABLE'
+                && (float) $item->quantity_plan === 10.0 && (float) $item->quantity_actual === 12.0));
+        $this->get(route('closing.show', ['pt3', $lop->getKey()]))->assertOk()->assertSee('Generate LACT');
+
+        $evidenceFile = UploadedFile::fake()->image('tiang.jpg', 200, 220);
+        Storage::disk('public')->put('evidences/word-ti-ang.jpg', file_get_contents($evidenceFile->getRealPath()));
+        $evidence = [
+            'project_id' => $lop->project_id, 'lop_id' => $lop->getKey(), 'stage' => 'instalasi',
+            'evidence_type' => 'before', 'file_path' => 'evidences/word-ti-ang.jpg', 'status' => 'approved',
+            'description' => 'Foto tiang pertama',
+        ];
+        $valid = DB::table('evidences')->insertGetId($evidence);
+        $rejected = DB::table('evidences')->insertGetId(array_replace($evidence, ['status' => 'rejected']));
+        $outsideLop = DB::table('lops')->insertGetId(['project_id' => $lop->project_id, 'lop_name' => 'LOP lain']);
+        $foreign = DB::table('evidences')->insertGetId(array_replace($evidence, ['lop_id' => $outsideLop]));
+        DB::table('evidences')->insert(array_replace($evidence, ['lop_id' => null]));
+        $this->getJson($picker.'?search=tiang')->assertOk()->assertJsonCount(1, 'items')->assertJsonPath('items.0.id', $valid);
+
+        $fields = [
+            'project' => 'Jaringan <Area> & Layanan', 'mitra' => 'PT Telkom Akses', 'place' => 'Kupang',
+            'date' => '2026-12-13', 'contract' => 'Kontrak A-01', 'number' => 'UT-113',
+            'notes' => 'Pemeriksaan fisik selesai.',
+        ];
+        foreach ([$rejected, $foreign] as $notAllowed) {
+            $this->postJson($save, [
+                'intent' => 'draft', 'revision' => 0, 'fields' => $fields,
+                'photos' => [['category' => 'work', 'evidence_id' => $notAllowed]],
+            ])->assertUnprocessable()->assertJsonValidationErrors('photos');
+        }
+        $this->post($save, [
+            'intent' => 'draft', 'revision' => 0, 'fields' => $fields,
+            'photos' => [['category' => 'otdr', 'caption' => 'Hasil OTDR tambahan',
+                'file' => UploadedFile::fake()->image('otdr.png', 300, 160)]],
+        ])->assertRedirect($edit)->assertSessionHasNoErrors();
+        $record = Pt3ClosingDocument::where('kind', 'baut')->sole();
+        $upload = $record->photos[0];
+        Storage::disk('local')->assertExists($upload['path']);
+        $this->get(route('closing.pt3.word.photo', [...$args, $upload['id']]))->assertOk();
+        $this->get($download)->assertNotFound();
+
+        $this->post($save, [
+            'intent' => 'generate', 'revision' => 1, 'fields' => $fields,
+            'photos' => [
+                ['category' => 'pole', 'caption' => 'Tiang pertama', 'evidence_id' => $valid],
+                ['category' => 'otdr', 'caption' => 'Hasil OTDR tambahan', 'retained' => $upload['id']],
+            ],
+        ])->assertRedirect(route('closing.pt3.word.edit', [...$args, 'autodownload' => 1]))->assertSessionHasNoErrors();
+        $bautPath = $record->refresh()->generated_path;
+        $this->assertWordContents($bautPath, ['BERITA ACARA UJI TERIMA', 'Tiang pertama', 'Hasil OTDR tambahan', 'M-CABLE', 'Rekon']);
+        $this->get($download)->assertDownload('BAUT-word-pt3.docx');
+        $this->postJson($save, ['intent' => 'draft', 'revision' => 1, 'fields' => $fields])
+            ->assertUnprocessable()->assertJsonValidationErrors('revision');
+        $this->assertSame($bautPath, $record->fresh()->generated_path);
+        $this->actingAs($otherBranch)->get($download)->assertNotFound();
+        $this->actingAs($admin)->get($download)->assertDownload('BAUT-word-pt3.docx');
+        $this->get(route('closing.admin.index', ['tab' => 'history']))->assertOk()->assertSee('Dokumen Word PT3');
+
+        $this->actingAs($waspang)->post(route('closing.pt3.word.save', [$lop->getKey(), 'lact']), [
+            'intent' => 'generate', 'revision' => 0, 'fields' => $fields,
+            'photos' => [['category' => 'work', 'caption' => 'Lampiran CT', 'evidence_id' => $valid]],
+        ])->assertSessionHasNoErrors();
+        $lactPath = Pt3ClosingDocument::where('kind', 'lact')->sole()->generated_path;
+        $this->assertWordContents($lactPath, ['LAPORAN COMMISSIONING TEST', 'Aktual CT', 'Lampiran CT']);
+        $this->get(route('closing.pt3.word.download', [$lop->getKey(), 'lact']))->assertDownload('LACT-word-pt3.docx');
+        $this->assertDatabaseHas('lop_closings', ['id' => $case, 'lact_at' => null, 'rekon_at' => null]);
+    }
+
+    private function assertWordContents(string $path, array $contents): void
+    {
+        $archive = new \ZipArchive;
+        $this->assertTrue($archive->open(Storage::disk('local')->path($path)));
+        $xml = $archive->getFromName('word/document.xml');
+        $this->assertIsString($xml);
+        $this->assertNotFalse(simplexml_load_string($xml));
+        foreach ($contents as $text) {
+            $this->assertStringContainsString($text, $xml);
+        }
+        $this->assertGreaterThan(1, substr_count($xml, '<v:imagedata '));
+        $archive->close();
     }
 
     public function test_waspang_pt3_inbox_opens_lop_timeline_and_boq_without_loading_other_lops(): void
@@ -674,10 +943,13 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'submitted']);
         $this->actingAs($mitra)->post($labelingDecision, ['decision' => 'selected', 'boq_item_ids' => [$itemId]])->assertForbidden();
         $this->actingAs($mitra)->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()
-            ->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
+            ->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false)->assertDontSee('Permintaan Uji Terima');
         $this->get(route('waspang.ready-ut'))->assertOk()->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false);
         $this->get(route('waspang.dashboard'))->assertOk()
             ->assertSee('1 dari 1 LOP Selesai')->assertSee('aria-valuenow="100"', false);
+        $lop->update(['status_progress' => 'golive', 'is_golive' => true]);
+        $this->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()->assertSee('Permintaan Uji Terima');
+        $this->get(route('waspang.ready-ut'))->assertOk()->assertSee('Permintaan Uji Terima');
     }
 
     public function test_waspang_tif_can_change_or_release_mitra_without_resetting_pt3_work(): void

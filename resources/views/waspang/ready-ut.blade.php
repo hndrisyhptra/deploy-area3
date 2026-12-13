@@ -103,6 +103,7 @@
                 </div>
 
                 {{-- FINAL BUTTON ACTION --}}
+                @include('closing.mitra-links', ['items' => $closingLops->get($project->getKey(), collect()), 'type' => 'pt3'])
                 <div class="mt-3.5">
                     <a href="{{ route('waspang.projects.review_final', $project->id_project) }}"
                        class="h-10 w-full inline-flex items-center justify-center rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-black shadow-md transition tracking-wide">

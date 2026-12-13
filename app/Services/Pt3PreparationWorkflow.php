@@ -68,6 +68,9 @@ class Pt3PreparationWorkflow
                     'original_name' => mb_substr($file->getClientOriginalName(), 0, 255),
                     'uploaded_by' => $actor->getKey(),
                 ]);
+                if ($lop->status_progress === self::VERIFICATION_STAGE && $preparation->go_deploy_started_at === null) {
+                    $preparation->update(['go_deploy_started_at' => $document->created_at]);
+                }
                 $this->log($preparation, $actor, 'pt3_drm_document_uploaded', 'Berkas DRM Diunggah', Pt3Preparation::DOCUMENTS[$category], ['document_id' => $document->getKey()]);
             }, 3);
         } catch (Throwable $e) {

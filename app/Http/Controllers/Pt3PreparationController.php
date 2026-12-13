@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\Imports\IhldWorkbook;
+use App\Services\LopSla;
 use App\Services\ProjectKml;
 use App\Services\Pt3PreparationWorkflow;
 use Illuminate\Http\Request;
@@ -57,7 +58,7 @@ class Pt3PreparationController extends Controller
                 });
             })
             ->with(['lop' => fn ($lop) => $lop
-                ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'is_golive', 'package_id', 'program_sap'])
+                ->select(['id_lop', 'project_id', 'id_ihld', 'lop_name', 'branch', 'status_progress', 'is_golive', 'golive_at', 'package_id', 'program_sap'])
                 ->selectRaw('CASE WHEN '.Lop::boqPlanReadySql().' THEN 1 ELSE 0 END AS boq_plan_ready')
                 ->when($reviewer, fn ($query) => $query->with('project:id_project,kml_file'))])
             ->when($metadataAvailable, fn ($query) => $query->with('ihldMetadata:lop_id,status_order'))
@@ -65,8 +66,12 @@ class Pt3PreparationController extends Controller
             ->latest('id')->simplePaginate(20)->withQueryString();
 
         $locationLabel = $reviewer ? app(AdminTifAreaScope::class)->label($request->user()) : null;
+        $goDeploySlas = $preparations->getCollection()->mapWithKeys(fn (Pt3Preparation $item): array => [
+            $item->getKey() => LopSla::goDeploy($item->go_deploy_started_at, $item->lop),
+        ]);
 
-        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable', 'locationLabel'));
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search',
+            'metadataAvailable', 'locationLabel', 'goDeploySlas'));
     }
 
     public function importIndex()
@@ -97,8 +102,9 @@ class Pt3PreparationController extends Controller
             ? $preparation->ihldMetadata()->with('location')->first()
             : null;
 
+        $goDeploySla = LopSla::goDeploy($preparation->go_deploy_started_at, $preparation->lop);
         $view = view('admin.preparation.show', compact('preparation', 'boqReady', 'documents', 'categories', 'history',
-            'mitraOptions', 'canAssign', 'canChangeMitra', 'ihldMetadata'));
+            'mitraOptions', 'canAssign', 'canChangeMitra', 'ihldMetadata', 'goDeploySla'));
 
         return $request->boolean('modal') ? $view->fragment('preparation-detail') : $view;
     }
@@ -130,7 +136,9 @@ class Pt3PreparationController extends Controller
         $documents = $preparation->documents()->whereIn('id', $latestDocumentIds)
             ->get(['id', 'category', 'original_name'])->keyBy('category');
 
-        return view('admin.preparation.review-form', compact('preparation', 'boqReady', 'documents'));
+        $goDeploySla = LopSla::goDeploy($preparation->go_deploy_started_at, $preparation->lop);
+
+        return view('admin.preparation.review-form', compact('preparation', 'boqReady', 'documents', 'goDeploySla'));
     }
 
     public function timeline(Request $request, int $lop)

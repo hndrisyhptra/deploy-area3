@@ -15,6 +15,10 @@
             'url' => route('monitoring-assign.index'), 'active' => request()->routeIs('monitoring-assign.*'),
         ];
         $menus[] = [
+            'label' => 'Req Uji Terima', 'icon' => 'inbox',
+            'url' => route('closing.admin.index'), 'active' => request()->routeIs('closing.*'),
+        ];
+        $menus[] = [
             'label' => 'Bulk Import Data', 'icon' => 'import',
             'items' => [
                 ['Bulk Import Project', route('admin.import.pid'), request()->routeIs('admin.import.pid*')],
@@ -42,6 +46,10 @@
         $menus[] = [
             'label' => 'Approval Eviden', 'icon' => 'approval',
             'url' => route('admin.evidences.approval'), 'active' => request()->routeIs('admin.evidences.*'),
+        ];
+        $menus[] = [
+            'label' => 'Closing CT, UT & LACT', 'icon' => 'approval',
+            'url' => route('closing.waspang.index'), 'active' => request()->routeIs('closing.*'),
         ];
     }
 @endphp

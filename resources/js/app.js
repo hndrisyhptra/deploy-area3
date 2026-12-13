@@ -2,8 +2,12 @@ import './bootstrap';
 
 import Alpine from 'alpinejs';
 import collapse from '@alpinejs/collapse';
+import closingCaseModal from './closing-case-modal';
+import pt3ClosingDocument from './pt3-closing-document';
 
 Alpine.plugin(collapse);
+Alpine.data('closingCaseModal', closingCaseModal);
+Alpine.data('pt3ClosingDocument', pt3ClosingDocument);
 
 Alpine.data('projectTimeline', () => ({
     setExpanded(entry, expanded) {

@@ -44,3 +44,30 @@
     @endif
     @include('admin.evidences.partials.step-links', ['stepperLabel' => 'Tahapan Go Deploy'])
 </section>
+
+@php
+    $closingLop = $project->lop;
+    $closing = $closingLop?->relationLoaded('closing') ? $closingLop->getRelation('closing') : null;
+    $closingUrl = $closing?->appointment_at ? route('closing.show', ['pt3', $closingLop->getKey()]) : null;
+@endphp
+@if($closingLop && \App\Services\LopClosingWorkflow::isGolive($closingLop))
+    <x-lop-sla-summary :sla="\App\Services\LopSla::closing($closingLop, $closing)" title="SLA Closing · 7 hari" start-label="GoLive" end-label="Rekon BAUT" />
+@endif
+<section class="rounded-lg border border-slate-200 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h2 class="text-base font-bold text-slate-900 dark:text-white">Tahapan Closing</h2>
+        <p class="text-xs font-semibold text-slate-600 dark:text-slate-300">{{ $closing?->statusLabel() ?? 'Dimulai setelah GoLive dan permintaan Mitra' }}</p>
+    </div>
+    <ol class="mt-4 flex flex-wrap gap-2" aria-label="Tahapan Closing">
+        @foreach(\App\Models\LopClosing::STEPS as $key => [$label])
+            @php($done = (bool) $closing?->{$key.'_at'})
+            <li @if($closing?->nextStep() === $key) aria-current="step" @endif class="grow rounded-lg border border-slate-200 px-3 py-2 text-xs dark:border-slate-700">
+                <p class="font-semibold">{{ $loop->iteration }}. {{ $label }}</p>
+                <p class="mt-1 text-slate-500 dark:text-slate-400">{{ $done ? 'Selesai' : ($closing?->nextStep() === $key ? 'Dalam antrean' : 'Belum dibuka') }}</p>
+            </li>
+        @endforeach
+    </ol>
+    @if($closingUrl)
+        <a href="{{ $closingUrl }}" class="mt-3 inline-flex rounded-lg border border-slate-200 px-3 py-2 text-sm font-semibold text-blue-700 dark:border-slate-700 dark:text-blue-300">Buka Closing</a>
+    @endif
+</section>

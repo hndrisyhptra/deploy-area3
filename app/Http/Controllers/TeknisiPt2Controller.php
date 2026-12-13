@@ -13,6 +13,7 @@ use App\Models\BoqItem; // Atau Pt2BoqItem jika Anda menggunakannya, di sini kit
 use App\Models\Designator;
 use App\Models\User;
 use App\Services\EvidenceUploadLimits;
+use App\Services\LopClosingWorkflow;
 use App\Services\ProjectActivityService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -86,15 +87,11 @@ class TeknisiPt2Controller extends Controller
         |--------------------------------------------------------------------------
         */
 
+        $golive = Pt2Lop::query()->select('id_pt2_lop')->tap(LopClosingWorkflow::constrainGolive(...));
         if ($request->get('status') === 'finish') {
-
-            $query->where('is_golive', 1);
-
+            LopClosingWorkflow::constrainGolive($query);
         } else {
-
-            // Inbox normal hanya menampilkan
-            // LOP yang belum Go Live
-            $query->where('is_golive', 0);
+            $query->whereNotIn('id_pt2_lop', $golive);
         }
 
         $assignedLops = $query

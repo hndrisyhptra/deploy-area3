@@ -23,6 +23,7 @@ use App\Models\SiteSurvey;
 use App\Models\User;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\EvidenceUploadLimits;
+use App\Services\LopClosingWorkflow;
 use App\Services\ProjectActivityService;
 use App\Services\Pt3FinishingLabeling;
 use App\Services\Pt3InstallationEvidence;
@@ -169,13 +170,15 @@ class WaspangController extends Controller
             ->latest('updated_at')
             ->get();
         $progressByProject = $this->goDeployProgressByProject($projects);
-        $projects = $projects->filter(function ($project) use ($filter, $progressByProject) {
-            $isReadyUt = $progressByProject->get($project->getKey())['complete'] ?? $this->isProjectReadyUt($project);
+        $closingLops = $this->closingLopsByProject($projects);
+        $projects = $projects->filter(function ($project) use ($filter, $progressByProject, $closingLops) {
+            $isReadyUt = $closingLops->has($project->getKey())
+                || ($progressByProject->get($project->getKey())['complete'] ?? $this->isProjectReadyUt($project));
 
             return $filter === 'complete' ? $isReadyUt : ! $isReadyUt;
         });
 
-        return view('waspang.inbox', compact('projects', 'search', 'filter', 'progressByProject'));
+        return view('waspang.inbox', compact('projects', 'search', 'filter', 'progressByProject', 'closingLops'));
     }
 
     public function readyUt()
@@ -201,10 +204,22 @@ class WaspangController extends Controller
             ->latest('updated_at')
             ->get();
         $progressByProject = $this->goDeployProgressByProject($projects);
-        $projects = $projects->filter(fn ($project) => $progressByProject->get($project->getKey())['complete']
-            ?? $this->isProjectReadyUt($project));
+        $closingLops = $this->closingLopsByProject($projects);
+        $projects = $projects->filter(fn ($project) => $closingLops->has($project->getKey())
+            || ($progressByProject->get($project->getKey())['complete'] ?? $this->isProjectReadyUt($project)));
 
-        return view('waspang.ready-ut', compact('projects', 'search', 'progressByProject'));
+        return view('waspang.ready-ut', compact('projects', 'search', 'progressByProject', 'closingLops'));
+    }
+
+    private function closingLopsByProject(Collection $projects): Collection
+    {
+        if ($projects->isEmpty()) {
+            return collect();
+        }
+
+        return app(LopClosingWorkflow::class)->eligibleLops(auth()->user(), 'pt3')
+            ->whereIntegerInRaw('project_id', $projects->modelKeys())
+            ->get(['id_lop', 'project_id', 'lop_name'])->groupBy('project_id');
     }
 
     private function goDeployProgressByProject(Collection $projects): Collection
