@@ -336,7 +336,7 @@ final class MigrationLedgerReconciler
     private function columnType(Connection $connection, string $table, string $column): ?string
     {
         return $connection->selectOne(
-            'SELECT column_type FROM information_schema.columns
+            'SELECT COLUMN_TYPE AS column_type FROM information_schema.columns
              WHERE table_schema = ? AND table_name = ? AND column_name = ?',
             [$connection->getDatabaseName(), $table, $column],
         )->column_type ?? null;

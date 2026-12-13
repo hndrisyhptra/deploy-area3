@@ -769,6 +769,8 @@
         </a>
         @endif
 
+        @include('admin.components.api-docs-sidebar-link', ['closeMobileSidebar' => true])
+
         @endif
     </nav>
 

@@ -776,6 +776,8 @@
         </a>
         @endif
 
+        @include('admin.components.api-docs-sidebar-link')
+
         @endif
     </nav>
 

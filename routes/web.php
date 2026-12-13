@@ -95,6 +95,16 @@ Route::middleware(['auth'])->group(function () {
 
     Route::get('/monitoring-assign', [MonitoringAssignController::class, 'index'])
         ->middleware('role:superadmin,admin_tif')->name('monitoring-assign.index');
+
+    // Dokumentasi API interaktif (Swagger UI) dan spesifikasi OpenAPI.
+    // Dokumentasi dan spesifikasi hanya untuk superadmin.
+    Route::view('/api-docs', 'api-docs')->middleware('role:superadmin')->name('api-docs');
+    Route::get('/api-docs/openapi.yaml', function () {
+        return response(file_get_contents(resource_path('docs/openapi.yaml')), 200, [
+            'Content-Type' => 'application/yaml; charset=UTF-8',
+            'Cache-Control' => 'private, no-store',
+        ]);
+    })->middleware('role:superadmin')->name('api-docs.spec');
 });
 
 /*
