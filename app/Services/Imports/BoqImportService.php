@@ -25,6 +25,7 @@ use RuntimeException;
 class BoqImportService
 {
     private const CHUNK_SIZE = 250;
+    private const INSERT_SIZE = 100;
 
     private array $designatorCache = [];
     private array $priceCache = [];
@@ -122,6 +123,9 @@ class BoqImportService
         $packageAssigned = 0;
         $packageConflict = 0;
         $totalHeaders = 0;
+        $resolvedHeaders = [];
+        $isPt2 = $import->project_type === 'pt2';
+        $boqLopKey = $isPt2 ? 'pt2_lop_id' : 'lop_id';
 
         for ($col = 2; $col <= $highestColumnIndex; $col++) {
             $columnLetter = Coordinate::stringFromColumnIndex($col);
@@ -133,7 +137,7 @@ class BoqImportService
 
             $totalHeaders++;
 
-            $resolved = $this->resolveLop(
+            $resolved = $resolvedHeaders[$headerValue] ??= $this->resolveLop(
                 $import->project_type,
                 (int) $import->customer_id,
                 $mappingBy,
@@ -208,20 +212,24 @@ class BoqImportService
             $matchedLop++;
             $matchedHeaders[] = $headerValue;
 
-            $hasExistingBoq = $import->project_type === 'pt2'
-                ? Pt2BoqItem::query()->where('pt2_lop_id', $lop->id_pt2_lop)->exists()
-                : BoqItem::query()->where('lop_id', $lop->id_lop)->exists();
-
-            if ($hasExistingBoq) {
-                $existingBoqHeaders++;
-                $existingHeaders[] = $headerValue;
-            }
-
             $headerMappings[$columnLetter] = [
                 'header' => $headerValue,
                 'lop' => $lop,
                 'blocked' => false,
             ];
+        }
+
+        $matchedLopIds = collect($headerMappings)->where('blocked', false)
+            ->map(fn (array $mapping) => (int) $mapping['lop']->getKey())->unique()->values();
+        if ($matchedLopIds->isNotEmpty()) {
+            $existingLops = ($isPt2 ? Pt2BoqItem::query() : BoqItem::query())
+                ->whereIntegerInRaw($boqLopKey, $matchedLopIds)->distinct()->pluck($boqLopKey)->flip();
+            foreach ($headerMappings as $mapping) {
+                if (! $mapping['blocked'] && $existingLops->has($mapping['lop']->getKey())) {
+                    $existingBoqHeaders++;
+                    $existingHeaders[] = $mapping['header'];
+                }
+            }
         }
 
         $headerSpreadsheet->disconnectWorksheets();
@@ -269,6 +277,8 @@ class BoqImportService
                 $import,
                 $packageId,
                 $designatorCustomerId,
+                $isPt2,
+                $matchedLopIds,
                 &$createdCount,
                 &$updatedCount,
                 &$unchangedCount,
@@ -281,11 +291,22 @@ class BoqImportService
                 &$readyLopIds,
                 &$chunkErrors
             ) {
+                if ($matchedLopIds->isNotEmpty()) {
+                    $lopModel = $isPt2 ? new Pt2Lop : new Lop;
+                    $key = $lopModel->getKeyName();
+                    DB::table($lopModel->getTable())->whereIntegerInRaw($key, $matchedLopIds)
+                        ->orderBy($key)->lockForUpdate()->pluck($key);
+                }
+                $pendingItems = [];
                 for ($row = $startRow; $row <= $endRow; $row++) {
                     $baseDesignator = strtoupper(trim((string) $sheet->getCell('A' . $row)->getValue()));
 
                     foreach ($headerMappings as $columnLetter => $mapping) {
-                        $qtyRaw = $sheet->getCell($columnLetter . $row)->getCalculatedValue();
+                        $coordinate = $columnLetter . $row;
+                        if (! $sheet->cellExists($coordinate)) {
+                            continue;
+                        }
+                        $qtyRaw = $sheet->getCell($coordinate)->getCalculatedValue();
 
                         if ($qtyRaw === null || $qtyRaw === '' || !is_numeric($qtyRaw)) {
                             continue;
@@ -379,27 +400,23 @@ class BoqImportService
                                 $priceMissing++;
                             }
 
-                            $totalPrice = $qty * $unitPrice;
-
-                            $created = $this->createBoqIfMissing(
-                                $import->project_type,
-                                $lop,
-                                $designator,
-                                $qty,
-                                $unitPrice,
-                                $totalPrice
-                            );
-
-                            if ($created) {
-                                $createdCount++;
-                            } else {
-                                $unchangedCount++;
+                            $pendingItems[] = $this->boqAttributes($isPt2, $lop, $designator, $qty, $unitPrice);
+                            if (count($pendingItems) === self::INSERT_SIZE) {
+                                $inserted = $this->insertMissingBoq($isPt2, $pendingItems);
+                                $createdCount += $inserted;
+                                $unchangedCount += count($pendingItems) - $inserted;
+                                $pendingItems = [];
                             }
                         }
                         if ($import->project_type === 'internal') {
                             $readyLopIds[$lop->getKey()] = $lop->getKey();
                         }
                     }
+                }
+                if ($pendingItems !== []) {
+                    $inserted = $this->insertMissingBoq($isPt2, $pendingItems);
+                    $createdCount += $inserted;
+                    $unchangedCount += count($pendingItems) - $inserted;
                 }
             });
 
@@ -598,83 +615,101 @@ class BoqImportService
         return $this->priceCache[$key];
     }
 
-    private function createBoqIfMissing(string $projectType, $lop, $designator, float $qty, float $unitPrice, float $totalPrice): bool
+    private function boqAttributes(bool $isPt2, $lop, Designator $designator, float $quantity, float $unitPrice): array
     {
-        if ($projectType === 'pt2') {
-            $existing = Pt2BoqItem::query()
-                ->where('pt2_lop_id', $lop->id_pt2_lop)
-                ->where(function ($q) use ($designator) {
-                    $q->where('designator_id', $designator->id_designator)
-                        ->orWhere('designator', $designator->designator);
-                })
-                ->exists();
+        $attributes = [
+            'designator_id' => $designator->id_designator,
+            'designator' => $designator->designator,
+            'item_name' => $designator->item_name,
+            'unit' => $designator->unit,
+            'quantity_plan' => $isPt2 ? $quantity : (int) $quantity,
+            'quantity_actual' => 0,
+        ];
 
-            if ($existing) {
-                return false;
-            }
-
-            try {
-                Pt2BoqItem::query()->create([
-                    'pt2_project_id' => $lop->pt2_project_id,
-                    'pt2_lop_id' => $lop->id_pt2_lop,
-                    'designator_id' => $designator->id_designator,
-                    'designator' => $designator->designator,
-                    'item_name' => $designator->item_name,
-                    'unit' => $designator->unit,
-                    'quantity_plan' => $qty,
-                    'quantity_actual' => 0,
-                    'unit_price' => $unitPrice,
-                    'total_price' => $totalPrice,
-                ]);
-
-                return true;
-            } catch (QueryException $e) {
-                if ($this->isDuplicateKey($e)) {
-                    return false;
-                }
-                throw $e;
-            }
+        if (! $isPt2) {
+            return $attributes + ['project_id' => $lop->project_id, 'lop_id' => $lop->id_lop];
         }
 
-        $existing = BoqItem::query()
-            ->where('lop_id', $lop->id_lop)
-            ->where(function ($q) use ($designator) {
-                $q->where('designator_id', $designator->id_designator)
-                    ->orWhere('designator', $designator->designator);
-            })
-            ->exists();
+        $timestamp = now()->toDateTimeString();
 
-        if ($existing) {
-            return false;
+        return $attributes + [
+            'pt2_project_id' => $lop->pt2_project_id,
+            'pt2_lop_id' => $lop->id_pt2_lop,
+            'unit_price' => $unitPrice,
+            'total_price' => $quantity * $unitPrice,
+            'created_at' => $timestamp,
+            'updated_at' => $timestamp,
+        ];
+    }
+
+    private function insertMissingBoq(bool $isPt2, array $items): int
+    {
+        $lopKey = $isPt2 ? 'pt2_lop_id' : 'lop_id';
+        $query = $isPt2 ? Pt2BoqItem::query() : BoqItem::query();
+        $lopIds = array_unique(array_column($items, $lopKey));
+        $designatorIds = array_unique(array_column($items, 'designator_id'));
+        $codes = array_unique(array_column($items, 'designator'));
+        $existing = (clone $query)->whereIntegerInRaw($lopKey, $lopIds)
+            ->where(fn ($match) => $match->whereIntegerInRaw('designator_id', $designatorIds)->orWhereIn('designator', $codes))
+            ->lockForUpdate()
+            ->toBase()->get([$lopKey, 'designator_id', 'designator']);
+
+        $byId = [];
+        $byCode = [];
+        foreach ($existing as $item) {
+            $byId[$item->{$lopKey}][$item->designator_id] = true;
+            $byCode[$item->{$lopKey}][mb_strtoupper(rtrim((string) $item->designator))] = true;
+        }
+
+        $newItems = [];
+        foreach ($items as $item) {
+            $lopId = $item[$lopKey];
+            $designatorId = $item['designator_id'];
+            $code = mb_strtoupper(rtrim((string) $item['designator']));
+            if (isset($byId[$lopId][$designatorId]) || isset($byCode[$lopId][$code])) {
+                continue;
+            }
+
+            $byId[$lopId][$designatorId] = true;
+            $byCode[$lopId][$code] = true;
+            $newItems[] = $item;
+        }
+
+        if ($newItems === []) {
+            return 0;
         }
 
         try {
-            BoqItem::query()->create([
-                'project_id' => $lop->project_id,
-                'lop_id' => $lop->id_lop,
-                'designator_id' => $designator->id_designator,
-                'designator' => $designator->designator,
-                'item_name' => $designator->item_name,
-                'unit' => $designator->unit,
-                'quantity_plan' => (int) $qty,
-                'quantity_actual' => 0,
-                'unit_price' => $unitPrice,
-                'total_price' => $totalPrice,
-            ]);
+            $query->insert($newItems);
 
-            return true;
-        } catch (QueryException $e) {
-            if ($this->isDuplicateKey($e)) {
-                return false;
+            return count($newItems);
+        } catch (QueryException $error) {
+            if (! $this->isDuplicateKey($error)) {
+                throw $error;
             }
-            throw $e;
         }
+
+        // A unique-key conflict may come from another workflow that writes BOQ.
+        // Retry individually so valid rows remain eligible and real DB errors surface.
+        $inserted = 0;
+        foreach ($newItems as $item) {
+            try {
+                $query->insert($item);
+                $inserted++;
+            } catch (QueryException $error) {
+                if (! $this->isDuplicateKey($error)) {
+                    throw $error;
+                }
+            }
+        }
+
+        return $inserted;
     }
 
-    private function isDuplicateKey(QueryException $e): bool
+    private function isDuplicateKey(QueryException $error): bool
     {
-        return (string) $e->getCode() === '23000'
-            || str_contains(strtolower($e->getMessage()), 'duplicate');
+        return ($error->errorInfo[1] ?? null) === 1062
+            || str_contains($error->getMessage(), 'UNIQUE constraint failed');
     }
 
     private function makeErrorRow(

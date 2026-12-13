@@ -9,7 +9,6 @@ use App\Models\Pt2Project;
 use App\Models\Pt3Preparation;
 use App\Models\Lop;
 use App\Models\User;
-use App\Models\Designator; // <-- TAMBAHKAN MODEL INI
 use App\Models\BoqItem;
 use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
@@ -212,11 +211,6 @@ class ProgramController extends Controller
                 ->groupBy('user_id')
                 ->pluck('active_count', 'user_id');
         }
-        $designators = $canManage
-            ? Designator::orderBy('designator', 'asc')
-                ->get(['id_designator', 'designator', 'item_name', 'unit'])
-            : collect();
-
         $preparationLopIds = $allPt3 && $canManage && $projects->isNotEmpty()
             && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
             ? Pt3Preparation::whereIn('project_id', $projects->getCollection()->modelKeys())->pluck('lop_id', 'project_id')
@@ -227,7 +221,6 @@ class ProgramController extends Controller
             'branches' => $branches,
             'assignableUsers' => $assignableUsers,
             'assignmentCounts' => $assignmentCounts,
-            'designators' => $designators, // <-- KIRIM VARIABELNYA KE BLADE
             'progressSummaries' => $progressSummaries,
             'regions' => $regions,
             'statusOptions' => $this->statusProgressOptions($stages),

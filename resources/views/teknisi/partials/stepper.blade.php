@@ -1,8 +1,7 @@
 @php
     // 1. AMBIL DATA DARI DATABASE BERDASARKAN LOP
-    $survey = $lop->surveys()->first();
-    // Menggunakan relasi evidences jika sudah di-eager load, atau panggil manual:
-    $evidences = $lop->evidences ?? \App\Models\Pt2Evidence::where('pt2_lop_id', $lop->id_pt2_lop)->get();
+    $survey = $lop->surveys->first();
+    $evidences = $lop->evidences;
     
     // 2. DETEKSI REJECTED EVIDENCES PER STEP
     // Cek apakah ada foto dengan status 'rejected' di masing-masing stage
@@ -27,7 +26,7 @@
     $hasEvSurvey = $evidences->where('stage', 'persiapan')->isNotEmpty();
     $hasEvInstalasi = $evidences->where('stage', 'instalasi')->isNotEmpty();
     $hasEvRedaman = $evidences->where('stage', 'finishing')->whereIn('evidence_type', ['redaman_port', 'foto_lainnya'])->isNotEmpty();
-    $hasDismantle = \App\Models\DismantlePt2::where('pt2_lop_id', $lop->id_pt2_lop)->exists();
+    $hasDismantle = $lop->dismantles_exists;
     
     // 4. LOGIKA CENTANG SELESAI (Syarat: Data Ada & TIDAK ADA YANG DIREJECT)
     $step1Done = $hasSurvey && $hasEvSurvey && !$step1Rejected; 
@@ -36,7 +35,7 @@
     $step4Done = $hasDismantle && !$step4Rejected; 
     
     // Asumsi Step 5 selesai jika Mancore sudah diinput oleh Teknisi
-    $step5Done = \App\Models\MancorePt2::where('pt2_lop_id', $lop->id_pt2_lop)->exists();
+    $step5Done = $lop->mancores_exists;
 
     // 5. DETEKSI HALAMAN AKTIF
     $route = Route::currentRouteName();

@@ -153,12 +153,7 @@ class Project extends Model
      */
     public function materialProgressItems(): array
     {
-        $this->loadMissing([
-            'boqItems.designatorData',
-            'boqItems.designatorDataByCode',
-            'lop',
-        ]);
-
+        $this->loadMissing('lop');
         $lop = $this->lop;
 
         $latestRound = $lop
@@ -206,7 +201,8 @@ class Project extends Model
             ];
         }
 
-        $items = ($this->boqItems ?? collect())->filter(function (BoqItem $boq) {
+        $this->loadMissing(['boqItems.designatorData', 'boqItems.designatorDataByCode']);
+        $items = $this->boqItems->filter(function (BoqItem $boq) {
             return $boq->quantity_plan !== null
                 && (str_starts_with((string) $boq->designator, 'M-')
                     || optional($boq->designatorData)->type === 'material'

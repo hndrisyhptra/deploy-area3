@@ -61,11 +61,10 @@ class BoqImportPerformanceTest extends TestCase
         DB::table('designator_package_prices')->insert(['designator_id' => 31, 'package_id' => 5, 'price' => 100]);
 
         $sheet = new Spreadsheet;
-        $sheet->getActiveSheet()->fromArray([
+        $sheet->getActiveSheet()->fromArray(array_merge([
             ['DESIGNATOR', 'LOP-A', null, 'LOP-A'],
             ['M-CABLE', 10, 500, 99],
-            ['M-CABLE', 80, 600, 100],
-        ]);
+        ], array_fill(0, 149, ['M-CABLE', 80, 600, 100])));
         (new Xlsx($sheet))->save(Storage::disk('local')->path('boq.xlsx'));
         $sheet->disconnectWorksheets();
 
@@ -81,16 +80,19 @@ class BoqImportPerformanceTest extends TestCase
         DB::enableQueryLog();
         try {
             app(BoqImportService::class)->process($import);
-            $queries = implode("\n", array_column(DB::getQueryLog(), 'query'));
+            $queryLog = array_column(DB::getQueryLog(), 'query');
+            $queries = implode("\n", $queryLog);
         } finally {
             DB::disableQueryLog();
         }
 
         $this->assertStringNotContainsString('select "customer_id" from "projects"', $queries);
+        $boqReads = array_filter($queryLog, fn (string $query) => str_contains($query, 'from "boq_items"'));
+        $this->assertLessThanOrEqual(4, count($boqReads), 'Pemeriksaan BOQ mengikuti jumlah batch.');
         $this->assertSame(ImportProcess::STATUS_COMPLETED, $import->status);
         $this->assertSame(1, $import->created_count);
-        $this->assertSame(3, $import->unchanged_count);
-        $this->assertSame(4, $import->summary['volume_items']);
+        $this->assertSame(299, $import->unchanged_count);
+        $this->assertSame(300, $import->summary['volume_items']);
         $this->assertSame(0, $import->summary['price_missing']);
         $this->assertDatabaseCount('boq_items', 1);
         $this->assertDatabaseHas('boq_items', ['lop_id' => 21, 'designator_id' => 31, 'quantity_plan' => 10]);

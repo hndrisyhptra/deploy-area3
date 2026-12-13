@@ -343,6 +343,7 @@
                             class="select2-dark mt-1 w-full h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500">
                         <option value="">Pilih Customer Terlebih Dahulu</option>
                     </select>
+                    <p id="priceDesignatorError" role="status" class="mt-2 hidden text-xs text-red-600 dark:text-red-400"></p>
                 </div>
 
                 <div>
@@ -376,8 +377,8 @@
                     Batal
                 </button>
 
-                <button type="submit"
-                        class="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold">
+                <button id="priceSubmit" type="submit"
+                        class="h-10 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold disabled:opacity-50">
                     Simpan
                 </button>
 
@@ -451,7 +452,7 @@
                     <select id="import_price_customer_id_select" onchange="updateImportPriceHiddenId()"
                             class="w-full h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm focus:ring-2 focus:ring-blue-500">
                         <option value="">-- Pilih Customer --</option>
-                        @foreach(\App\Models\Customer::where('id_customer', '!=', 1)->active()->get() as $c)
+                        @foreach($customers->where('id_customer', '!=', 1) as $c)
                             <option value="{{ $c->id_customer }}">{{ $c->customer_name }}</option>
                         @endforeach
                     </select>
@@ -576,9 +577,27 @@
 </script>
 
 <script>
-// Load data master dari backend untuk JS logic
-const allDesignators = @json($designators);
 const allPackages = @json($packages);
+const priceDesignatorUrl = @json(route('projects.boq.designators'));
+const priceDesignatorRequests = new Map();
+let priceSelection = 0;
+
+function loadPriceDesignators(customerId) {
+    if (!priceDesignatorRequests.has(customerId)) {
+        const url = new URL(priceDesignatorUrl, window.location.origin);
+        url.searchParams.set('customer_id', customerId);
+        const request = fetch(url, { headers: { Accept: 'application/json' } }).then(response => {
+            if (!response.ok) throw new Error('Designator gagal dimuat');
+            return response.json();
+        }).catch(error => {
+            priceDesignatorRequests.delete(customerId);
+            throw error;
+        });
+        priceDesignatorRequests.set(customerId, request);
+    }
+
+    return priceDesignatorRequests.get(customerId);
+}
 
 function initDesignatorSelect()
 {
@@ -595,23 +614,22 @@ function initDesignatorSelect()
     });
 }
 
-function updateDependentDropdowns(selectedDesig = '', selectedPkg = '') {
+async function updateDependentDropdowns(selectedDesig = '', selectedPkg = '') {
+    const selection = ++priceSelection;
     const customerId = document.getElementById('modal_customer_id').value;
     const pkgSelect = document.getElementById('package_id');
     const desigSelect = $('#designator_id');
+    const submit = document.getElementById('priceSubmit');
+    const errorMessage = document.getElementById('priceDesignatorError');
 
     pkgSelect.innerHTML = '<option value="">Pilih Package</option>';
-    desigSelect.empty().append('<option value="">Pilih Designator</option>');
+    desigSelect.empty().append(new Option(customerId ? 'Memuat designator…' : 'Pilih Customer Terlebih Dahulu', ''))
+        .prop('disabled', true).trigger('change');
+    submit.disabled = true;
+    errorMessage.classList.add('hidden');
+    pkgSelect.disabled = !customerId;
 
-    if (!customerId) {
-        pkgSelect.disabled = true;
-        desigSelect.prop('disabled', true);
-        desigSelect.trigger('change');
-        return;
-    }
-
-    pkgSelect.disabled = false;
-    desigSelect.prop('disabled', false);
+    if (!customerId) return;
 
     // Filter packages
     const filteredPkgs = allPackages.filter(p => p.customer_id == customerId);
@@ -620,15 +638,31 @@ function updateDependentDropdowns(selectedDesig = '', selectedPkg = '') {
         pkgSelect.appendChild(opt);
     });
 
-    // Filter designators
-    const filteredDesigs = allDesignators.filter(d => d.customer_id == customerId);
+    let filteredDesigs;
+    try {
+        filteredDesigs = await loadPriceDesignators(customerId);
+    } catch {
+        if (selection !== priceSelection) return;
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'ml-1 font-semibold underline';
+        retry.textContent = 'Coba lagi';
+        retry.onclick = () => updateDependentDropdowns(selectedDesig, pkgSelect.value);
+        errorMessage.replaceChildren('Designator gagal dimuat.', retry);
+        errorMessage.classList.remove('hidden');
+        return;
+    }
+    if (selection !== priceSelection) return;
+
+    desigSelect.empty().append(new Option('Pilih Designator', ''));
     filteredDesigs.forEach(d => {
         let typeBadge = d.type ? ` (${d.type.toUpperCase()})` : '';
         let opt = new Option(`${d.designator} - ${d.item_name}${typeBadge}`, d.id_designator, false, d.id_designator == selectedDesig);
         desigSelect.append(opt);
     });
 
-    desigSelect.trigger('change');
+    desigSelect.prop('disabled', false).trigger('change');
+    submit.disabled = false;
 }
 
 function openPriceModal()

@@ -4,7 +4,7 @@
 @php
     $lop = $project->lop; // Data LOP yang sudah di-inject
     $mancore = $project->pt2Mancore;
-    $step5Completed = $mancore ? true : false;
+    $step5Completed = $mancore !== null;
     
     // LOGIKA STATUS MENGGUNAKAN LOP (Kunci Masalah Ada di Sini)
     $isWaitingSdi = $lop->sdi_approval_status === 'pending';
@@ -119,10 +119,13 @@
                     <button type="button" 
                             onclick="confirmSendSdi()" 
                             class="h-10 px-5 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-sm font-bold inline-flex items-center justify-center transition shadow-md gap-2" 
-                            {{ !$step5Completed ? 'disabled' : '' }}>
+                            @disabled($sdiReadinessIssue)>
                         Kirim ke SDI 🚀
                     </button>
                 </form>
+                @if($sdiReadinessIssue || $errors->has('verification'))
+                    <p class="text-sm text-amber-700 dark:text-amber-300" role="status">{{ $errors->first('verification') ?: $sdiReadinessIssue }}</p>
+                @endif
 
                 {{-- TOMBOL GENERATE BERKAS: DISABLE --}}
                 <button type="button" disabled class="h-10 px-5 rounded-xl bg-gray-200 dark:bg-gray-800 text-gray-400 cursor-not-allowed text-sm font-bold inline-flex items-center justify-center border border-gray-300 dark:border-gray-700 gap-2">

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Pt2Lop;
 use App\Services\ProjectActivityService;
+use App\Services\Pt2GoliveReadiness;
 use App\Services\SdiGoliveCaptures;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Http\Request;
@@ -76,10 +77,12 @@ class SdiController extends Controller
                 'golive_evidence' => SdiGoliveCaptures::rules(! $savedUim),
                 'capture_ihld' => SdiGoliveCaptures::rules(),
             ], [], ['golive_evidence' => 'Capture UIM', 'capture_ihld' => 'Capture IHLD']);
+            Pt2GoliveReadiness::ensure($lop);
             $directory = 'evidences/golive/pt2/'.$lop->id_pt2_lop;
 
             $lop->update([
                 'is_golive' => 1,
+                'status_progress' => 'golive',
                 'sdi_approval_status' => 'approved',
                 'golive_evidence_path' => $savedUim ?: $captures->store($files['golive_evidence'], $directory),
                 'capture_ihld_path' => $captures->store($files['capture_ihld'], $directory),

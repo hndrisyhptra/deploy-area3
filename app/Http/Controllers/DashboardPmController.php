@@ -52,7 +52,12 @@ class DashboardPmController extends Controller
         $summaryData = null;
 
         if ($activeTab === 'summary') {
-            $summaryData = $movementSummary->build($summaryDate, $this->regionBranchMap(), $request->user());
+            $positionsOnly = $request->query('data') === 'positions';
+            $summaryData = $movementSummary->build($summaryDate, $this->regionBranchMap(), $request->user(), $positionsOnly);
+
+            if ($positionsOnly) {
+                return response()->json($movementSummary->stagingData($summaryData));
+            }
         } else {
             [$stageCube, $pt2StageCube] = $this->deploymentCubes($request->user());
         }
@@ -180,10 +185,15 @@ class DashboardPmController extends Controller
             return array_fill_keys($stageKeys, 0) + ['total' => 0];
         };
 
-        $stageRows = DB::table('lops as l')
+        $lops = DB::table('lops as l')
             ->join('projects as p', 'l.project_id', '=', 'p.id_project')
             ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l'))
-            ->get(['l.branch', 'l.status_progress', 'l.is_golive', DB::raw('UPPER(TRIM(p.program)) as program')]);
+            ->select('l.branch', 'l.status_progress', 'l.is_golive')
+            ->selectRaw('UPPER(TRIM(p.program)) as program');
+        $stageRows = DB::query()->fromSub($lops, 'scoped_lops')
+            ->select('branch', 'program', 'status_progress', 'is_golive')
+            ->selectRaw('COUNT(*) as lop_count')
+            ->groupBy('branch', 'program', 'status_progress', 'is_golive')->get();
 
         $stageCubeAccumulator = [];
 
@@ -208,8 +218,8 @@ class DashboardPmController extends Controller
                 ];
             }
 
-            $stageCubeAccumulator[$cubeKey][$stageKey]++;
-            $stageCubeAccumulator[$cubeKey]['total']++;
+            $stageCubeAccumulator[$cubeKey][$stageKey] += (int) $row->lop_count;
+            $stageCubeAccumulator[$cubeKey]['total'] += (int) $row->lop_count;
         }
 
         return array_values($stageCubeAccumulator);
@@ -1286,14 +1296,15 @@ class DashboardPmController extends Controller
             return array_fill_keys($stageKeys, 0) + ['total' => 0];
         };
 
-        $stageRows = DB::table('pt2_lops as l')
+        $lops = DB::table('pt2_lops as l')
             ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
             ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l', true, 'p'))
-            ->get([
-                DB::raw("COALESCE(NULLIF(TRIM(l.branch), ''), p.branch) as branch"),
-                'l.status_progress',
-                DB::raw('COALESCE(l.is_golive, 0) as is_golive'),
-            ]);
+            ->select('l.status_progress')
+            ->selectRaw("COALESCE(NULLIF(TRIM(l.branch), ''), p.branch) as branch, COALESCE(l.is_golive, 0) as is_golive");
+        $stageRows = DB::query()->fromSub($lops, 'scoped_lops')
+            ->select('branch', 'status_progress', 'is_golive')
+            ->selectRaw('COUNT(*) as lop_count')
+            ->groupBy('branch', 'status_progress', 'is_golive')->get();
 
         $stageCubeAccumulator = [];
 
@@ -1315,8 +1326,8 @@ class DashboardPmController extends Controller
                 ];
             }
 
-            $stageCubeAccumulator[$cubeKey][$stageKey]++;
-            $stageCubeAccumulator[$cubeKey]['total']++;
+            $stageCubeAccumulator[$cubeKey][$stageKey] += (int) $row->lop_count;
+            $stageCubeAccumulator[$cubeKey]['total'] += (int) $row->lop_count;
         }
 
         return array_values($stageCubeAccumulator);

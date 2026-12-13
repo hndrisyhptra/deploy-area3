@@ -38,12 +38,6 @@
 
     $approvedCount = 0;
 
-    // Sumber item memakai nama kanonik LopMeasurementCheck. Query eviden
-    // tetap menerima alias lama agar upload sebelum refactor tidak hilang.
-    $measurementChecksByKey = $project->lop
-        ? \App\Models\LopMeasurementCheck::where('lop_id', $project->lop->id_lop)->get()->keyBy('item_key')
-        : collect();
-
     foreach ($requirements as $req) {
         $items = $project->evidences
             ->where('stage', 'pengukuran')

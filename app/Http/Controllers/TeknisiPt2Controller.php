@@ -13,6 +13,7 @@ use App\Models\BoqItem; // Atau Pt2BoqItem jika Anda menggunakannya, di sini kit
 use App\Models\Designator;
 use App\Models\User;
 use App\Services\EvidenceUploadLimits;
+use App\Services\Pt2GoliveReadiness;
 use App\Services\LopClosingWorkflow;
 use App\Services\ProjectActivityService;
 use Illuminate\Http\Request;
@@ -104,9 +105,16 @@ class TeknisiPt2Controller extends Controller
         );
     }
 
+    private function stepperLop($lopId, array $relations = []): Pt2Lop
+    {
+        return Pt2Lop::with(['surveys', 'project', 'evidences', ...$relations])
+            ->withExists(['dismantles', 'mancores'])
+            ->findOrFail($lopId);
+    }
+
     public function step1($lop_id)
     {
-        $lop = Pt2Lop::with(['surveys', 'boqItems.designatorData', 'project'])->findOrFail($lop_id);
+        $lop = $this->stepperLop($lop_id, ['boqItems.designatorData']);
         
         $designators = Designator::where('type', 'material')
                         ->orWhere('designator', 'LIKE', 'M-%')
@@ -193,31 +201,17 @@ class TeknisiPt2Controller extends Controller
 
     public function step1Eviden($lop_id)
     {
-        $lop = Pt2Lop::with(['surveys', 'project'])->findOrFail($lop_id);
-        $survey = $lop->surveys()->first();
+        $lop = $this->stepperLop($lop_id);
+        $survey = $lop->surveys->first();
 
         if (!$survey || $survey->has_kendala) {
             return redirect()->route('teknisi.pt2.inbox')->with('error', 'Project ini terkendala atau survey belum lengkap.');
         }
 
         $mode = $survey->mode;
-        $requiredEvidences = [];
+        $requiredEvidences = Pt2GoliveReadiness::PREPARATION_PHOTOS[$mode] ?? [];
 
-        if ($mode === 'A') {
-            $requiredEvidences = ['power_in' => 'Foto Eviden Power IN', 'power_out' => 'Foto Eviden Power OUT'];
-        } elseif ($mode === 'B') {
-            $requiredEvidences = [
-                'base_tray_feeder' => 'Foto Eviden Base Tray Feeder', 'base_tray_distribusi' => 'Foto Eviden Base Tray Distribusi',
-                'power_in_feeder' => 'Foto Power IN Feeder', 'power_out_splitter' => 'Foto Power OUT Splitter Ex'
-            ];
-        } elseif ($mode === 'C') {
-            $requiredEvidences = ['base_tray_feeder' => 'Foto Eviden Base Tray Feeder', 'base_tray_distribusi' => 'Foto Eviden Base Tray Distribusi'];
-        }
-
-        $existingEvidences = Pt2Evidence::where('pt2_lop_id', $lop_id)
-            ->where('stage', 'persiapan')
-            ->get()
-            ->groupBy('evidence_type');
+        $existingEvidences = $lop->evidences->where('stage', 'persiapan')->groupBy('evidence_type');
 
         $project = $lop->project; // Untuk kompatibilitas view
         return view('teknisi.pt2.step1_eviden', compact('lop', 'project', 'mode', 'requiredEvidences', 'existingEvidences'));
@@ -379,8 +373,8 @@ class TeknisiPt2Controller extends Controller
 
     public function step2Eviden($lop_id)
     {
-        $lop = Pt2Lop::with(['surveys', 'project'])->findOrFail($lop_id);
-        $survey = $lop->surveys()->first();
+        $lop = $this->stepperLop($lop_id);
+        $survey = $lop->surveys->first();
 
         if (!$survey) {
             return redirect()->route('teknisi.pt2.inbox')->with('error', 'Survey belum dilakukan.');
@@ -388,15 +382,9 @@ class TeknisiPt2Controller extends Controller
 
         $mode = $survey->mode;
         
-        $requiredEvidences = [
-            'material' => 'Foto Material / Barang Tiba',
-            'progress_instalasi' => 'Foto Progress Instalasi',
-        ];
+        $requiredEvidences = Pt2GoliveReadiness::INSTALLATION_PHOTOS;
 
-        $existingEvidences = Pt2Evidence::where('pt2_lop_id', $lop_id)
-            ->where('stage', 'instalasi') 
-            ->get()
-            ->groupBy('evidence_type');
+        $existingEvidences = $lop->evidences->where('stage', 'instalasi')->groupBy('evidence_type');
 
         $project = $lop->project;
         return view('teknisi.pt2.step2_eviden', compact('lop', 'project', 'mode', 'requiredEvidences', 'existingEvidences'));
@@ -444,8 +432,8 @@ class TeknisiPt2Controller extends Controller
 
     public function step3Eviden($lop_id)
     {
-        $lop = Pt2Lop::with(['surveys', 'project'])->findOrFail($lop_id);
-        $survey = $lop->surveys()->first();
+        $lop = $this->stepperLop($lop_id);
+        $survey = $lop->surveys->first();
 
         if (!$survey) {
             return redirect()->route('teknisi.pt2.inbox')->with('error', 'Survey belum dilakukan.');
@@ -471,10 +459,7 @@ class TeknisiPt2Controller extends Controller
             'foto_lainnya' => 'Foto Tambahan / Lainnya (Opsional)',
         ];
 
-        $existingEvidences = Pt2Evidence::where('pt2_lop_id', $lop_id)
-            ->where('stage', 'finishing')
-            ->get()
-            ->groupBy('evidence_type');
+        $existingEvidences = $lop->evidences->where('stage', 'finishing')->groupBy('evidence_type');
 
         $project = $lop->project;
         return view('teknisi.pt2.step3_eviden', compact('lop', 'project', 'mode', 'requiredEvidences', 'optionalEvidences', 'existingEvidences', 'targetPortCount'));
@@ -521,15 +506,12 @@ class TeknisiPt2Controller extends Controller
 
     public function step4Eviden($lop_id)
     {
-        $lop = Pt2Lop::with('project')->findOrFail($lop_id);
+        $lop = $this->stepperLop($lop_id);
 
         $dismantles = DismantlePt2::where('pt2_lop_id', $lop_id)->get();
         $odpData = $dismantles->where('category', 'ODP')->first();
         
-        $existingEvidences = Pt2Evidence::where('pt2_lop_id', $lop_id)
-            ->where('stage', 'finishing')
-            ->get()
-            ->groupBy('evidence_type');
+        $existingEvidences = $lop->evidences->where('stage', 'finishing')->groupBy('evidence_type');
 
         $project = $lop->project;
         return view('teknisi.pt2.step4_eviden', compact('lop', 'project', 'dismantles', 'odpData', 'existingEvidences'));
@@ -617,7 +599,7 @@ class TeknisiPt2Controller extends Controller
 
     public function step5($lop_id)
     {
-        $lop = Pt2Lop::with('project')->findOrFail($lop_id);
+        $lop = $this->stepperLop($lop_id);
         
         $mancore = MancorePt2::where('pt2_lop_id', $lop_id)->first();
         $project = $lop->project;

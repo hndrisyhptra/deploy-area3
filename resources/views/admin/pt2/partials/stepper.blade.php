@@ -2,7 +2,7 @@
     @php
         // Pastikan variabel $lop tersedia (di-inject dari blade parent)
         $evidences = $lop->evidences ?? collect();
-        $survey = $lop->surveys()->first(); 
+        $survey = $lop->surveys->first();
 
         // =========================================================
         // STEP 1: Survey & Persiapan
@@ -50,7 +50,7 @@
         // =========================================================
         // STEP 5: Mancore
         // =========================================================
-        $mancoreExists = \App\Models\MancorePt2::where('pt2_lop_id', $lop->id_pt2_lop)->exists();
+        $mancoreExists = $lop->mancores_exists;
         $step5Rejected = false; // Mancore tidak ada eviden foto, jadi tidak ada reject foto
         $step5Done = $mancoreExists;
 

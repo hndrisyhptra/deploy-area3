@@ -23,10 +23,7 @@ use PhpOffice\PhpWord\TemplateProcessor;
  * umum yang dipakai berulang tetap keisi karena TemplateProcessor mengisi
  * SEMUA occurrence dari tag yang sama di seluruh dokumen.
  *
- * Tidak ada section OTDR terpisah di LACT (berbeda dari BAUT) -- dikonfirmasi
- * lewat pdftotext + render visual 15 halaman contoh: TOC menyebut "Hasil Ukur
- * OPM & OTDR" tapi isinya cuma OPM ports + Distribusi ODC, tidak ada halaman
- * OTDR tersendiri, jadi template LACT tidak punya tag otdr_*.
+ * Tambahkan lampiran OTDR saat BAUT final menyertakan foto OTDR.
  */
 class LactDocumentGenerator
 {
@@ -46,7 +43,22 @@ class LactDocumentGenerator
 
     public function generate(string $templatePath, string $outputPath, array $data): void
     {
-        $tp = new TemplateProcessor($templatePath);
+        $tp = new class($templatePath) extends TemplateProcessor
+        {
+            public function appendOtdrAttachment(): void
+            {
+                $xml = $this->tempDocumentMainPart;
+                $offset = strrpos($xml, '<w:sectPr') ?: strrpos($xml, '</w:body>');
+                if ($offset === false) {
+                    throw new \RuntimeException('Template LACT tidak memiliki bagian akhir dokumen.');
+                }
+                $attachment = '<w:p><w:r><w:br w:type="page"/></w:r></w:p>'
+                    .'<w:p><w:r><w:rPr><w:b/></w:rPr><w:t>Lampiran Hasil Ukur OTDR</w:t></w:r></w:p>'
+                    .'<w:p><w:r><w:t>$'.'{lact_otdr_img}</w:t></w:r></w:p>'
+                    .'<w:p><w:r><w:t>$'.'{lact_otdr_caption}</w:t></w:r></w:p>';
+                $this->tempDocumentMainPart = substr_replace($xml, $attachment, $offset, 0);
+            }
+        };
 
         $this->fillSimpleFields($tp, $data);
         $this->fillBoqTable($tp, $data['boq_items'] ?? []);
@@ -54,6 +66,10 @@ class LactDocumentGenerator
         $this->fillOpmGrid($tp, $data['opm_photos'] ?? [], (int) ($data['opm_slot_count'] ?? 1));
         $this->fillDistribusiOdc($tp, $data['distribusi_odc_photo'] ?? null);
         $this->fillSingleSlot($tp, 'mancore', $data['mancore_photo'] ?? null);
+        if (isset($data['otdr_photo'])) {
+            $tp->appendOtdrAttachment();
+            $this->setPhotoSlot($tp, 'lact_otdr_img', 'lact_otdr_caption', $data['otdr_photo'], self::IMG_WIDE, 1);
+        }
 
         $dir = dirname($outputPath);
         if (!is_dir($dir)) {

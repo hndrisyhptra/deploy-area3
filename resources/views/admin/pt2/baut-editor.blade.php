@@ -20,7 +20,7 @@
                 · IHLD: <span class="font-mono text-cyan-600 dark:text-cyan-400">{{ $lop->id_ihld ?? '-' }}</span>
             </p>
         </div>
-        <a href="{{ route('admin.pt2.mancore', $lop->id_pt2_lop) }}" class="h-10 px-4 rounded-xl border border-gray-300 dark:border-gray-700 inline-flex items-center text-sm font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition shrink-0">
+        <a href="{{ auth()->user()->role === 'waspang_tif' ? route('closing.show', ['pt2', $lop->getKey()]) : route('admin.pt2.mancore', $lop->getKey()) }}" class="h-10 px-4 rounded-xl border border-gray-300 dark:border-gray-700 inline-flex items-center text-sm font-bold text-gray-700 dark:text-gray-300 hover:bg-gray-50 dark:hover:bg-gray-800 transition shrink-0">
             ← Kembali
         </a>
     </div>

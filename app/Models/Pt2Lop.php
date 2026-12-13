@@ -5,6 +5,7 @@ use App\Models\Scopes\OperationalLocationScope;
 use App\Services\MitraAssignments;
 use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 #[ScopedBy(OperationalLocationScope::class)]
 class Pt2Lop extends Model
@@ -48,6 +49,18 @@ class Pt2Lop extends Model
     public function mancores()
     {
         return $this->hasMany(MancorePt2::class, 'pt2_lop_id', 'id_pt2_lop');
+    }
+
+    public function finalBautDocument(): HasOne
+    {
+        return $this->hasOne(BautGeneratePt2::class, 'pt2_lop_id')
+            ->ofMany(['id_baut_generate' => 'max'], fn ($query) => $query->where('status', 'final'));
+    }
+
+    public function finalLactDocument(): HasOne
+    {
+        return $this->hasOne(LactGeneratePt2::class, 'pt2_lop_id')
+            ->ofMany(['id_lact_generate' => 'max'], fn ($query) => $query->where('status', 'final'));
     }
 
     public function dismantles()

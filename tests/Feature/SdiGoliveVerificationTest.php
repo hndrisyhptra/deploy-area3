@@ -30,6 +30,9 @@ class SdiGoliveVerificationTest extends TestCase
                 completed_at TEXT, completed_by INTEGER, note TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE pro_assign (id_proassign INTEGER PRIMARY KEY, project_id INTEGER, waspang_id INTEGER, teknisi_id INTEGER);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER, teknisi_id INTEGER);
+            CREATE TABLE mancores_pt2 (pt2_lop_id INTEGER);
+            CREATE TABLE surveys_pt2 (pt2_lop_id INTEGER, mode TEXT, pm_approval_status TEXT);
+            CREATE TABLE pt2_evidences (id_pt2_evidence INTEGER PRIMARY KEY, pt2_lop_id INTEGER, stage TEXT, evidence_type TEXT, status TEXT);
             CREATE TABLE project_activity_logs (id_project_activity INTEGER PRIMARY KEY, project_id INTEGER, lop_id INTEGER,
                 user_id INTEGER, target_user_id INTEGER, evidence_id INTEGER, activity_type TEXT, title TEXT, description TEXT,
                 stage TEXT, status_before TEXT, status_after TEXT, meta TEXT, created_at TEXT, updated_at TEXT);
@@ -43,7 +46,23 @@ class SdiGoliveVerificationTest extends TestCase
             INSERT INTO pt2_lops (id_pt2_lop, pt2_project_id, lop_name, branch, status_progress, sdi_approval_status) VALUES
                 (1, 1, 'LOP PT2', 'KUPANG', 'fi_ogp_golive', 'pending'), (2, 2, 'LOP UNTSEL', 'KUPANG', 'fi_ogp_golive', 'pending');
             INSERT INTO lop_golive_submissions VALUES (1, 1, 'submitted', 'valins.jpg', 'abd.pdf', 'map.kml', 'mancore.jpg');
+            INSERT INTO mancores_pt2 VALUES (1), (2);
+            INSERT INTO surveys_pt2 VALUES (1, 'C', 'approved'), (2, 'C', 'approved');
         SQL);
+        foreach ([1, 2] as $lop) {
+            $photos = [
+                'persiapan' => ['base_tray_feeder', 'base_tray_distribusi'],
+                'instalasi' => ['material', 'progress_instalasi'],
+                'finishing' => array_fill(0, 8, 'redaman_port'),
+            ];
+            foreach ($photos as $stage => $types) {
+                foreach ($types as $type) {
+                    DB::table('pt2_evidences')->insert([
+                        'pt2_lop_id' => $lop, 'stage' => $stage, 'evidence_type' => $type, 'status' => 'approved',
+                    ]);
+                }
+            }
+        }
         (require database_path('migrations/2026_09_08_090800_create_lop_golive_verifications_table.php'))->up();
         DB::table('lop_golive_verifications')->insert(['lop_id' => 2, 'capture_uim_path' => 'history/uim.png']);
         (require database_path('migrations/2026_12_13_100000_add_capture_ihld_to_golive_verification.php'))->up();
@@ -82,7 +101,7 @@ class SdiGoliveVerificationTest extends TestCase
             $uimField => UploadedFile::fake()->image('uim.png'),
             'capture_ihld' => UploadedFile::fake()->image('ihld.png')->size(10240),
         ])->assertSessionHasNoErrors()->assertSessionHas('success');
-        $this->assertDatabaseHas($lopTable, [$lopKey => $id, 'is_golive' => 1]);
+        $this->assertDatabaseHas($lopTable, [$lopKey => $id, 'is_golive' => 1, 'status_progress' => 'golive']);
         $verification = DB::table($captureTable)->where($captureKey, $id)->first();
         Storage::disk('public')->assertExists([$verification->{$uimColumn}, $verification->capture_ihld_path]);
 
@@ -105,6 +124,24 @@ class SdiGoliveVerificationTest extends TestCase
         $this->get(route('sdi.golive.show', 1))->assertOk()->assertSee('2. Upload Capture IHLD');
         $this->get(route('sdi.golive.show', 2))->assertOk()->assertSee('history/uim.png')
             ->assertDontSee('2. Upload Capture IHLD');
+    }
+
+    public function test_pt2_requires_mancore_and_approved_evidence_when_sent_and_finalized(): void
+    {
+        DB::table('pt2_lops')->where('id_pt2_lop', 1)->update(['sdi_approval_status' => null]);
+        DB::table('pt2_evidences')->where('id_pt2_evidence', 1)->update(['status' => 'rejected']);
+        $send = route('admin.pt2.sendToSdi', 1);
+        $this->actingAs(User::findOrFail(2))->post($send)->assertSessionHasErrors('verification');
+        $this->assertDatabaseHas('pt2_lops', ['id_pt2_lop' => 1, 'sdi_approval_status' => null]);
+        DB::table('pt2_evidences')->where('id_pt2_evidence', 1)->update(['status' => 'approved']);
+        $this->post($send)->assertSessionHasNoErrors();
+        $this->assertDatabaseHas('pt2_lops', ['id_pt2_lop' => 1, 'sdi_approval_status' => 'pending']);
+        DB::table('mancores_pt2')->where('pt2_lop_id', 1)->delete();
+        $this->actingAs(User::findOrFail(1))->post(route('sdi.eksekusi.golive', 1), [
+            'golive_evidence' => UploadedFile::fake()->image('uim.png'),
+            'capture_ihld' => UploadedFile::fake()->image('ihld.png'),
+        ])->assertSessionHasErrors('verification');
+        $this->assertSame([], Storage::disk('public')->allFiles());
     }
 
     public function test_pending_pt3_can_reuse_a_saved_uim_and_other_roles_cannot_finalize(): void

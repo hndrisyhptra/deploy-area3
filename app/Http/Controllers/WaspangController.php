@@ -2,6 +2,8 @@
 
 namespace App\Http\Controllers;
 
+use App\Rules\InstallationPhotoExif;
+
 use App\Models\BoqItem;
 use App\Models\BoqSurveyRound;
 use App\Models\BoqSurveyRoundItem;
@@ -541,7 +543,7 @@ class WaspangController extends Controller
     {
         $project = $this->getAssignedProject($id);
         $mitraUploads = $this->requireManagedPreviousUploads($project, 'instalasi');
-        $persiapanComplete = $mitraUploads || $this->isPersiapanUploaded($id);
+        $persiapanComplete = $mitraUploads || $this->isPersiapanUploaded($project);
         abort_unless($persiapanComplete, 403);
 
         // Section AD: sumber item Material = ronde BOQ Survey TERBARU yang
@@ -571,8 +573,11 @@ class WaspangController extends Controller
             : $unitItem->keys()->first();
 
         $instalasiComplete = $boqTotal > 0 && $boqUploaded >= $boqTotal;
-        $pengukuranComplete = $mitraUploads?->submitted('pengukuran') ?? $this->isPengukuranUploaded($id);
-        $finishingComplete = $this->isFinishingUploaded($id);
+        $measurementTypes = ['otdr', 'opm', 'kedalaman'];
+        $pengukuranComplete = $mitraUploads?->submitted('pengukuran')
+            ?? $project->evidences->where('stage', 'pengukuran')->whereIn('evidence_type', $measurementTypes)
+                ->pluck('evidence_type')->unique()->count() === count($measurementTypes);
+        $finishingComplete = $project->evidences->contains('stage', 'finishing');
 
         $revisionHistories = $materialBoqItems->isEmpty() ? collect() : EvidenceRevisionHistory::query()
             ->join('evidences', 'evidences.id_evidence', '=', 'evidence_revision_histories.evidence_id')
@@ -2054,18 +2059,9 @@ class WaspangController extends Controller
     public function reviewFinal($id)
     {
         // 1. Validasi hak akses penugasan waspang
-        $project = $this->getAssignedProject($id);
-
-        // 2. Load ulang relasi secara eksplisit untuk menjamin keakuratan data
-        $project->load([
-            'lop',
-            'boqItems' => function ($query) {
-                // Ikut sertakan data master designator untuk mendapatkan nama, unit, dan tipe
-                $query->with('designatorData');
-            },
-            'evidences' => function ($query) {
-                $query->where('status', 'approved');
-            },
+        $project = $this->getAssignedProject($id, [
+            'boqItems.designatorData',
+            'evidences' => fn ($query) => $query->where('status', 'approved'),
         ]);
 
         // 3. Pisahkan item berdasarkan arsitektur modul Anda (KPI vs Non-KPI / Material)
@@ -2265,14 +2261,17 @@ class WaspangController extends Controller
     }
 
     // WASPANG STAGE HELPER PRIVATE
-    private function getAssignedProject($id)
+    private function getAssignedProject($id, array $relations = [
+        'boqItems.designatorData', 'boqItems.designatorDataByCode', 'evidences', 'lops.stage',
+    ]): Project
     {
         $preparation = $this->authorizeMobileAssignment($id);
-        $project = Project::with(['boqItems.designatorData', 'boqItems.designatorDataByCode', 'evidences', 'lop.stage', 'lops.stage'])
-            ->findOrFail($id);
+        $project = Project::with($relations)->when(! $preparation, fn ($query) => $query->with('lop.stage'))->findOrFail($id);
 
         if ($preparation) {
-            $lop = $project->lops->find($preparation->lop_id);
+            $lop = $project->relationLoaded('lops')
+                ? $project->lops->find($preparation->lop_id)
+                : $project->lops()->with('stage')->find($preparation->lop_id);
             abort_unless($lop, 404, 'LOP tidak tersedia pada penugasan ini.');
             $project->setRelation('lop', $lop);
         }
@@ -2351,7 +2350,7 @@ class WaspangController extends Controller
             ->get(['lop_id', 'stage', 'evidence_type', 'status']);
     }
 
-    private function isPersiapanUploaded($projectId)
+    private function isPersiapanUploaded(Project $project): bool
     {
         // Revisi stepper (Step 2 "Persiapan Instalasi" kini halaman sendiri,
         // BUKAN pass-through lagi): gerbang ke halaman Instalasi (Step 3)
@@ -2362,76 +2361,15 @@ class WaspangController extends Controller
         // WaspangController::finishPersiapanInstalasi()). Fallback ke 2
         // eviden lama HANYA utk LOP lama sebelum flow baru ini / kode tak
         // dikenal.
-        $lopStageSequence = Lop::where('project_id', $projectId)
-            ->first()?->stage?->sequence;
+        $lopStageSequence = $project->lop?->stage?->sequence;
 
         if ($lopStageSequence !== null && $lopStageSequence > 6) {
             return true;
         }
 
-        $barangTibaUploaded = Evidence::where('project_id', $projectId)
-            ->where('stage', 'persiapan')
-            ->where('evidence_type', 'barang_tiba')
-            ->exists();
+        $evidences = $project->evidences->where('stage', 'persiapan');
 
-        $perizinanUploaded = Evidence::where('project_id', $projectId)
-            ->where('stage', 'persiapan')
-            ->where('evidence_type', 'perizinan')
-            ->exists();
-
-        return $barangTibaUploaded && $perizinanUploaded;
-    }
-
-    private function isInstalasiUploaded($project)
-    {
-        $boqTotal = $project->boqItems->count();
-
-        if ($boqTotal == 0) {
-            return false;
-        }
-
-        $uploaded = 0;
-
-        foreach ($project->boqItems as $boq) {
-            $exists = Evidence::where('project_id', $project->id_project)
-                ->where('stage', 'instalasi')
-                ->where('evidence_type', 'progress_boq')
-                ->where('boq_item_id', $boq->id_boq)
-                ->exists();
-
-            if ($exists) {
-                $uploaded++;
-            }
-        }
-
-        return $uploaded >= $boqTotal;
-    }
-
-    private function isPengukuranUploaded($projectId)
-    {
-        $otdr = Evidence::where('project_id', $projectId)
-            ->where('stage', 'pengukuran')
-            ->where('evidence_type', 'otdr')
-            ->exists();
-
-        $opm = Evidence::where('project_id', $projectId)
-            ->where('stage', 'pengukuran')
-            ->where('evidence_type', 'opm')
-            ->exists();
-
-        $kedalaman = Evidence::where('project_id', $projectId)
-            ->where('stage', 'pengukuran')
-            ->where('evidence_type', 'kedalaman')
-            ->exists();
-
-        return $otdr && $opm && $kedalaman;
-    }
-
-    private function isFinishingUploaded($projectId)
-    {
-        return Evidence::where('project_id', $projectId)
-            ->where('stage', 'finishing')
-            ->exists();
+        return $evidences->contains('evidence_type', 'barang_tiba') && $evidences->contains('evidence_type', 'perizinan');
     }
 
     private function isPersiapanApproved($project)
@@ -2479,7 +2417,7 @@ class WaspangController extends Controller
     // UPLOAD FOTO di FOLDER
     public function uploadEvidence(Request $request, $id)
     {
-        $project = $this->getAssignedProject($id);
+        $project = $this->getAssignedProject($id, []);
         $isInstallation = $request->input('stage') === 'instalasi' && $request->input('evidence_type') === 'progress_boq';
 
         $request->validate([
@@ -2544,6 +2482,9 @@ class WaspangController extends Controller
             }
             abort_if(in_array($project->lop?->status_progress, Pt3PreparationWorkflow::WAITING_DELIVERY_STAGES, true),
                 403, 'Unggah eviden Material Delivery terlebih dahulu.');
+        }
+        if ($stage === 'instalasi') {
+            $request->validate(['photos.*' => ['bail', 'required', 'image', new InstallationPhotoExif]]);
         }
         if ($isInstallation && ! $request->filled('boq_item_id')) {
             throw ValidationException::withMessages(['boq_item_id' => 'Pilih item BOQ untuk eviden Instalasi.']);
@@ -3027,6 +2968,9 @@ class WaspangController extends Controller
         $evidence = Evidence::findOrFail($id);
         $preparation = $this->authorizeMobileAssignment($evidence->project_id);
         abort_if($preparation && $evidence->lop_id !== null && (int) $evidence->lop_id !== (int) $preparation->lop_id, 403);
+        if ($evidence->stage === 'instalasi') {
+            $request->validate(['file' => ['bail', 'required', 'image', new InstallationPhotoExif]]);
+        }
         if ($preparation && Pt3InstallationPreparation::evidenceGroup($evidence) === 'mos') {
             return $this->replaceManagedMos($request, $preparation, $evidence);
         }

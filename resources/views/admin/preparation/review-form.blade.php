@@ -6,7 +6,7 @@
     <p class="text-sm {{ $boqReady ? 'text-slate-600 dark:text-slate-300' : 'text-amber-700 dark:text-amber-300' }}">
         {{ $boqReady ? 'BOQ Plan dan package sudah siap.' : 'BOQ Plan dan package perlu dilengkapi sebelum persetujuan.' }}
     </p>
-    <x-lop-sla-summary :sla="$goDeploySla" title="SLA Go Deploy · 35 hari" start-label="Unggahan pertama" end-label="GoLive" />
+    <x-lop-sla-summary :sla="$goDeploySla" title="SLA Go Deploy · 35 hari" start-label="BOQ cocok dengan ID IHLD" end-label="GoLive" />
     <ul class="divide-y divide-slate-200 rounded-lg border border-slate-200 text-sm dark:divide-slate-700 dark:border-slate-700">
         @foreach(\App\Models\Pt3Preparation::DOCUMENTS as $category => $label)
             @php($document = $documents->get($category))

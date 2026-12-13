@@ -34,12 +34,14 @@ export default function pt3ClosingDocument(photos, categories, defaults, evidenc
         sortAnnouncement: '',
 
         init() {
-            desktop = window.matchMedia('(min-width: 64rem)');
-            loadOnResize = () => {
-                if (desktop.matches) this.ensureEvidenceLoaded();
-            };
-            desktop.addEventListener('change', loadOnResize);
-            loadOnResize();
+            if (evidenceUrl) {
+                desktop = window.matchMedia('(min-width: 64rem)');
+                loadOnResize = () => {
+                    if (desktop.matches) this.ensureEvidenceLoaded();
+                };
+                desktop.addEventListener('change', loadOnResize);
+                loadOnResize();
+            }
             if (autodownload) {
                 this.$nextTick(() => this.$refs.download?.click());
                 const url = new URL(window.location.href);

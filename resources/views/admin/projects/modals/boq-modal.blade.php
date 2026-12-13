@@ -87,23 +87,16 @@
 
                     </div>
 
-                    <div id="boqContainer" class="space-y-3">
+                    <div id="boqContainer" class="space-y-3"></div>
 
+                    <template id="boqRowTemplate">
                         <div class="grid grid-cols-12 gap-2 boq-row">
 
                             <select name="designator_id[]"
-                                    onchange="fillBoqDesignatorData(this)"
+                                    onchange="fillDesignatorData(this)"
                                     class="boq-designator-select col-span-12 sm:col-span-4 h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm">
                                 <option value="">Cari designator...</option>
 
-                                @foreach($designators as $designator)
-                                    <option value="{{ $designator->id_designator }}"
-                                            data-designator="{{ $designator->designator }}"
-                                            data-item="{{ $designator->item_name }}"
-                                            data-unit="{{ $designator->unit }}">
-                                        {{ $designator->designator }} - {{ $designator->item_name }}
-                                    </option>
-                                @endforeach
                             </select>
 
                             <input type="text"
@@ -132,7 +125,7 @@
 
                         </div>
 
-                    </div>
+                    </template>
 
                 </div>
 

@@ -82,7 +82,7 @@
 
         <template x-if="request?.wordActions?.length">
             <section class="rounded-lg border border-slate-200 p-4 dark:border-slate-700">
-                <h3 class="mb-2 text-sm font-bold">Dokumen Word PT3</h3>
+                <h3 class="mb-2 text-sm font-bold">Dokumen Word</h3>
                 <ul class="divide-y divide-slate-200 dark:divide-slate-700">
                     <template x-for="document in request.wordActions" :key="document.kind">
                         <li class="flex flex-wrap items-center justify-between gap-2 py-2 last:pb-0">
@@ -105,6 +105,9 @@
                 </ul>
             </section>
         </template>
+
+        <p x-show="request?.reconciliationIssue" x-text="request?.reconciliationIssue" role="status"
+           class="rounded-lg border border-amber-200 bg-amber-50 p-3 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950 dark:text-amber-200"></p>
 
         <section x-show="request?.steps?.length" aria-labelledby="closing-stages-title">
             <h3 id="closing-stages-title" class="mb-2 text-sm font-bold">Tahapan Closing</h3>

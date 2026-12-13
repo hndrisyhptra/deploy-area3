@@ -49,7 +49,7 @@
         @endif
     </section>
 
-    <x-lop-sla-summary :sla="$goDeploySla" title="SLA Go Deploy · 35 hari" start-label="Unggahan pertama" end-label="GoLive" />
+    <x-lop-sla-summary :sla="$goDeploySla" title="SLA Go Deploy · 35 hari" start-label="BOQ cocok dengan ID IHLD" end-label="GoLive" />
 
     <section class="{{ $card }} space-y-3">
         <h2 class="font-bold">Berkas Pendukung</h2>

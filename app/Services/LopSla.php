@@ -13,17 +13,17 @@ final class LopSla
 
     public const CLOSING_DAYS = 7;
 
-    public static function goDeploy(?CarbonInterface $uploadAt, Lop $lop): array
+    public static function goDeploy(?CarbonInterface $verifiedBoqAt, Lop $lop): array
     {
         $golive = LopClosingWorkflow::isGolive($lop);
 
         return self::summarize(
             self::GO_DEPLOY_DAYS,
-            $uploadAt,
+            $verifiedBoqAt,
             $golive ? $lop->golive_at : null,
             $golive || $lop->status_progress !== Pt3PreparationWorkflow::VERIFICATION_STAGE
-                ? 'Tanggal unggahan Go Deploy belum tercatat'
-                : 'Menunggu unggahan berkas Go Deploy',
+                ? 'Tanggal BOQ siap Go Deploy belum tercatat'
+                : 'Menunggu BOQ yang cocok dengan ID IHLD',
             $golive,
         );
     }

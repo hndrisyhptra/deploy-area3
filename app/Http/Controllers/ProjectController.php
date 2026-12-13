@@ -153,10 +153,6 @@ class ProjectController extends Controller
                 ->pluck('active_count', 'user_id');
         }
 
-        $designators = Designator::forCustomer(Customer::defaultId())
-            ->orderBy('designator')
-            ->get(['id_designator', 'designator', 'item_name', 'unit']);
-
         $statBaseQuery = Project::query();
         if ($isSuperTif) {
             $statBaseQuery->whereRaw('UPPER(TRIM(program)) != ?', ['KONSTRUKSI EKSTERNAL']);
@@ -178,7 +174,6 @@ class ProjectController extends Controller
             'branches',
             'assignableUsers',
             'assignmentCounts',
-            'designators',
             'progressSummaries',
             'totalProject',
             'activeProject',
@@ -1259,8 +1254,6 @@ class ProjectController extends Controller
         }
 
         $project = Project::with([
-            'boqItems.designatorData',
-            'boqItems.designatorDataByCode',
             'evidences',
             'assignment.waspang',
             'lop',
@@ -1280,8 +1273,9 @@ class ProjectController extends Controller
             $project->load(['evidences' => fn ($query) => $query->where('stage', 'pengukuran')
                 ->where(fn ($lop) => $lop->where('lop_id', $project->lop->getKey())->orWhereNull('lop_id'))]);
             $stepperStates = $this->goDeployStepperStates($project);
+            $measurementChecksByKey = $project->lop->measurementChecks->keyBy('item_key');
 
-            return view('admin.evidences.review-pengukuran', compact('project', 'stepperStates'));
+            return view('admin.evidences.review-pengukuran', compact('project', 'stepperStates', 'measurementChecksByKey'));
         }
 
         $project = Project::with([
@@ -1289,9 +1283,12 @@ class ProjectController extends Controller
             'boqItems',
             'assignment.waspang',
             'lop.stage',
+            'lop.measurementChecks',
         ])->findOrFail($id);
 
-        return view('admin.evidences.review-pengukuran', compact('project'));
+        $measurementChecksByKey = $project->lop?->measurementChecks->keyBy('item_key') ?? collect();
+
+        return view('admin.evidences.review-pengukuran', compact('project', 'measurementChecksByKey'));
     }
 
     // STEP 5 - REVIEW FINISHING
@@ -1302,8 +1299,6 @@ class ProjectController extends Controller
         }
 
         $project = Project::with([
-            'boqItems.designatorData',
-            'boqItems.designatorDataByCode',
             'evidences',
             'assignment.waspang',
             'lop',
@@ -1819,6 +1814,22 @@ class ProjectController extends Controller
         }
 
         return response()->download($zipPath, $zipFileName)->deleteFileAfterSend(true);
+    }
+
+    public function boqDesignators(Request $request)
+    {
+        $request->validate(['customer_id' => 'sometimes|required|integer|min:1']);
+        $customerId = $request->integer('customer_id');
+        $columns = ['id_designator', 'designator', 'item_name', 'unit'];
+        if ($customerId) {
+            $columns[] = 'type';
+        }
+
+        return response()->json(Designator::query()
+            ->forCustomer($customerId ?: ($request->boolean('default_customer') ? Customer::defaultId() : null))
+            ->orderBy('designator')
+            ->toBase()
+            ->get($columns));
     }
 
     public function storeBoq(Request $request)

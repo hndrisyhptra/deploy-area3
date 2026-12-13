@@ -27,7 +27,7 @@
 
     @if($wordActions)
         <section class="{{ $card }}">
-            <h2 class="mb-2 text-base font-bold">Dokumen Word PT3</h2>
+            <h2 class="mb-2 text-base font-bold">Dokumen Word</h2>
             <ul class="divide-y divide-slate-200 dark:divide-slate-700">
                 @foreach($wordActions as $action)
                     <li class="flex flex-wrap items-center justify-between gap-2 py-3 last:pb-0">
@@ -62,7 +62,11 @@
         </div>
     @endif
 
-    @if($canAdvance)
+    @if($reconciliationIssue)
+        <p role="status" class="{{ $card }} text-sm text-amber-800 dark:text-amber-300">{{ $reconciliationIssue }}</p>
+    @endif
+
+    @if($canAdvance && !$reconciliationIssue)
         @php
             $action = match ($next) {
                 'request' => route('closing.mitra.submit', [$type, $item->getKey()]),

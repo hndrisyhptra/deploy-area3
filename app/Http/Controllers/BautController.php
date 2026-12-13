@@ -8,6 +8,9 @@ use App\Models\Pt2Evidence;
 use App\Models\Pt2Lop;
 use App\Models\SurveyPt2;
 use App\Services\BautDocumentGenerator;
+use App\Services\LopClosingWorkflow;
+use App\Services\Pt2BautAttachments;
+use Illuminate\Support\Str;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -75,11 +78,13 @@ class BautController extends Controller
     public function editor($id)
     {
         $lop = Pt2Lop::with(['project', 'boqItems'])->findOrFail($id);
+        app(LopClosingWorkflow::class)->authorizePt2WordEditor(auth()->user(), $lop);
 
         $gate = $this->checkEvidenceGate($lop->id_pt2_lop);
         if (!$gate['allowed']) {
             return redirect()
-                ->route('admin.pt2.mancore', $lop->id_pt2_lop)
+                ->to(auth()->user()->role === 'waspang_tif'
+                    ? route('closing.show', ['pt2', $lop->getKey()]) : route('admin.pt2.mancore', $lop->getKey()))
                 ->with('error', $gate['message']);
         }
 
@@ -164,6 +169,7 @@ class BautController extends Controller
     public function saveDraft(Request $request, $id)
     {
         $lop = Pt2Lop::findOrFail($id);
+        app(LopClosingWorkflow::class)->authorizePt2WordEditor($request->user(), $lop);
         $gate = $this->checkEvidenceGate($lop->id_pt2_lop);
         if (!$gate['allowed']) {
             return back()->with('error', $gate['message']);
@@ -180,6 +186,7 @@ class BautController extends Controller
     public function generate(Request $request, $id)
     {
         $lop = Pt2Lop::with('project')->findOrFail($id);
+        app(LopClosingWorkflow::class)->authorizePt2WordEditor($request->user(), $lop);
         $gate = $this->checkEvidenceGate($lop->id_pt2_lop);
         if (!$gate['allowed']) {
             return back()->with('error', $gate['message']);
@@ -196,33 +203,40 @@ class BautController extends Controller
         $genData['boq_items'] = $draft->boq_snapshot ?? [];
         $genData['opm_slot_count'] = $draft->opm_slot_count;
 
-        $slots = $draft->photo_slots ?? [];
-        $genData['eviden_photos'] = array_values(array_filter([
-            $this->resolveSlot($slots['eviden_a'] ?? null),
-            $this->resolveSlot($slots['eviden_b'] ?? null),
-        ]));
-        $genData['otdr_photo'] = $this->resolveSlot($slots['otdr'] ?? null);
-        $genData['mancore_photo'] = $this->resolveSlot($slots['mancore'] ?? null);
-        $genData['distribusi_odc_photo'] = $this->resolveSlot($slots['distribusi_odc'] ?? null);
+        $relativePath = 'baut/'.$lop->getKey().'/'.Str::uuid().'.docx';
+        $disk = Storage::disk('public');
+        try {
+            $photos = Pt2BautAttachments::fromBaut($draft);
+            $snapshot = Pt2BautAttachments::snapshot($photos, $relativePath);
+            $slots = collect($snapshot)->map(fn ($entry) => [
+                'path' => $disk->path($entry['snapshot_path']), 'caption' => $entry['caption'],
+            ]);
+            $genData['eviden_photos'] = array_values(array_filter([$slots->get('eviden_a'), $slots->get('eviden_b')]));
+            $genData['otdr_photo'] = $slots->get('otdr');
+            $genData['mancore_photo'] = $slots->get('mancore');
+            $genData['distribusi_odc_photo'] = $slots->get('distribusi_odc');
+            $genData['opm_photos'] = [];
+            for ($i = 1; $i <= $draft->opm_slot_count; $i++) {
+                $genData['opm_photos'][] = $slots->get('opm_'.$i);
+            }
+            (new BautDocumentGenerator())->generate($templatePath, $disk->path($relativePath), $genData);
+            $draft->update([
+                'status' => 'final',
+                'photo_slots' => $snapshot,
+                'generated_file_path' => $relativePath,
+                'generated_at' => now(),
+                'generated_by' => auth()->id(),
+            ]);
+        } catch (\Throwable $exception) {
+            $disk->delete($relativePath);
+            $disk->deleteDirectory(substr($relativePath, 0, -strlen('.docx')));
 
-        $opmPhotos = [];
-        for ($i = 1; $i <= $draft->opm_slot_count; $i++) {
-            $opmPhotos[] = $this->resolveSlot($slots["opm_{$i}"] ?? null);
+            throw $exception;
         }
-        $genData['opm_photos'] = $opmPhotos;
 
-        $fileName = 'baut_' . $lop->id_pt2_lop . '_' . now()->format('YmdHis') . '.docx';
-        $relativePath = "baut/{$lop->id_pt2_lop}/{$fileName}";
-        $outputPath = storage_path('app/public/' . $relativePath);
-
-        (new BautDocumentGenerator())->generate($templatePath, $outputPath, $genData);
-
-        $draft->update([
-            'status' => 'final',
-            'generated_file_path' => $relativePath,
-            'generated_at' => now(),
-            'generated_by' => auth()->id(),
-        ]);
+        if ($request->user()->role === 'waspang_tif') {
+            return redirect()->route('closing.show', ['pt2', $lop->getKey()])->with('success', 'Dokumen BAUT berhasil dibuat.');
+        }
 
         return redirect()
             ->route('admin.pt2.baut.show', ['bautId' => $draft->id_baut_generate, 'autodownload' => 1])
@@ -469,20 +483,4 @@ class BautController extends Controller
         return BautGeneratePt2::create($attrs);
     }
 
-    private function resolveSlot(?array $slot): ?array
-    {
-        if (!$slot || empty($slot['evidence_id'])) {
-            return null;
-        }
-
-        $evidence = Pt2Evidence::find($slot['evidence_id']);
-        if (!$evidence || !Storage::disk('public')->exists($evidence->file_path)) {
-            return null;
-        }
-
-        return [
-            'path' => storage_path('app/public/' . $evidence->file_path),
-            'caption' => $slot['caption'] ?? '',
-        ];
-    }
 }

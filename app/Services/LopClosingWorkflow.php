@@ -5,6 +5,8 @@ namespace App\Services;
 use App\Models\Lop;
 use App\Models\LopClosing;
 use App\Models\Pt2Lop;
+use App\Models\Pt2Project;
+use App\Models\Pt3ClosingDocument;
 use App\Models\User;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\UploadedFile;
@@ -80,6 +82,9 @@ final class LopClosingWorkflow
                 if ($closing->nextStep() !== $step) {
                     throw ValidationException::withMessages(['closing' => 'Tahap Closing sudah berubah. Muat ulang halaman sebelum melanjutkan.']);
                 }
+                if ($step === 'rekon' && ($issue = $this->reconciliationIssue($lop))) {
+                    throw ValidationException::withMessages(['closing' => $issue]);
+                }
 
                 if ($file) {
                     $path = $file->store("closing/{$type}/{$id}/{$step}", 'local');
@@ -110,6 +115,78 @@ final class LopClosingWorkflow
             }
             throw $exception;
         }
+    }
+
+    public function reconciliationIssue(Lop|Pt2Lop $lop): ?string
+    {
+        if ($lop instanceof Lop) {
+            $lop->loadMissing('pt3ClosingDocuments:lop_id,kind,generated_path,baut_source_path,generated_at');
+            $documents = $lop->pt3ClosingDocuments->keyBy('kind');
+            $baut = $documents->get('baut');
+            $lact = $documents->get('lact');
+            $disk = Storage::disk('local');
+            if ($baut?->generated_path && $lact?->generated_path
+                && $disk->exists($baut->generated_path) && $disk->exists($lact->generated_path)) {
+                return $lact->baut_source_path === $baut->generated_path ? null
+                    : 'Buat ulang LACT agar memakai lampiran dari BAUT final terbaru.';
+            }
+        } else {
+            $lop->loadMissing(['finalBautDocument', 'finalLactDocument']);
+            $disk = Storage::disk('public');
+            $baut = $lop->finalBautDocument?->generated_file_path;
+            $lact = $lop->finalLactDocument?->generated_file_path;
+            if ($baut && $lact && $disk->exists($baut) && $disk->exists($lact)) {
+                return (int) $lop->finalLactDocument->baut_source_id === (int) $lop->finalBautDocument->getKey()
+                    ? null : 'Buat ulang LACT agar memakai lampiran dari BAUT final terbaru.';
+            }
+        }
+
+        return 'Generate BAUT dan LACT final untuk LOP ini sebelum menyelesaikan Rekon BAUT.';
+    }
+
+    public function wordActions(Lop|Pt2Lop $lop, LopClosing $closing, bool $canEdit): array
+    {
+        if (! $closing->ut_at) {
+            return [];
+        }
+        $canEdit = $canEdit && $closing->rekon_at === null;
+        if ($lop instanceof Lop) {
+            $lop->loadMissing('pt3ClosingDocuments:lop_id,kind,generated_path,baut_source_path,generated_at');
+
+            return Pt3ClosingDocument::actions($lop->getKey(), $canEdit, $lop->pt3ClosingDocuments);
+        }
+
+        $lop->loadMissing(['finalBautDocument', 'finalLactDocument', 'project:id_pt2_project,program']);
+        $category = $lop->project?->program === Pt2Project::PROGRAM_UNTSEL ? 'pt2_untsel' : 'pt2';
+        $actions = [];
+        foreach (['baut' => $lop->finalBautDocument, 'lact' => $lop->finalLactDocument] as $kind => $document) {
+            if ($canEdit || $document?->generated_file_path) {
+                $actions[] = [
+                    'kind' => strtoupper($kind),
+                    'title' => Pt3ClosingDocument::TITLES[$kind],
+                    'editUrl' => $canEdit ? route('admin.pt2.'.$kind.'.editor', $lop->getKey()) : null,
+                    'downloadUrl' => $document?->generated_file_path
+                        ? route('result-files.file', [$kind, $category, $document->getKey()]) : null,
+                    'generatedAt' => $document?->generated_at?->format('d M Y H:i'),
+                ];
+            }
+        }
+
+        return $actions;
+    }
+
+    public function authorizePt2WordEditor(User $actor, Pt2Lop $lop): void
+    {
+        if (! app(DatabaseSchemaInspector::class)->hasTable('lop_closings')) {
+            abort_if($actor->role === 'waspang_tif', 404);
+
+            return;
+        }
+        if ($actor->role === 'waspang_tif') {
+            $this->eligibleLops($actor, 'pt2')->findOrFail($lop->getKey());
+            abort_unless(LopClosing::where('pt2_lop_id', $lop->getKey())->whereNotNull('ut_at')->exists(), 404);
+        }
+        abort_if(LopClosing::where('pt2_lop_id', $lop->getKey())->whereNotNull('rekon_at')->exists(), 403);
     }
 
     private static function activityTitle(string $step): string

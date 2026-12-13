@@ -127,7 +127,8 @@ class OperationalMonitoringService
         $activityByLop = $this->activityTimestampMap('lop_id', $lopIds, false);
         $activityByProject = $viewer ? collect() : $this->activityTimestampMap('project_id', $projectIds, false);
         $stageLabels = $this->stageLabels();
-        [$adminsByNik, $adminsByName] = $this->adminIdentityMaps();
+        $hasImportedAdmins = $baseRows->contains(fn ($row) => filled($row->nik_admin ?? null) || filled($row->nama_admin ?? null));
+        [$adminsByNik, $adminsByName] = $hasImportedAdmins ? $this->adminIdentityMaps() : [collect(), collect()];
 
         return $baseRows->map(function ($row) use ($viewer, $historyMap, $evidenceMap, $activityByLop, $activityByProject, $stageLabels, $adminsByNik, $adminsByName): array {
             $status = strtolower((string) ($row->status_progress ?? 'inisiasi')) ?: 'inisiasi';
@@ -277,16 +278,16 @@ class OperationalMonitoringService
     {
         $queue = $this->approvalCenter->queue(viewer: $viewer);
         $queueByKey = $queue->keyBy('group_key');
-        $seen = collect();
+        $seen = [];
 
-        $rows = $rows->map(function (array $row) use ($queueByKey, $seen): array {
+        $rows = $rows->map(function (array $row) use ($queueByKey, &$seen): array {
             $approval = $queueByKey->get($row['group_key']);
             if (! $approval && $row['source'] === 'pt3') {
                 $approval = $queueByKey->get('pt3:project-'.$row['project_id']);
             }
 
             if ($approval) {
-                $seen->push($approval['group_key']);
+                $seen[$approval['group_key']] = true;
                 $row['pending_count'] = (int) $approval['pending_count'];
                 $row['pending_age_hours'] = (int) $approval['age_hours'];
                 $row['pending_types'] = $approval['evidence_types']->values()->all();
@@ -296,7 +297,7 @@ class OperationalMonitoringService
             return $row;
         });
 
-        $missing = $queue->reject(fn (array $item) => $seen->contains($item['group_key']))
+        $missing = $queue->reject(fn (array $item) => isset($seen[$item['group_key']]))
             ->map(function (array $item): array {
                 $enteredAt = $item['oldest_at'] ?? $item['created_at'] ?? now();
 
@@ -404,11 +405,11 @@ class OperationalMonitoringService
 
     private function openStageHistoryMap(Collection $lopIds): Collection
     {
-        if (! $this->schema->hasTable('lop_stage_histories')) {
+        if ($lopIds->isEmpty() || ! $this->schema->hasTable('lop_stage_histories')) {
             return collect();
         }
 
-        return DB::table('lop_stage_histories')->whereIn('lop_id', $lopIds)
+        return DB::table('lop_stage_histories')->whereIntegerInRaw('lop_id', $lopIds)
             ->whereNull('completed_at')->selectRaw('lop_id, MAX(entered_at) AS entered_at')
             ->groupBy('lop_id')->pluck('entered_at', 'lop_id');
     }
@@ -419,7 +420,7 @@ class OperationalMonitoringService
             return collect();
         }
 
-        return DB::table($table)->whereIn($key, $ids)
+        return DB::table($table)->whereIntegerInRaw($key, $ids->unique())
             ->selectRaw("{$key}, MAX(updated_at) AS latest_at")
             ->groupBy($key)->pluck('latest_at', $key);
     }
@@ -430,7 +431,7 @@ class OperationalMonitoringService
             return collect();
         }
 
-        return DB::table($table)->whereIn($key, $ids)
+        return DB::table($table)->whereIntegerInRaw($key, $ids->unique())
             ->selectRaw("{$key}, MIN(created_at) AS first_at, MAX(updated_at) AS latest_at")
             ->groupBy($key)->get()->mapWithKeys(fn ($row) => [$row->{$key} => [
                 'first' => $row->first_at,
@@ -444,7 +445,7 @@ class OperationalMonitoringService
             return collect();
         }
 
-        $query = DB::table('project_activity_logs')->whereIn($key, $ids);
+        $query = DB::table('project_activity_logs')->whereIntegerInRaw($key, $ids->unique());
         $pt2 ? $query->where('activity_type', 'like', '%pt2%') : $query->where('activity_type', 'not like', '%pt2%');
 
         return $query->selectRaw("{$key}, MAX(created_at) AS latest_at")
@@ -457,7 +458,7 @@ class OperationalMonitoringService
             return collect();
         }
 
-        return DB::table('pt2_evidences')->whereIn('pt2_lop_id', $lopIds)
+        return DB::table('pt2_evidences')->whereIntegerInRaw('pt2_lop_id', $lopIds)
             ->selectRaw("pt2_lop_id,
                 MAX(updated_at) AS latest_at,
                 MIN(CASE WHEN LOWER(stage) IN ('persiapan', 'survey') THEN created_at END) AS survey_first,
@@ -517,16 +518,32 @@ class OperationalMonitoringService
 
     private function latestDate(array $dates): ?CarbonImmutable
     {
-        return collect($dates)->map(fn ($date) => $this->asCarbon($date))->filter()->sortDesc()->first();
+        $latest = null;
+        foreach ($dates as $value) {
+            $date = $this->asCarbon($value);
+            if ($date && ($latest === null || $date->gt($latest))) {
+                $latest = $date;
+            }
+        }
+
+        return $latest;
     }
 
     private function earliestDate(array $dates): ?CarbonImmutable
     {
-        return collect($dates)->map(fn ($date) => $this->asCarbon($date))->filter()->sort()->first();
+        $earliest = null;
+        foreach ($dates as $value) {
+            $date = $this->asCarbon($value);
+            if ($date && ($earliest === null || $date->lt($earliest))) {
+                $earliest = $date;
+            }
+        }
+
+        return $earliest;
     }
 
     private function asCarbon($value): ?CarbonImmutable
     {
-        return $value ? CarbonImmutable::parse($value) : null;
+        return $value instanceof CarbonImmutable ? $value : ($value ? CarbonImmutable::parse($value) : null);
     }
 }

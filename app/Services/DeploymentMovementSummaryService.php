@@ -14,6 +14,14 @@ class DeploymentMovementSummaryService
         'golive_submission_delete',
     ];
 
+    public function stagingData(array $summary): array
+    {
+        return [
+            'positions' => array_column($summary['branches'], 'all_lops', 'branch'),
+            'stage_groups' => $summary['stage_groups'],
+        ];
+    }
+
     /**
      * Ringkasan pergerakan harian LOP PT3/Reguler per Branch.
      *
@@ -25,29 +33,31 @@ class DeploymentMovementSummaryService
      * @param  array<string, string>  $branchToRegion
      * @return array<string, mixed>
      */
-    public function build(CarbonImmutable $date, array $branchToRegion, ?\App\Models\User $viewer = null): array
+    public function build(CarbonImmutable $date, array $branchToRegion, ?\App\Models\User $viewer = null, bool $includePositions = true): array
     {
         $date = $date->startOfDay();
         $end = $date->addDay();
         $branchExpression = "UPPER(TRIM(COALESCE(NULLIF(l.branch, ''), NULLIF(p.branch, ''), 'TANPA BRANCH')))";
 
-        $allLopsByBranch = DB::table('lops as l')
+        $lopQuery = DB::table('lops as l')
             ->leftJoin('projects as p', 'p.id_project', '=', 'l.project_id')
             ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l'))
-            ->leftJoin('project_stages as ps', 'ps.code', '=', 'l.status_progress')
-            ->select([
-                'l.id_lop',
-                'l.pid_sap',
-                'l.lop_name',
-                'l.sto',
-                'l.status_progress',
-                'p.project_name',
-                'p.program',
-                'ps.label as status_label',
-            ])
-            ->selectRaw("{$branchExpression} as branch")
-            ->get()
-            ->groupBy(fn ($row) => strtoupper(trim((string) $row->branch)));
+            ->selectRaw("{$branchExpression} as branch");
+
+        $allLopsByBranch = $includePositions
+            ? $lopQuery->leftJoin('project_stages as ps', 'ps.code', '=', 'l.status_progress')
+                ->addSelect([
+                    'l.id_lop',
+                    'l.pid_sap',
+                    'l.lop_name',
+                    'l.sto',
+                    'l.status_progress',
+                    'p.project_name',
+                    'p.program',
+                    'ps.label as status_label',
+                ])->get()->groupBy('branch')
+            : DB::query()->fromSub($lopQuery, 'scoped_lops')->select('branch')
+                ->selectRaw('COUNT(*) as total_lops')->groupBy('branch')->pluck('total_lops', 'branch');
 
         $activityScope = $this->regularActivityQuery($viewer)
             ->where('pal.created_at', '<', $end->toDateTimeString())
@@ -105,15 +115,14 @@ class DeploymentMovementSummaryService
 
         $logsByBranch = $dailyLogs->groupBy(fn ($row) => $this->branchName($row));
         $branches = $allLopsByBranch
-            ->map(function (Collection $branchLops, string $branch) use ($branchToRegion, $date, $lastActivities, $logsByBranch): array {
+            ->map(function (Collection|int|string $branchLops, string $branch) use ($branchToRegion, $date, $lastActivities, $logsByBranch): array {
                 $logs = $logsByBranch->get($branch, collect());
                 $lopDetails = $this->lopDetails($logs);
-                $allLops = $this->lopPositionDetails($branchLops, $lopDetails);
                 $lastActivity = $lastActivities->get($branch);
                 $lastActivityAt = $lastActivity
                     ? CarbonImmutable::parse($lastActivity, config('app.timezone'))
                     : null;
-                $totalLops = $branchLops->count();
+                $totalLops = $branchLops instanceof Collection ? $branchLops->count() : (int) $branchLops;
                 $movedLops = $lopDetails->count();
                 $actors = $logs
                     ->filter(fn ($log) => $log->user_id !== null)
@@ -140,8 +149,9 @@ class DeploymentMovementSummaryService
                         ? (int) $lastActivityAt->startOfDay()->diffInDays($date)
                         : null,
                     'lops' => $lopDetails->values()->all(),
-                    'all_lops' => $allLops->all(),
-                ];
+                ] + ($branchLops instanceof Collection
+                    ? ['all_lops' => $this->lopPositionDetails($branchLops, $lopDetails)->all()]
+                    : []);
             })
             // Prioritaskan area tanpa pergerakan, lalu nama Region/Branch.
             ->sortBy(fn (array $row) => sprintf(
@@ -178,7 +188,7 @@ class DeploymentMovementSummaryService
                 ? $latestRecordedActivity->locale('id')->translatedFormat('d M Y H:i')
                 : 'Belum ada aktivitas tercatat',
             'branches' => $branches->all(),
-            'stage_groups' => $this->stageGroups($dailyLogs, $stageDefinitions),
+            'stage_groups' => $includePositions ? $this->stageGroups($dailyLogs, $stageDefinitions) : [],
             'data_quality' => [
                 'activities_without_actor' => $dailyLogs->whereNull('user_id')->count(),
                 'pt2_included' => false,
@@ -224,7 +234,7 @@ class DeploymentMovementSummaryService
         return $logs
             ->groupBy('lop_id')
             ->map(function (Collection $lopLogs): array {
-                $latest = $lopLogs->sortByDesc('created_at')->first();
+                $latest = $lopLogs->first();
                 $actors = $lopLogs
                     ->map(fn ($log) => [
                         'id' => $log->user_id,
@@ -234,9 +244,7 @@ class DeploymentMovementSummaryService
                     ->unique(fn (array $actor) => $actor['id'] ?? 'system')
                     ->values();
 
-                $activities = $lopLogs
-                    ->sortByDesc('created_at')
-                    ->map(fn ($log) => [
+                $activities = $lopLogs->map(fn ($log) => [
                         'id' => (int) $log->id_project_activity,
                         'time' => CarbonImmutable::parse($log->created_at, config('app.timezone'))->format('H:i'),
                         'title' => $log->title,

@@ -470,7 +470,7 @@
                     <select id="import_customer_id_select" onchange="updateImportHiddenCustomerId()"
                             class="w-full h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm focus:ring-2 focus:ring-blue-500">
                         <option value="">-- Pilih Customer --</option>
-                        @foreach(\App\Models\Customer::where('id_customer', '!=', 1)->active()->get() as $c)
+                        @foreach($customers->where('id_customer', '!=', 1) as $c)
                             <option value="{{ $c->id_customer }}">{{ $c->customer_name }}</option>
                         @endforeach
                     </select>

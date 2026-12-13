@@ -9,7 +9,7 @@
             'fileRequired' => true,
             'url' => route('closing.admin.approve', [$type, $item->getKey()]),
         ];
-    } elseif ($tab === 'active' && !$admin && isset($stepLabels[$next])) {
+    } elseif ($tab === 'active' && !$admin && isset($stepLabels[$next]) && !$reconciliationIssues->get($closing->getKey())) {
         [$shortLabel, $submitLabel, $confirmation] = \App\Models\LopClosing::VERIFICATIONS[$next];
         $action = [
             'title' => 'Proses '.$shortLabel,
@@ -55,8 +55,8 @@
         'status' => $closing->statusLabel(),
         'sla' => $sla,
         'documents' => $documents,
-        'wordActions' => $type === 'pt3' && $closing->ut_at
-            ? \App\Models\Pt3ClosingDocument::actions($item->getKey(), !$admin, $item->pt3ClosingDocuments) : [],
+        'wordActions' => $wordActions->get($closing->getKey(), []),
+        'reconciliationIssue' => $reconciliationIssues->get($closing->getKey()),
         'steps' => $steps,
         'action' => $action,
     ];

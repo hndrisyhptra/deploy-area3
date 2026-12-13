@@ -8,6 +8,7 @@ use App\Models\ImportProcess;
 use App\Models\ImportProcessError;
 use App\Models\Lop;
 use App\Models\LopIhldMetadata;
+use App\Models\LopStageHistory;
 use App\Models\Package;
 use App\Models\Project;
 use App\Models\Pt2Lop;
@@ -418,18 +419,20 @@ class PidImportService
     private function persistIhldChunk(array $rows, ImportProcess $import): array
     {
         return DB::transaction(function () use ($rows, $import): array {
-            // Serialize only IHLD writes for this customer so conflicting imports
-            // share the indexed lookup and the unique database constraint.
-            DB::table('customers')->where('id_customer', $import->customer_id)->lockForUpdate()->firstOrFail();
+            // All three categories share one import lock and one IHLD namespace.
+            $this->lockIhldImports();
             $ids = array_column($rows, 'id_ihld');
             $registered = Pt3Preparation::whereIn('ihld_key', $ids)->pluck('ihld_key')->flip();
-            $legacy = Lop::query()->join('projects as p', 'p.id_project', '=', 'lops.project_id')
-                ->where('p.customer_id', $import->customer_id)
-                ->whereIn('lops.id_ihld', $ids)->pluck('lops.id_ihld')
+            $legacy = DB::table('lops')->whereIn($this->ihldColumn('lops'), $ids)->pluck('id_ihld')
+                ->map(fn ($id) => Pt3Preparation::districtKey($id))->flip();
+            $otherCategory = DB::table('pt2_lops')->whereIn($this->ihldColumn('pt2_lops'), $ids)->pluck('id_ihld')
                 ->map(fn ($id) => Pt3Preparation::districtKey($id))->flip();
             $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
             $registrations = [];
+            $newLops = [];
+            $metadataByProject = [];
             $metadataRows = [];
+            $historyRows = [];
             $errors = [];
             $now = now();
 
@@ -439,7 +442,7 @@ class PidImportService
                     $counters['unchanged']++;
                     continue;
                 }
-                if ($legacy->has($id)) {
+                if ($legacy->has($id) || $otherCategory->has($id)) {
                     $counters['skipped']++;
                     $counters['invalid_rows']++;
                     $counters['valid_rows']--;
@@ -448,8 +451,10 @@ class PidImportService
                         'row_number' => $row['row'],
                         'id_ihld' => $id,
                         'nama_lop' => $row['nama_lop'],
-                        'error_code' => 'ihld_already_in_legacy',
-                        'message' => 'ID IHLD sudah dipakai oleh LOP lama. Periksa data existing sebelum memindahkannya ke alur baru.',
+                        'error_code' => $otherCategory->has($id) ? 'ihld_category_conflict' : 'ihld_already_in_legacy',
+                        'message' => $otherCategory->has($id)
+                            ? 'ID IHLD sudah terdaftar pada PT2 atau PT2 UNTSEL.'
+                            : 'ID IHLD sudah dipakai oleh LOP lama. Periksa data existing sebelum memindahkannya ke alur baru.',
                         'created_at' => $now,
                         'updated_at' => $now,
                     ];
@@ -457,8 +462,9 @@ class PidImportService
                 }
 
                 $project = Project::create($this->newRegularProjectPayload($row, (int) $import->customer_id));
-                $lop = Lop::create($this->nonBlankPayload([
-                    'project_id' => $project->getKey(),
+                $projectId = $project->getKey();
+                $attributes = $this->nonBlankPayload([
+                    'project_id' => $projectId,
                     'id_ihld' => $id,
                     'lop_name' => $row['nama_lop'],
                     'program_sap' => $row['program'],
@@ -473,10 +479,10 @@ class PidImportService
                     'tgl_toc' => $row['tgl_toc'],
                     'status_progress' => 'inisiasi',
                     'mapping_status' => 'auto_matched',
-                ]));
-                $registrations[] = [
-                    'lop_id' => $lop->getKey(),
-                    'project_id' => $project->getKey(),
+                ]) + ['created_at' => $now, 'updated_at' => $now];
+                $newLops[implode('|', array_keys($attributes))][] = $attributes;
+                $registrations[$projectId] = [
+                    'project_id' => $projectId,
                     'ihld_key' => $id,
                     'district' => $row['branch'],
                     'prepared_by' => $import->uploaded_by,
@@ -484,12 +490,45 @@ class PidImportService
                     'updated_at' => $now,
                 ];
                 if ($row['ihld_metadata']) {
-                    $metadataRows[] = ['lop_id' => $lop->getKey()] + $row['ihld_metadata'];
+                    $metadataByProject[$projectId] = $row['ihld_metadata'];
                 }
                 $counters['project_created']++;
                 $counters['lop_created']++;
             }
 
+            foreach ($newLops as $group) {
+                foreach (array_chunk($group, 100) as $chunk) {
+                    Lop::insert($chunk);
+                }
+            }
+
+            if ($registrations !== []) {
+                $lopIds = DB::table('lops')->whereIntegerInRaw('project_id', array_keys($registrations))
+                    ->pluck('id_lop', 'project_id');
+                foreach ($registrations as $projectId => &$registration) {
+                    $lopId = $lopIds->get($projectId);
+                    if ($lopId === null) {
+                        throw new RuntimeException('LOP hasil impor ID IHLD tidak ditemukan.');
+                    }
+                    $registration['lop_id'] = $lopId;
+                    $historyRows[] = [
+                        'lop_id' => $lopId,
+                        'stage_code' => 'inisiasi',
+                        'entered_at' => $now,
+                        'created_at' => $now,
+                        'updated_at' => $now,
+                    ];
+                    if (isset($metadataByProject[$projectId])) {
+                        $metadataRows[] = ['lop_id' => $lopId] + $metadataByProject[$projectId];
+                    }
+                }
+                unset($registration);
+            }
+
+            // Bulk insert does not run the Lop::created history hook.
+            foreach (array_chunk($historyRows, 100) as $chunk) {
+                LopStageHistory::insert($chunk);
+            }
             foreach (array_chunk($registrations, 100) as $chunk) {
                 Pt3Preparation::insert($chunk);
             }
@@ -509,13 +548,15 @@ class PidImportService
         $program = $import->project_type === 'pt2_untsel' ? Pt2Project::PROGRAM_UNTSEL : 'PT 2';
 
         return DB::transaction(function () use ($rows, $import, $program): array {
-            // Import PT2 dan UNTSEL memakai kunci IHLD yang sama.
-            DB::table('customers')->where('id_customer', 1)->lockForUpdate()->firstOrFail();
+            $this->lockIhldImports();
+            $ids = array_column($rows, 'id_ihld');
             $existing = DB::table('pt2_lops as l')
                 ->join('pt2_projects as p', 'p.id_pt2_project', '=', 'l.pt2_project_id')
-                ->whereIn('l.id_ihld', array_column($rows, 'id_ihld'))
+                ->whereIn('l.'.$this->ihldColumn('pt2_lops'), $ids)
                 ->get(['l.id_ihld', 'p.program'])
                 ->groupBy(fn ($row) => $this->key($row->id_ihld));
+            $pt3 = DB::table('lops')->whereIn($this->ihldColumn('lops'), $ids)->pluck('id_ihld')
+                ->map(fn ($id) => $this->key($id))->flip();
             $counters = ['project_created' => 0, 'lop_created' => 0, 'unchanged' => 0, 'skipped' => 0, 'invalid_rows' => 0, 'valid_rows' => 0];
             $newLops = [];
             $metadataByProject = [];
@@ -523,11 +564,12 @@ class PidImportService
             $now = now();
 
             foreach ($rows as $row) {
-                $matches = $existing->get($this->key($row['id_ihld']));
-                if ($matches) {
-                    $legacyProgram = preg_replace('/\s+/', '', mb_strtoupper((string) $matches->first()->program));
+                $key = $this->key($row['id_ihld']);
+                $matches = $existing->get($key, collect());
+                if ($matches->isNotEmpty() || $pt3->has($key)) {
+                    $legacyProgram = preg_replace('/\s+/', '', mb_strtoupper((string) $matches->first()?->program));
                     $matchesCategory = ($legacyProgram === 'PT2UNTSEL') === ($program === Pt2Project::PROGRAM_UNTSEL);
-                    if ($matches->count() === 1 && $matchesCategory) {
+                    if (! $pt3->has($key) && $matches->count() === 1 && $matchesCategory) {
                         $counters['unchanged']++;
                         continue;
                     }
@@ -541,9 +583,9 @@ class PidImportService
                         'id_ihld' => $row['id_ihld'],
                         'nama_lop' => $row['nama_lop'],
                         'error_code' => $ambiguous ? 'ihld_ambiguous' : 'ihld_category_conflict',
-                        'message' => $ambiguous
+                        'message' => $pt3->has($key) ? 'ID IHLD sudah terdaftar pada PT3.' : ($ambiguous
                             ? 'ID IHLD ditemukan pada beberapa LOP PT2. Periksa data lama.'
-                            : 'ID IHLD sudah terdaftar pada kategori PT2 lain.',
+                            : 'ID IHLD sudah terdaftar pada kategori PT2 lain.'),
                         'created_at' => $now,
                         'updated_at' => $now,
                     ];
@@ -595,6 +637,16 @@ class PidImportService
 
             return $counters;
         }, 3);
+    }
+
+    private function lockIhldImports(): void
+    {
+        DB::table('customers')->where('id_customer', 1)->lockForUpdate()->firstOrFail();
+    }
+
+    private function ihldColumn(string $table): string
+    {
+        return app(DatabaseSchemaInspector::class)->hasColumn($table, 'normalized_ihld') ? 'normalized_ihld' : 'id_ihld';
     }
 
     private function persistChunk(

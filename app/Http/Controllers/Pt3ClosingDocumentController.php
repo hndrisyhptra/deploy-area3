@@ -23,20 +23,30 @@ final class Pt3ClosingDocumentController extends Controller
         $item->loadMissing(['project:id_project,project_name', 'preparation.mitra:id_user,mitra_name', 'closing']);
         $document = $this->editor->document($item, $kind);
         $fields = ($document?->field_values ?? []) + $this->editor->defaults($item, $item->closing, $kind);
-        $photos = $this->photoRows($request, $item, $kind, $document);
+        $baut = $kind === 'lact' ? $this->editor->document($item, 'baut') : null;
+        $bautSignature = $this->editor->bautSignature($baut);
+        $savedOrder = array_column($document?->photos ?? [], 'id');
+        $order = (array) $request->old('photo_order', $savedOrder);
+        $photos = $kind === 'baut'
+            ? $this->photoRows($request, $item, $document?->photos ?? [])
+            : $this->photoRows($request, $item, $this->editor->orderedBautPhotos($baut, $order)
+                ?? $this->editor->orderedBautPhotos($baut), true);
+        $bautUpdated = $baut?->generated_photos === null && $baut?->generated_at && $baut->updated_at?->gt($baut->generated_at);
         $boq = $this->editor->boq($item);
 
-        return view('closing.pt3-document-editor', compact('item', 'kind', 'document', 'fields', 'photos', 'boq'));
+        return view('closing.pt3-document-editor', compact('item', 'kind', 'document', 'fields', 'photos', 'boq', 'bautSignature', 'bautUpdated'));
     }
 
     public function save(Request $request, int $lop, string $kind)
     {
         $item = $this->editor->visibleLop($request->user(), $lop);
         $generate = $request->input('intent') === 'generate';
+        $fields = $kind === 'lact' ? Pt3ClosingDocument::FIELDS + Pt3ClosingDocument::LACT_FIELDS : Pt3ClosingDocument::FIELDS;
         $rules = [
             'intent' => ['required', Rule::in(['draft', 'generate'])],
             'revision' => ['required', 'integer', 'min:0'],
-            'fields' => ['required', 'array:'.implode(',', array_keys(Pt3ClosingDocument::FIELDS))],
+            'baut_signature' => ['nullable', 'string', 'size:64'],
+            'fields' => ['required', 'array:'.implode(',', array_keys($fields))],
             'photos' => ['nullable', 'array', 'max:'.Pt3ClosingDocument::MAX_PHOTOS],
             'photos.*' => ['required', 'array:retained,category,caption,evidence_id,file'],
             'photos.*.retained' => ['nullable', 'uuid'],
@@ -45,14 +55,21 @@ final class Pt3ClosingDocumentController extends Controller
             'photos.*.evidence_id' => ['nullable', 'integer', 'min:1'],
             'photos.*.file' => ['nullable', 'file', 'mimes:jpg,jpeg,png,webp', 'max:'.EvidenceUploadLimits::FILE_KIB],
         ];
-        $requiredFields = ['project', 'mitra', 'place', 'date'];
-        foreach (Pt3ClosingDocument::FIELDS as $key => $label) {
-            $required = $generate && in_array($key, $requiredFields, true) ? 'required' : 'nullable';
-            $rules['fields.'.$key] = $key === 'date'
-                ? [$required, 'date_format:Y-m-d']
-                : [$required, 'string', in_array($key, ['notes', 'changes', 'redesign'], true) ? 'max:4000' : 'max:240'];
+        if ($kind === 'lact') {
+            $rules['photos'] = ['prohibited'];
+            $rules['photo_order'] = ['nullable', 'array', 'list', 'max:'.Pt3ClosingDocument::MAX_PHOTOS];
+            $rules['photo_order.*'] = ['required', 'uuid', 'distinct'];
         }
-        $labels = collect(Pt3ClosingDocument::FIELDS)->mapWithKeys(fn ($label, $key) => ['fields.'.$key => $label])->all();
+        $requiredFields = ['project', 'mitra', 'place', 'date'];
+        foreach ($fields as $key => $label) {
+            $required = $generate && in_array($key, $requiredFields, true) ? 'required' : 'nullable';
+            $rules['fields.'.$key] = match (true) {
+                in_array($key, ['date', 'redesign_date'], true) => [$required, 'date_format:Y-m-d'],
+                isset(Pt3ClosingDocument::LACT_CHOICES[$key]) => ['nullable', Rule::in(array_keys(Pt3ClosingDocument::LACT_CHOICES[$key]))],
+                default => [$required, 'string', in_array($key, ['notes', 'changes', 'redesign'], true) ? 'max:4000' : 'max:240'],
+            };
+        }
+        $labels = collect($fields)->mapWithKeys(fn ($label, $key) => ['fields.'.$key => $label])->all();
         $data = $request->validate($rules, [], $labels + [
             'photos.*.file' => 'foto lampiran',
             'photos.*.category' => 'kategori lampiran',
@@ -105,7 +122,8 @@ final class Pt3ClosingDocumentController extends Controller
     public function photo(Request $request, int $lop, string $kind, string $photo)
     {
         $item = $this->editor->visibleLop($request->user(), $lop);
-        $entry = collect($this->editor->document($item, $kind)?->photos ?? [])->firstWhere('id', $photo);
+        $document = $this->editor->document($item, $kind);
+        $entry = collect($document?->photos ?? [])->concat($document?->generated_photos ?? [])->last(fn (array $entry) => $entry['id'] === $photo);
         $path = $entry['path'] ?? null;
         $disk = Storage::disk('local');
         abort_unless($path && $disk->exists($path), 404);
@@ -113,20 +131,20 @@ final class Pt3ClosingDocumentController extends Controller
         return $disk->response($path, null, ['Cache-Control' => 'private, no-cache']);
     }
 
-    private function photoRows(Request $request, Lop $lop, string $kind, ?Pt3ClosingDocument $document): array
+    private function photoRows(Request $request, Lop $lop, array $selection, bool $fromBaut = false): array
     {
-        $saved = collect($document?->photos ?? [])->keyBy('id');
-        $rows = $request->old('photos');
+        $saved = collect($selection)->keyBy('id');
+        $rows = $fromBaut ? null : $request->old('photos');
         if (is_array($rows)) {
             $photos = collect($rows)->take(Pt3ClosingDocument::MAX_PHOTOS)->filter(fn ($row) => is_array($row))
-                ->map(function (array $row) use ($saved, $lop, $kind): array {
+                ->map(function (array $row) use ($saved, $lop): array {
                     $retained = $row['retained'] ?? '';
                     $existing = is_string($retained) ? $saved->get($retained, []) : [];
 
-                    return $this->photoRow($row, $existing, $lop->getKey(), $kind);
+                    return $this->photoRow($row, $existing, $lop->getKey());
                 });
         } else {
-            $photos = $saved->map(fn (array $row) => $this->photoRow($row, $row, $lop->getKey(), $kind));
+            $photos = $saved->map(fn (array $row) => $this->photoRow($row, $row, $lop->getKey()));
         }
 
         $ids = $photos->pluck('evidenceId')->filter()->unique()->values();
@@ -143,7 +161,7 @@ final class Pt3ClosingDocumentController extends Controller
         })->values()->all();
     }
 
-    private function photoRow(array $row, array $saved, int $lop, string $kind): array
+    private function photoRow(array $row, array $saved, int $lop): array
     {
         $hasUpload = isset($saved['path']) && empty($row['evidence_id']);
 
@@ -152,8 +170,8 @@ final class Pt3ClosingDocumentController extends Controller
             'category' => is_string($row['category'] ?? null) ? $row['category'] : 'work',
             'caption' => is_string($row['caption'] ?? null) ? $row['caption'] : '',
             'evidenceId' => is_numeric($row['evidence_id'] ?? null) ? (int) $row['evidence_id'] : '',
-            'name' => $hasUpload ? $saved['name'] : '',
-            'preview' => $hasUpload ? route('closing.pt3.word.photo', [$lop, $kind, $saved['id']]) : '',
+            'name' => $hasUpload ? ($saved['name'] ?? '') : '',
+            'preview' => $hasUpload ? route('closing.pt3.word.photo', [$lop, 'baut', $saved['id']]) : '',
         ];
     }
 }

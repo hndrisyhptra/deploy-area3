@@ -129,10 +129,20 @@
 
     // 5. FUNGSI MODAL ADD & EDIT PROJECT (GPS & DESIGNATOR)
     
-    // Gunakan opsi dari select pertama sebagai template. Sebelumnya 1.100+
-    // designator dirender dua kali ke HTML sehingga payload halaman membengkak.
-    const masterDesignatorOptions = document.querySelector('.boq-designator-select')?.innerHTML
-        ?? '<option value="">Cari designator...</option>';
+    let designatorCatalogRequest;
+    const designatorCatalogUrl = @json(route('projects.boq.designators', request()->routeIs('projects.index') ? ['default_customer' => 1] : []));
+
+    function loadDesignatorCatalog() {
+        return designatorCatalogRequest ??= fetch(designatorCatalogUrl, { headers: { Accept: 'application/json' } })
+            .then(response => {
+                if (!response.ok) throw new Error('Katalog designator gagal dimuat');
+                return response.json();
+            })
+            .catch(error => {
+                designatorCatalogRequest = undefined;
+                throw error;
+            });
+    }
 
     function getProjectLocation() {
         if (!navigator.geolocation) { alert('Browser tidak mendukung GPS'); return; }
@@ -177,15 +187,15 @@
     }
 
     function fillDesignatorData(select) {
-        const row = select.closest('.designator-row');
+        const row = select.closest('.designator-row, .boq-row');
         const selected = select.options[select.selectedIndex];
         
         // Cek input target, apakah mode edit atau mode create baru
         const itemNameInput = row.querySelector('input[name="boq_item_name[]"]') || row.querySelector('input[name="existing_item_name[]"]');
         const unitInput = row.querySelector('input[name="boq_unit[]"]') || row.querySelector('input[name="existing_unit[]"]');
 
-        if (itemNameInput) itemNameInput.value = selected.dataset.item || '';
-        if (unitInput) unitInput.value = selected.dataset.unit || '';
+        if (itemNameInput) itemNameInput.value = selected?.dataset.item || '';
+        if (unitInput) unitInput.value = selected?.dataset.unit || '';
     }
 
     function renderEditBoqItems(items) {
@@ -203,7 +213,6 @@
                             <option value="${item.designator_id || ''}" data-item="${item.item_name || ''}" data-unit="${item.unit || ''}" selected>
                                 ${item.designator || ''} - ${item.item_name || ''}
                             </option>
-                            ${masterDesignatorOptions}
                         </select>
                     </div>
 
@@ -228,7 +237,6 @@
                 <div class="col-span-12 sm:col-span-4">
                     <select name="designator_id[]" onchange="fillDesignatorData(this)" class="designator-select h-10 w-full rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 dark:text-white text-sm">
                         <option value="">Pilih designator baru...</option>
-                        ${masterDesignatorOptions}
                     </select>
                 </div>
                 
@@ -268,23 +276,89 @@
         document.getElementById('projectModal').classList.remove('flex');
     }
 
-    // 6. FUNGSI INISIALISASI TOM SELECT SEARCH (Opsional, jika Anda menggunakan library TomSelect)
-    function initSingleDesignatorSearch(select) {
+    async function initSingleDesignatorSearch(select) {
         if (!select || select.tomselect) return;
-        
-        // Pastikan library TomSelect ada di aplikasi Anda. Jika tidak ada, abaikan blok ini.
+        const placeholder = select.querySelector('option[value=""]');
+        if (placeholder) placeholder.textContent = 'Memuat designator…';
+        try {
+            const catalog = await loadDesignatorCatalog();
+            if (!select.isConnected || select.tomselect) return;
+            const options = document.createDocumentFragment();
+            const existing = new Set(Array.from(select.options, option => option.value));
+            for (const item of catalog) {
+                const id = String(item.id_designator);
+                if (existing.has(id)) continue;
+                const option = new Option(item.designator + ' - ' + item.item_name, id);
+                option.dataset.item = item.item_name ?? '';
+                option.dataset.unit = item.unit ?? '';
+                options.append(option);
+            }
+            select.append(options);
+            if (placeholder) placeholder.textContent = 'Cari designator…';
+        } catch {
+            if (placeholder) placeholder.textContent = 'Gagal memuat designator. Coba lagi.';
+            select.addEventListener('focus', () => initSingleDesignatorSearch(select), { once: true });
+            return;
+        }
+
         if (typeof TomSelect === 'function') {
             new TomSelect(select, {
                 create: false,
                 placeholder: 'Cari designator...',
-                maxOptions: 1000,
-                onChange: function () { fillDesignatorData(select); }
+                maxOptions: 100,
             });
         }
     }
 
-    // DATA BOQ WINDOW SEEDER (Untuk Modal BOQ Tambahan Bawaan)
-    window.projectBoqItems = {
+    function openBoqModal(projectId, projectName) {
+        const modal = document.getElementById('boqModal');
+        document.getElementById('boq_project_id').value = projectId;
+        document.getElementById('boqProjectName').textContent = projectName;
+
+        const items = projectBoqItems[projectId] || [];
+        const list = document.getElementById('existingBoqList');
+        list.replaceChildren();
+        document.getElementById('existingBoqCount').textContent = items.length + ' item';
+        for (const item of items) {
+            const row = document.createElement('div');
+            row.className = 'p-3 text-sm text-gray-700 dark:text-gray-200';
+            row.textContent = [item.designator, item.item_name, item.quantity_plan + ' ' + item.unit].join(' · ');
+            list.append(row);
+        }
+        if (items.length === 0) {
+            const empty = document.createElement('p');
+            empty.className = 'p-4 text-center text-sm text-gray-500';
+            empty.textContent = 'Belum ada item designator pada project ini.';
+            list.append(empty);
+        }
+
+        closeBoqModal();
+        modal.classList.replace('hidden', 'flex');
+        addBoqRow();
+    }
+
+    function closeBoqModal() {
+        document.getElementById('boqModal').classList.replace('flex', 'hidden');
+        const container = document.getElementById('boqContainer');
+        container.querySelectorAll('select').forEach(select => select.tomselect?.destroy());
+        container.replaceChildren();
+    }
+
+    function addBoqRow() {
+        const row = document.getElementById('boqRowTemplate').content.firstElementChild.cloneNode(true);
+        document.getElementById('boqContainer').append(row);
+        initSingleDesignatorSearch(row.querySelector('select'));
+    }
+
+    function removeBoqRow(button) {
+        const row = button.closest('.boq-row');
+        const container = row.parentElement;
+        row.querySelector('select').tomselect?.destroy();
+        row.remove();
+        if (!container.firstElementChild) addBoqRow();
+    }
+
+    const projectBoqItems = {
         @foreach($projects as $project)
             "{{ $project->id_project }}": @json($project->boqItems),
         @endforeach

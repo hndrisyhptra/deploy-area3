@@ -40,13 +40,11 @@ class DesignatorPriceController extends Controller
 
         // Data master untuk modal tambah/edit manual
         $customers = Customer::active()->get();
-        // Tarik designator & package dengan menyertakan relasinya agar bisa difilter via JS di Blade
-        $designators = Designator::orderBy('customer_id')->orderBy('designator')->get();
-        $packages = Package::orderBy('customer_id')->orderBy('package_code')->get();
+        $packages = Package::orderBy('customer_id')->orderBy('package_code')
+            ->get(['id_package', 'customer_id', 'package_code', 'package_name']);
 
         return view('admin.designator-prices.index', compact(
             'prices',
-            'designators',
             'packages',
             'customers',
             'search'

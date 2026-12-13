@@ -20,7 +20,7 @@ final class Pt3ClosingDocumentGenerator
 
     private const CENTER = ['alignment' => Jc::CENTER, 'spaceAfter' => 140];
 
-    public function generate(string $output, string $kind, Lop $lop, array $fields, Collection $boq, array $photos): void
+    public function generate(string $output, string $kind, Lop $lop, array $fields, Collection $boq, array $photos, ?Collection $redesignBoq = null): void
     {
         $escape = Settings::isOutputEscapingEnabled();
         Settings::setOutputEscapingEnabled(true);
@@ -33,6 +33,19 @@ final class Pt3ClosingDocumentGenerator
             $word->setDefaultParagraphStyle(['spaceAfter' => 100, 'lineHeight' => 1.12]);
             $word->getDocInfo()->setTitle(Pt3ClosingDocument::TITLES[$kind].' - '.$lop->lop_name);
             $word->getDocInfo()->setCreator('IMPACT');
+            if ($kind === 'lact') {
+                $layout = new Pt3LactDocumentLayout;
+                $layout->write($word, $lop, $fields, $boq, $photos, $redesignBoq ?? collect(),
+                    function (string $path, int $maxEdge) use (&$images): string {
+                        $key = $path.'|'.$maxEdge;
+
+                        return $images[$key] ??= $this->imageFile($path, $maxEdge);
+                    });
+                IOFactory::createWriter($word, 'Word2007')->save($output);
+
+                return;
+            }
+
             $section = $word->addSection([
                 'paperSize' => 'A4', 'marginTop' => 1350, 'marginBottom' => 960,
                 'marginLeft' => 1080, 'marginRight' => 1080, 'headerHeight' => 510,
@@ -40,12 +53,11 @@ final class Pt3ClosingDocumentGenerator
             $this->header($section, $fields['mitra'] ?? '');
             $section->addFooter()->addPreserveText('{PAGE}', ['size' => 9], ['alignment' => Jc::CENTER]);
 
-            $isBaut = $kind === 'baut';
             $title = strtoupper(Pt3ClosingDocument::TITLES[$kind]);
             $this->cover($section, $title, strtoupper($kind), $lop, $fields);
-            $boqTitle = $isBaut ? 'BOQ Uji Terima' : 'BOQ Commissioning Test';
+            $boqTitle = 'BOQ Uji Terima';
             $notes = array_filter([
-                'Berita Acara As Built Drawing (ABD)' => $isBaut && isset($photos['abd'])
+                'Berita Acara As Built Drawing (ABD)' => isset($photos['abd'])
                     ? 'Dokumentasi As Built Drawing disertakan pada lampiran ABD.' : null,
                 'Berita Acara Kronologi Tambah / Kurang Pekerjaan' => $fields['changes'] ?? null,
                 'Berita Acara Lapangan Redesign' => $fields['redesign'] ?? null,
@@ -68,7 +80,7 @@ final class Pt3ClosingDocumentGenerator
             $this->identity($section, $lop, $fields);
             $date = CarbonImmutable::parse($fields['date'])->locale('id')->translatedFormat('l, j F Y');
             $section->addText($date.' di '.$fields['place'].', '.$fields['mitra']
-                .' dan tim InfraNexia mencatat hasil '.($isBaut ? 'uji terima' : 'commissioning test')
+                .' dan tim InfraNexia mencatat hasil uji terima'
                 .' untuk lokasi '.$lop->lop_name.'. Rincian volume pekerjaan tercantum pada tabel BOQ.');
             $this->paragraphs($section, $fields['notes'] ?? null);
             $this->signatures($section, $fields);
@@ -76,7 +88,7 @@ final class Pt3ClosingDocumentGenerator
             $section->addPageBreak();
             $section->addText(strtoupper($boqTitle), self::HEADING, self::CENTER);
             $this->identity($section, $lop, $fields);
-            $this->boqTable($section, $boq, $isBaut);
+            $this->boqTable($section, $boq);
             $this->signatures($section, $fields);
 
             foreach ($notes as $label => $note) {
@@ -162,7 +174,7 @@ final class Pt3ClosingDocumentGenerator
         }
     }
 
-    private function boqTable(Section $section, Collection $boq, bool $isBaut): void
+    private function boqTable(Section $section, Collection $boq): void
     {
         if ($boq->isEmpty()) {
             $section->addText('BOQ untuk LOP ini belum tersedia.');
@@ -171,7 +183,7 @@ final class Pt3ClosingDocumentGenerator
         }
 
         $widths = [450, 1580, 3310, 790, 900, 950, 800, 800];
-        $headings = ['No.', 'Designator', 'Uraian Pekerjaan', 'Satuan', 'Plan', $isBaut ? 'Rekon' : 'Aktual CT', 'Tambah', 'Kurang'];
+        $headings = ['No.', 'Designator', 'Uraian Pekerjaan', 'Satuan', 'Plan', 'Rekon', 'Tambah', 'Kurang'];
         $table = $section->addTable(['borderSize' => 4, 'borderColor' => '7A7A7A', 'cellMargin' => 68]);
         $header = $table->addRow(null, ['tblHeader' => true, 'cantSplit' => true]);
         foreach ($headings as $column => $label) {
@@ -231,7 +243,7 @@ final class Pt3ClosingDocumentGenerator
         }
     }
 
-    private function imageFile(string $path): string
+    private function imageFile(string $path, int $maxEdge = 1700): string
     {
         $size = @getimagesize($path);
         if (! $size || $size[0] * $size[1] > 25_000_000) {
@@ -260,7 +272,7 @@ final class Pt3ClosingDocumentGenerator
 
         $width = imagesx($source);
         $height = imagesy($source);
-        $scale = min(1, 1700 / max($width, $height));
+        $scale = min(1, $maxEdge / max($width, $height));
         $targetWidth = max(1, (int) ($width * $scale));
         $targetHeight = max(1, (int) ($height * $scale));
         $target = imagecreatetruecolor($targetWidth, $targetHeight);

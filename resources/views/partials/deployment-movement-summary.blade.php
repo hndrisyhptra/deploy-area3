@@ -246,6 +246,14 @@
         </div>
     </div>
 
+    <div x-show="detailMode === 'staging' && !stagingPositions" x-cloak
+         class="rounded-lg border border-gray-200 bg-white p-5 text-sm text-gray-600 dark:border-gray-800 dark:bg-gray-900 dark:text-gray-300">
+        <p x-show="!stagingError" role="status">Memuat Detail per Staging…</p>
+        <div x-show="stagingError">
+            Detail per Staging gagal dimuat.
+            <button type="button" class="ml-2 font-semibold text-blue-600 dark:text-blue-400" @click="loadStaging()">Coba lagi</button>
+        </div>
+    </div>
     @include('partials.deployment-movement-by-stage')
 
     @if(($summary['data_quality']['activities_without_actor'] ?? 0) > 0)
@@ -262,7 +270,11 @@
 
         return {
             branches: @json($summary['branches']),
-            stageGroups: @json($summary['stage_groups']),
+            stageGroups: [],
+            stagingPositions: null,
+            stagingError: false,
+            stagingLoading: false,
+            summaryDate: @json($summary['date']),
             summaryBaseUrl: @json(route($reportRouteName)),
             detailMode: @json(request()->query('view') === 'staging' ? 'staging' : 'branch'),
             movementFilter: 'all',
@@ -275,6 +287,30 @@
             activeFilterClass: 'bg-white dark:bg-gray-700 text-blue-700 dark:text-blue-300 shadow-sm',
             inactiveFilterClass: 'text-gray-500 dark:text-gray-400 hover:text-gray-800 dark:hover:text-gray-200',
 
+            init() {
+                if (this.detailMode === 'staging') this.loadStaging();
+            },
+
+            async loadStaging() {
+                if (this.stagingPositions || this.stagingLoading) return;
+                this.stagingLoading = true;
+                this.stagingError = false;
+                const url = new URL(this.summaryUrl(this.summaryDate));
+                url.searchParams.set('data', 'positions');
+
+                try {
+                    const response = await fetch(url, { headers: { Accept: 'application/json' } });
+                    if (!response.ok) throw new Error('Detail per Staging gagal dimuat');
+                    const data = await response.json();
+                    this.stageGroups = data.stage_groups;
+                    this.stagingPositions = data.positions;
+                } catch {
+                    this.stagingError = true;
+                } finally {
+                    this.stagingLoading = false;
+                }
+            },
+
             regions() {
                 return [...new Set(this.branches.map((branch) => branch.region))].sort();
             },
@@ -286,6 +322,7 @@
                 url.searchParams.set('tab', 'summary');
                 url.searchParams.set('view', mode);
                 window.history.replaceState({}, '', url);
+                if (mode === 'staging') this.loadStaging();
             },
 
             summaryUrl(date) {
@@ -334,7 +371,7 @@
                     })),
                 }));
                 const knownStageCodes = new Set(steps.flatMap((step) => step.substeps.map((substep) => substep.code)));
-                const allLops = this.branches.flatMap((branch) => branch.all_lops || branch.lops || []);
+                const allLops = Object.values(this.stagingPositions || {}).flat();
                 const hasUnmapped = allLops.some((lop) => this.normalizedCurrentStage(lop.status_progress, knownStageCodes) === 'activity_other');
 
                 if (hasUnmapped && !knownStageCodes.has('activity_other')) {
@@ -374,7 +411,7 @@
                     }
 
                     const branchMatches = !needle || branch.branch.toLowerCase().includes(needle);
-                    const branchLops = branch.all_lops || branch.lops || [];
+                    const branchLops = this.stagingPositions?.[branch.branch] || [];
                     const lops = branchMatches
                         ? branchLops
                         : branchLops.filter((lop) => [lop.lop_name, lop.pid_sap, lop.project_name, lop.program, lop.last_actor, lop.status_label]

@@ -221,6 +221,9 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif,officer'])->group(fu
     Route::post('/projects/boq/store', [ProjectController::class, 'storeBoq'])
         ->name('projects.boq.store');
 
+    Route::get('/projects/boq/designators', [ProjectController::class, 'boqDesignators'])
+        ->name('projects.boq.designators');
+
     Route::get('/admin/projects/{id}/review-boq', [ProjectController::class, 'reviewBoq'])
         ->name('admin.projects.review_boq');
 
@@ -1009,18 +1012,12 @@ Route::prefix('admin/pt2')->name('admin.pt2.')->middleware(['auth', 'role:admin,
     Route::get('/baut', [\App\Http\Controllers\BautController::class, 'index'])->name('baut.index');
     Route::get('/baut/{bautId}', [\App\Http\Controllers\BautController::class, 'show'])->name('baut.show');
     Route::get('/baut/{bautId}/download', [\App\Http\Controllers\BautController::class, 'download'])->name('baut.download');
-    Route::get('/{id}/baut', [\App\Http\Controllers\BautController::class, 'editor'])->name('baut.editor');
-    Route::post('/{id}/baut/draft', [\App\Http\Controllers\BautController::class, 'saveDraft'])->name('baut.saveDraft');
-    Route::post('/{id}/baut/generate', [\App\Http\Controllers\BautController::class, 'generate'])->name('baut.generate');
 
     // LACT (Laporan Commissioning Test) - generate dokumen per LOP, lanjutan
     // dari BAUT (baru bisa digenerate setelah BAUT LOP ybs berstatus final)
     Route::get('/lact', [\App\Http\Controllers\LactController::class, 'index'])->name('lact.index');
     Route::get('/lact/{lactId}', [\App\Http\Controllers\LactController::class, 'show'])->name('lact.show');
     Route::get('/lact/{lactId}/download', [\App\Http\Controllers\LactController::class, 'download'])->name('lact.download');
-    Route::get('/{id}/lact', [\App\Http\Controllers\LactController::class, 'editor'])->name('lact.editor');
-    Route::post('/{id}/lact/draft', [\App\Http\Controllers\LactController::class, 'saveDraft'])->name('lact.saveDraft');
-    Route::post('/{id}/lact/generate', [\App\Http\Controllers\LactController::class, 'generate'])->name('lact.generate');
 
     // Aksi Form Survey
     Route::post('/survey/{id}/approve', [\App\Http\Controllers\AdminPt2Controller::class, 'approveSurvey'])->name('survey.approve');
@@ -1036,6 +1033,16 @@ Route::prefix('admin/pt2')->name('admin.pt2.')->middleware(['auth', 'role:admin,
     // Aksi Kirim ke SDI
     Route::post('/{id}/send-to-sdi', [\App\Http\Controllers\AdminPt2Controller::class, 'sendToSdi'])->name('sendToSdi');
 });
+
+Route::prefix('admin/pt2')->name('admin.pt2.')
+    ->middleware(['auth', 'role:admin,superadmin,super_tif,officer,waspang_tif'])->where(['id' => '[0-9]+'])->group(function () {
+        Route::get('/{id}/baut', [\App\Http\Controllers\BautController::class, 'editor'])->name('baut.editor');
+        Route::post('/{id}/baut/draft', [\App\Http\Controllers\BautController::class, 'saveDraft'])->name('baut.saveDraft');
+        Route::post('/{id}/baut/generate', [\App\Http\Controllers\BautController::class, 'generate'])->name('baut.generate');
+        Route::get('/{id}/lact', [\App\Http\Controllers\LactController::class, 'editor'])->name('lact.editor');
+        Route::post('/{id}/lact/draft', [\App\Http\Controllers\LactController::class, 'saveDraft'])->name('lact.saveDraft');
+        Route::post('/{id}/lact/generate', [\App\Http\Controllers\LactController::class, 'generate'])->name('lact.generate');
+    });
 
 /*
 |--------------------------------------------------------------------------
@@ -1057,9 +1064,6 @@ Route::middleware(['auth', 'role:sdi'])->prefix('sdi')->name('sdi.')->group(func
 
     // Route untuk mengeksekusi go-live per LOP PT 2
     Route::post('/golive/{id}', [\App\Http\Controllers\SdiController::class, 'submitGolive'])->name('golive.store');
-
-    // Jika menggunakan parameter {id}
-    Route::post('/admin/pt2/{id}/send-to-sdi', [AdminPt2Controller::class, 'sendToSdi'])->name('admin.pt2.sendToSdi');
 
     // Section AF: verifikasi Golive utk LOP REGULER (model Lop, BUKAN
     // Pt2Lop) -- terpisah dari alur PT2 di atas. SdiGoliveController baru,

@@ -484,7 +484,12 @@ class DashboardController extends Controller
         $summaryData = null;
 
         if ($activeTab === 'summary') {
-            $summaryData = $movementSummary->build($summaryDate, $pmController->regionBranchMap(), $request->user());
+            $positionsOnly = $request->query('data') === 'positions';
+            $summaryData = $movementSummary->build($summaryDate, $pmController->regionBranchMap(), $request->user(), $positionsOnly);
+
+            if ($positionsOnly) {
+                return response()->json($movementSummary->stagingData($summaryData));
+            }
 
             return view('admin.report_deployment', compact(
                 'activeTab',

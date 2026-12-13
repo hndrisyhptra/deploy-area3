@@ -11,8 +11,11 @@ use App\Models\DismantlePt2;
 use App\Models\MancorePt2;
 use App\Models\User;
 use App\Services\ProjectActivityService;
+use App\Services\Pt2GoliveReadiness;
+use App\Services\LopClosingWorkflow;
 use Illuminate\Database\Eloquent\Collection as EloquentCollection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 
 class AdminPt2Controller extends Controller
 {
@@ -227,16 +230,23 @@ class AdminPt2Controller extends Controller
     |--------------------------------------------------------------------------
     */
 
+    private function reviewLop($lopId): Pt2Lop
+    {
+        return Pt2Lop::with(['project', 'assignment.teknisi', 'evidences', 'surveys'])
+            ->withExists('mancores')
+            ->findOrFail($lopId);
+    }
+
     public function review($lop_id)
     {
-        $lop = Pt2Lop::with(['project', 'assignment.teknisi', 'evidences', 'surveys'])->findOrFail($lop_id);
+        $lop = $this->reviewLop($lop_id);
 
         // Trik agar file Blade lama Anda tetap jalan tanpa error
         $project = $lop->project;
         $project->lop = $lop; 
         $project->evidences = $lop->evidences; 
         $project->assignment = $lop->assignment; 
-        $project->pt2Survey = $lop->surveys()->first(); 
+        $project->pt2Survey = $lop->surveys->first();
 
         $survey = $project->pt2Survey;
         $mode = $survey ? $survey->mode : 'A';
@@ -291,7 +301,7 @@ class AdminPt2Controller extends Controller
 
     public function reviewInstalasi($lop_id)
     {
-        $lop = Pt2Lop::with(['project', 'assignment.teknisi', 'evidences'])->findOrFail($lop_id);
+        $lop = $this->reviewLop($lop_id);
         
         $project = $lop->project;
         $project->lop = $lop;
@@ -303,7 +313,7 @@ class AdminPt2Controller extends Controller
 
     public function reviewRedaman($lop_id)
     {
-        $lop = Pt2Lop::with(['project', 'assignment.teknisi', 'evidences'])->findOrFail($lop_id);
+        $lop = $this->reviewLop($lop_id);
         
         $project = $lop->project;
         $project->lop = $lop;
@@ -315,7 +325,7 @@ class AdminPt2Controller extends Controller
 
     public function reviewDismantle($lop_id)
     {
-        $lop = Pt2Lop::with(['project', 'assignment.teknisi', 'evidences'])->findOrFail($lop_id);
+        $lop = $this->reviewLop($lop_id);
         
         $project = $lop->project;
         $project->lop = $lop;
@@ -330,22 +340,17 @@ class AdminPt2Controller extends Controller
 
     public function reviewMancore($lop_id)
     {
-        $lop = Pt2Lop::with(['project', 'assignment.teknisi'])->findOrFail($lop_id);
+        $lop = $this->reviewLop($lop_id);
 
         $project = $lop->project;
         $project->lop = $lop;
         $project->assignment = $lop->assignment;
         $project->pt2Mancore = MancorePt2::where('pt2_lop_id', $lop_id)->first();
 
-        // Gate untuk tombol "Generate Berkas" BAUT: hanya aktif jika SEMUA
-        // eviden PT2 pada LOP ini sudah berstatus approved.
-        $totalEvidence = Pt2Evidence::where('pt2_lop_id', $lop_id)->count();
-        $pendingOrRejected = Pt2Evidence::where('pt2_lop_id', $lop_id)
-            ->where('status', '!=', 'approved')
-            ->count();
-        $bautEvidenceReady = $totalEvidence > 0 && $pendingOrRejected === 0;
+        $sdiReadinessIssue = LopClosingWorkflow::isGolive($lop) || $lop->sdi_approval_status === 'pending'
+            ? null : Pt2GoliveReadiness::issue($lop);
 
-        return view('admin.pt2.mancore', compact('project', 'bautEvidenceReady'));
+        return view('admin.pt2.mancore', compact('project', 'sdiReadinessIssue'));
     }
 
     /*
@@ -355,33 +360,33 @@ class AdminPt2Controller extends Controller
     */
     public function sendToSdi($lop_id)
     {
-        $lop = Pt2Lop::findOrFail($lop_id);
-        $previousStatus = $lop->sdi_approval_status;
+        $lop = DB::transaction(function () use ($lop_id): ?Pt2Lop {
+            $lop = Pt2Lop::lockForUpdate()->findOrFail($lop_id);
+            if (LopClosingWorkflow::isGolive($lop) || in_array($lop->status_progress, ['hold', 'drop'], true)) {
+                throw ValidationException::withMessages(['verification' => 'Status LOP tidak dapat dikirim ke SDI.']);
+            }
+            if ($lop->sdi_approval_status === 'pending') {
+                return null;
+            }
+            Pt2GoliveReadiness::ensure($lop);
+            $previousStatus = $lop->sdi_approval_status;
+            $lop->update(['sdi_approval_status' => 'pending']);
 
-        // Update status spesifik LOP untuk masuk antrean SDI.
-        // Revisi (permintaan user, dibatalkan lagi di revisi lanjutan):
-        // `fi_completed_at` SEMPAT diisi di sini, tapi user membatalkan --
-        // kolom "Tanggal FI" PT 2 balik pakai `updated_at` (spt "Tanggal
-        // Send" lama), jadi `fi_completed_at` TIDAK perlu ditulis lagi di
-        // sini. Kolom `pt2_lops.fi_completed_at` sendiri dibiarkan ada di
-        // DB (tidak dihapus), cuma sudah tidak diisi/dipakai lagi.
-        $lop->update([
-            'sdi_approval_status' => 'pending',
-            'updated_at' => now(),
-        ]);
+            ProjectActivityService::log([
+                'project_id' => $lop->pt2_project_id,
+                'lop_id' => $lop->id_pt2_lop,
+                'activity_type' => 'send_to_sdi_pt2',
+                'title' => 'LOP PT 2 Dikirim ke SDI',
+                'description' => 'Admin mengirim LOP PT 2 untuk proses verifikasi Golive oleh SDI.',
+                'stage' => 'fi_ogp_golive',
+                'status_before' => $previousStatus,
+                'status_after' => 'pending',
+            ]);
 
-        ProjectActivityService::log([
-            'project_id' => $lop->pt2_project_id,
-            'lop_id' => $lop->id_pt2_lop,
-            'activity_type' => 'send_to_sdi_pt2',
-            'title' => 'LOP PT 2 Dikirim ke SDI',
-            'description' => 'Admin mengirim LOP PT 2 untuk proses verifikasi Golive oleh SDI.',
-            'stage' => 'fi_ogp_golive',
-            'status_before' => $previousStatus,
-            'status_after' => 'pending',
-        ]);
+            return $lop;
+        }, 3);
 
-        if ($previousStatus !== 'pending') {
+        if ($lop) {
             $lop->loadMissing('project');
             \App\Services\TelegramWebhookEventService::publishSdiVerificationRequested(
                 'PT2',

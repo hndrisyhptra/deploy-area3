@@ -2,7 +2,7 @@
 
 @section('content')
 @php
-    $survey = $lop->surveys()->first();
+    $survey = $lop->surveys->first();
     $isEdit = $survey ? true : false;
     $detailData = $survey ? json_decode($survey->detail_data, true) : [];
     $project = $lop->project; // Untuk mengambil data induk PID jika dibutuhkan
