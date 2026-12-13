@@ -799,6 +799,8 @@ Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->
 
     Route::middleware('role:waspang_tif')->group(function () {
         Route::get('/lop/{lop}/kml', [Pt3PreparationController::class, 'viewKml'])->whereNumber('lop')->name('view-kml');
+        Route::get('/lop/{lop}/timeline', [Pt3PreparationController::class, 'timeline'])->whereNumber('lop')->name('timeline');
+        Route::get('/lop/{lop}/boq', [Pt3PreparationController::class, 'boq'])->whereNumber('lop')->name('boq');
         Route::get('/lop/{lop}/action/{action}', [Pt3PreparationController::class, 'actionForm'])
             ->whereNumber('lop')->whereIn('action', ['review', 'assign', 'reassign'])->name('action-form');
         Route::post('/lop/{lop}/review', [Pt3PreparationController::class, 'review'])->whereNumber('lop')->name('review');
@@ -816,6 +818,10 @@ Route::patch('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::clas
     ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.reassign');
 Route::delete('/waspang-tif/pt2/lop/{lop}/assign', [Pt2AssignmentController::class, 'resetMitra'])
     ->middleware(['auth', 'role:waspang_tif'])->whereNumber('lop')->name('waspang-tif.pt2.reset-assign');
+Route::middleware(['auth', 'role:waspang_tif'])->prefix('waspang-tif/pt2/lop/{lop}')->name('waspang-tif.pt2.')->group(function () {
+    Route::get('/timeline', [Pt2AssignmentController::class, 'timeline'])->whereNumber('lop')->name('timeline');
+    Route::get('/boq', [Pt2AssignmentController::class, 'boq'])->whereNumber('lop')->name('boq');
+});
 
 /*
 |--------------------------------------------------------------------------
@@ -1013,7 +1019,7 @@ Route::middleware(['auth', 'role:sdi'])->prefix('sdi')->name('sdi.')->group(func
     // Section AF: verifikasi Golive utk LOP REGULER (model Lop, BUKAN
     // Pt2Lop) -- terpisah dari alur PT2 di atas. SdiGoliveController baru,
     // list LOP yg sudah 'fi_ogp_golive' (submission Admin lengkap),
-    // lalu SDI upload capture UIM di sini utk resmi jadi 'golive'.
+    // lalu SDI upload Capture UIM dan IHLD untuk menyelesaikan GoLive.
     Route::get('/golive', [\App\Http\Controllers\SdiGoliveController::class, 'index'])->name('golive.index');
     Route::get('/golive/{id}', [\App\Http\Controllers\SdiGoliveController::class, 'show'])->name('golive.show');
     Route::post('/golive/{id}/verify', [\App\Http\Controllers\SdiGoliveController::class, 'verify'])->name('golive.verify');

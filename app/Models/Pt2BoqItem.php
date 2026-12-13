@@ -1,7 +1,10 @@
 <?php
 namespace App\Models;
+use App\Models\Scopes\OperationalLocationScope;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Pt2BoqItem extends Model
 {
     protected $table = 'pt2_boq_items';

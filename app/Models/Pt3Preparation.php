@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\OperationalLocationScope;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\MitraAssignments;
 use App\Services\Pt3PreparationWorkflow;
@@ -46,6 +48,11 @@ class Pt3Preparation extends Model
 
     public function scopeForDistrict(Builder $query, User $user): Builder
     {
+        if ($user->location_scope !== null) {
+            return $query->whereHas('lop', fn (Builder $lop) => app(AdminTifAreaScope::class)
+                ->apply($lop->withoutGlobalScope(OperationalLocationScope::class), $user));
+        }
+
         $location = $user->ihldDistrict();
         $district = $location['branch'] ?? '';
 

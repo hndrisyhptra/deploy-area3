@@ -12,7 +12,7 @@
         <div>
             <h1 class="text-2xl font-black">{{ $title }}</h1>
             @if($reviewer)
-                <p class="text-sm text-slate-500 dark:text-slate-400">Area {{ $district['area_id'] ?? '—' }} · {{ ($district['region'] ?? '') ?: '—' }} · {{ ($district['branch'] ?? '') ?: '—' }}</p>
+                <p class="text-sm text-slate-500 dark:text-slate-400">{{ $locationLabel }}</p>
             @endif
         </div>
     </header>
@@ -93,6 +93,8 @@
                                 @include('admin.preparation.row-actions', [
                                     'menuId' => 'preparation-menu-'.$preparation->lop_id,
                                     'detailUrl' => route('pt3.preparation.show', $preparation->lop_id),
+                                    'timelineUrl' => route('pt3.preparation.timeline', $preparation->lop_id),
+                                    'boqUrl' => route('pt3.preparation.boq', $preparation->lop_id),
                                     'evidenceReviewUrl' => $preparation->review_status === 'assigned'
                                         ? route('admin.evidences.review.project', $preparation->project_id) : null,
                                     'kmlUrl' => $preparation->lop->project?->kml_file

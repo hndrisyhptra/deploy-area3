@@ -31,6 +31,7 @@ class User extends Authenticatable
         'region_id',
         'branch_id',
         'legacy_area_code',
+        'location_scope',
         'branch',
         'region',
         'status'
@@ -45,6 +46,7 @@ class User extends Authenticatable
 
     protected $casts = [
         'password' => 'hashed',
+        'location_scope' => 'array',
         'last_login_at' => 'datetime',
         'last_activity_at' => 'datetime',
     ];

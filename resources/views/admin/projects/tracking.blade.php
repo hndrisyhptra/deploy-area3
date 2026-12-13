@@ -124,9 +124,11 @@
             ])->filter()->count();
             $percent = round(($stageApproved / $stageTotal) * 100);
         } elseif ($stageKey === 'golive') {
-            $stageTotal = 1; // capture UIM (verifikasi SDI)
-            $stageApproved = $goliveVerification?->capture_uim_path ? 1 : 0;
-            $percent = $stageApproved ? 100 : 0;
+            $isGolive = $project->lop?->is_golive || $project->lop?->status_progress === 'golive';
+            $stageApproved = (int) (bool) $goliveVerification?->capture_uim_path
+                + (int) (bool) $goliveVerification?->capture_ihld_path;
+            $stageTotal = $isGolive && !$goliveVerification?->capture_ihld_path ? 1 : 2;
+            $percent = $isGolive ? 100 : round(($stageApproved / $stageTotal) * 100);
         } elseif ($stageKey === 'instalasi') {
             $stageTotal = $totalBoqItem;
 

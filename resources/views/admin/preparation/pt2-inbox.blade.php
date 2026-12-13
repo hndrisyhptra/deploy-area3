@@ -10,7 +10,7 @@
     <header>
         <h1 class="text-2xl font-black">Inbox Waspang TIF</h1>
         <p class="text-sm text-slate-500 dark:text-slate-400">
-            Area {{ $district['area_id'] ?? '—' }} · {{ ($district['region'] ?? '') ?: '—' }} · {{ ($district['branch'] ?? '') ?: '—' }}
+            {{ $locationLabel }}
         </p>
     </header>
     @include('admin.preparation.inbox-tabs')
@@ -71,6 +71,8 @@
                             @include('admin.preparation.row-actions', [
                                 'menuId' => 'pt2-preparation-menu-'.$lop->getKey(),
                                 'detailsId' => 'pt2-ihld-'.$lop->getKey(),
+                                'timelineUrl' => route('waspang-tif.pt2.timeline', $lop),
+                                'boqUrl' => route('waspang-tif.pt2.boq', $lop),
                                 'assignUrl' => $lop->canAssignImportedMitra() ? route('waspang-tif.pt2.assign-form', $lop) : null,
                                 'reassignUrl' => $canChangeMitra ? route('waspang-tif.pt2.assign-form', ['lop' => $lop, 'action' => 'reassign']) : null,
                             ])

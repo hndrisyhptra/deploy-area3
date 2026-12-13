@@ -132,6 +132,7 @@ class Pt3PreparationWorkflow
             }
 
             $mitra = MitraAssignments::lockActiveMitra($mitraId);
+            MitraAssignments::assertMitraLocation($mitra, $lop);
 
             if ($preparation->review_status === 'pending') {
                 $preparation->fill([
@@ -159,6 +160,7 @@ class Pt3PreparationWorkflow
         DB::transaction(function () use ($preparation, $actor, $currentMitraId, $newMitraId): void {
             [$preparation, $lop] = $this->lockExistingAssignment($preparation, $actor, $currentMitraId);
             $mitra = MitraAssignments::lockActiveMitra($newMitraId, $currentMitraId);
+            MitraAssignments::assertMitraLocation($mitra, $lop);
             $preparation->update([
                 'assigned_by' => $actor->getKey(),
                 'mitra_id' => $mitra->getKey(),

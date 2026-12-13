@@ -191,8 +191,8 @@
                                             mitraName: @js($user->mitra_name),
                                             role: @js($roleCode),
                                             areaId: @js($user->area_id),
-                                            regionId: @js($user->region_id),
-                                            branchId: @js($user->branch_id),
+                                            regionIds: @js($user->location_scope['region_ids'] ?? array_values(array_filter([$user->region_id]))),
+                                            branchIds: @js($user->location_scope['branch_ids'] ?? array_values(array_filter([$user->branch_id]))),
                                             legacyLocation: @js(($user->legacy_area_code && !$user->area_id)
                                                 || ($user->region && !$user->region_id)
                                                 || ($user->branch && !$user->branch_id))
@@ -458,28 +458,28 @@
 
                 @if($isSuperAdmin)
                     <fieldset aria-describedby="user-location-help">
+                        <legend class="mb-2 text-sm font-bold text-gray-900 dark:text-white">Cakupan wilayah project</legend>
+                        <input type="hidden" name="edit_location_scope" value="1">
                         <div class="grid gap-3 sm:grid-cols-3">
                             <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Area
                                 <select name="area_id" id="user_area_id"
                                         class="mt-1 w-full rounded-lg border-gray-300 text-sm dark:border-gray-700 dark:bg-gray-800 dark:text-white">
-                                    <option value="">Pilih Area</option>
+                                    <option value="">Semua Area</option>
                                     @foreach ($locations as $area)
                                         <option value="{{ $area->id_area }}">{{ $area->name }}</option>
                                     @endforeach
                                 </select>
                             </label>
-                            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Region
-                                <select name="region_id" id="user_region" disabled
-                                        class="mt-1 w-full rounded-lg border-gray-300 text-sm disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
-                                    <option value="">Pilih Region</option>
-                                </select>
-                            </label>
-                            <label class="block text-xs font-bold text-gray-700 dark:text-gray-300">Branch
-                                <select name="branch_id" id="user_branch" disabled
-                                        class="mt-1 w-full rounded-lg border-gray-300 text-sm disabled:opacity-60 dark:border-gray-700 dark:bg-gray-800 dark:text-white">
-                                    <option value="">Pilih Branch</option>
-                                </select>
-                            </label>
+                            <div>
+                                <p id="user-region-label" class="text-xs font-bold text-gray-700 dark:text-gray-300">Region</p>
+                                <div id="user_region" role="group" aria-labelledby="user-region-label"
+                                     class="mt-1 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-gray-300 p-2 dark:border-gray-700"></div>
+                            </div>
+                            <div>
+                                <p id="user-branch-label" class="text-xs font-bold text-gray-700 dark:text-gray-300">Branch</p>
+                                <div id="user_branch" role="group" aria-labelledby="user-branch-label"
+                                     class="mt-1 max-h-36 space-y-1 overflow-y-auto rounded-lg border border-gray-300 p-2 dark:border-gray-700"></div>
+                            </div>
                         </div>
                         <p id="user-location-help" class="mt-2 text-xs text-gray-500 dark:text-gray-400">
                             {{ $locations->isEmpty() ? 'Master wilayah belum tersedia.' : '' }}
@@ -611,54 +611,79 @@ const userRoleSelect = document.getElementById('user_role');
 const userLocationHelp = document.getElementById('user-location-help');
 const masterLocationMessage = userLocationHelp.textContent.trim();
 
-function setLocationOptions(select, placeholder, options, idField, value)
+function checkedLocationIds(container)
 {
-    select.replaceChildren(new Option(placeholder, ''), ...options.map(option => new Option(option.name, option[idField])));
-    select.disabled = options.length === 0;
-    select.value = options.some(option => String(option[idField]) === String(value)) ? value : '';
+    return [...container.querySelectorAll('input:checked')].map(input => input.value);
 }
 
-function updateUserLocation(regionId = '', branchId = '')
+function setLocationOptions(container, options, name, idField, values)
 {
-    const areaWide = userRoleSelect.value === 'admin_tif';
-    const districtOnly = userRoleSelect.value === 'waspang_tif';
+    const selected = new Set(values.map(String));
+    const labels = options.map(option => {
+        const label = document.createElement('label');
+        const checkbox = document.createElement('input');
+        label.className = 'flex cursor-pointer items-center gap-2 rounded-lg px-1 py-0.5 text-xs text-gray-700 dark:text-gray-200';
+        checkbox.className = 'rounded border-gray-300 text-blue-600 dark:border-gray-600 dark:bg-gray-800';
+        checkbox.type = 'checkbox';
+        checkbox.name = name;
+        checkbox.value = option[idField];
+        checkbox.checked = selected.has(checkbox.value);
+        label.append(checkbox, document.createTextNode(option.label ?? option.name));
+        return label;
+    });
+    if (!labels.length) {
+        const help = document.createElement('p');
+        help.className = 'text-xs text-gray-500 dark:text-gray-400';
+        help.textContent = userAreaSelect.value === 'legacy' ? 'Wilayah lama dipertahankan.' : 'Pilih Area untuk membatasi cakupan.';
+        labels.push(help);
+    }
+    container.replaceChildren(...labels);
+}
+
+function renderLocationBranches(branchIds = [])
+{
+    const regionIds = checkedLocationIds(userRegionSelect);
     const regions = userLocations[userAreaSelect.value]?.regions ?? [];
-    setLocationOptions(userRegionSelect, areaWide ? 'Semua Region' : 'Pilih Region', areaWide ? [] : regions, 'id_region', regionId);
-    const region = regions.find(option => String(option.id_region) === userRegionSelect.value);
-    setLocationOptions(userBranchSelect, areaWide ? 'Semua Branch' : 'Pilih Branch', areaWide ? [] : region?.branches ?? [], 'id_branch', branchId);
-    userAreaSelect.required = areaWide || districtOnly;
-    userRegionSelect.required = districtOnly;
-    userBranchSelect.required = districtOnly;
-    userAreaSelect.setCustomValidity(userAreaSelect.required && userAreaSelect.value === 'legacy'
-        ? 'Pilih Area yang terdaftar.'
-        : '');
-    userLocationHelp.textContent = masterLocationMessage || (areaWide
-        ? 'Admin TIF dapat melihat LOP dari semua Region dan Branch dalam Area pilihan.'
-        : (districtOnly ? 'Area, Region, dan Branch wajib dipilih untuk Waspang TIF.' : ''));
+    const branches = regions
+        .filter(region => !regionIds.length || regionIds.includes(String(region.id_region)))
+        .flatMap(region => region.branches.map(branch => ({ ...branch, label: branch.name + ' · ' + region.name })));
+    setLocationOptions(userBranchSelect, branches, 'branch_ids[]', 'id_branch', branchIds);
+}
+
+function updateUserLocation(regionIds = [], branchIds = [])
+{
+    const regions = userLocations[userAreaSelect.value]?.regions ?? [];
+    setLocationOptions(userRegionSelect, regions, 'region_ids[]', 'id_region', regionIds);
+    renderLocationBranches(branchIds);
+    userAreaSelect.required = ['admin_tif', 'waspang_tif'].includes(userRoleSelect.value);
+    userLocationHelp.textContent = masterLocationMessage
+        || 'Centang beberapa Region atau Branch. Tanpa pilihan Branch, semua Branch dalam Region terpilih tercakup.';
+    if (!masterLocationMessage && userRoleSelect.value === 'waspang_tif') {
+        userLocationHelp.textContent += ' Waspang TIF wajib memilih minimal satu Region atau Branch.';
+    }
 }
 
 function setUserLocation(user = {}, editing = false)
 {
     userAreaSelect.querySelector('option[value="legacy"]')?.remove();
 
-    const { areaId, regionId, branchId, legacyLocation } = user;
+    const { areaId, regionIds = [], branchIds = [], legacyLocation } = user;
     const area = userLocations[areaId];
-    const region = area?.regions?.find(option => String(option.id_region) === String(regionId));
-    const areaWide = userRoleSelect.value === 'admin_tif';
-    const unavailable = (areaId && !area) || (!areaWide && ((regionId && !region)
-        || (branchId && !region?.branches.some(option => String(option.id_branch) === String(branchId)))));
-    if ((!areaWide && legacyLocation) || areaId === 'legacy' || (editing && unavailable)) {
+    const unavailable = (areaId && !area)
+        || regionIds.some(id => !area?.regions.some(region => String(region.id_region) === String(id)))
+        || branchIds.some(id => !area?.regions.some(region => region.branches.some(branch => String(branch.id_branch) === String(id))));
+    if (legacyLocation || areaId === 'legacy' || (editing && unavailable)) {
         userAreaSelect.add(new Option('Wilayah lama (pertahankan)', 'legacy'));
         userAreaSelect.value = 'legacy';
     } else {
         userAreaSelect.value = areaId ?? '';
     }
-    updateUserLocation(regionId, branchId);
+    updateUserLocation(regionIds, branchIds);
 }
 
 userAreaSelect.addEventListener('change', () => updateUserLocation());
-userRegionSelect.addEventListener('change', () => updateUserLocation(userRegionSelect.value));
-userRoleSelect.addEventListener('change', () => updateUserLocation(userRegionSelect.value, userBranchSelect.value));
+userRegionSelect.addEventListener('change', () => renderLocationBranches(checkedLocationIds(userBranchSelect)));
+userRoleSelect.addEventListener('change', () => updateUserLocation(checkedLocationIds(userRegionSelect), checkedLocationIds(userBranchSelect)));
 @endif
 
 function openUserModal()
@@ -777,8 +802,8 @@ function closeActivityModal()
         'mitraName' => old('mitra_name'),
         'role' => old('role'),
         'areaId' => old('area_id'),
-        'regionId' => old('region_id'),
-        'branchId' => old('branch_id'),
+        'regionIds' => array_values((array) old('region_ids', [])),
+        'branchIds' => array_values((array) old('branch_ids', [])),
     ]);
 
     if (@js(old('_method')) === 'PUT' && user.id > 0) {

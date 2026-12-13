@@ -5,7 +5,7 @@
 @php
     // Section AF: halaman baru Stage 5/6 (FI-OGP Golive + Golive). Admin
     // upload dokumen submission di sini (LopGoliveSubmission); status
-    // verifikasi SDI (LopGoliveVerification, capture UIM) ditampilkan
+    // verifikasi SDI (Capture UIM dan IHLD) ditampilkan
     // read-only -- aksi verifikasi itu sendiri ada di halaman SDI terpisah
     // (sdi.golive.show), bukan di sini, supaya wewenangnya tetap terpisah.
     //
@@ -31,8 +31,8 @@
     $fiOgpStatus = $isSubmitted
         ? 'Terkunci · Menunggu Verifikasi SDI'
         : ($docsComplete ? 'Draft Lengkap · Siap Submit' : 'Draft Belum Lengkap');
-    $hasCaptureUim = (bool) $verification?->capture_uim_path;
-    $goliveStatus = $hasCaptureUim ? 'Sudah GoLive' : ($isSubmitted ? 'Menunggu SDI' : 'Belum Disubmit');
+    $isGolive = $lop?->is_golive || $lop?->status_progress === 'golive';
+    $goliveStatus = $isGolive ? 'Sudah GoLive' : ($isSubmitted ? 'Menunggu SDI' : 'Belum Disubmit');
 
 @endphp
 
@@ -186,18 +186,18 @@
         class="scroll-mt-20"
         :heading="'Step '.($isWaspangTif ? 6 : 7).' — GoLive (Verifikasi SDI)'"
         :status="$goliveStatus"
-        :complete="$hasCaptureUim"
+        :complete="$isGolive"
     >
 
-        @if($verification?->capture_uim_path)
+        @if($isGolive)
             <p class="text-xs text-gray-600 dark:text-gray-400">
-                Capture UIM sudah diverifikasi oleh {{ $verification->verifiedBy?->name ?? $verification->verifiedBy?->username ?? '-' }}
-                pada {{ optional($verification->verified_at)->format('d M Y H:i') }}.
+                GoLive diverifikasi oleh {{ $verification?->verifiedBy?->name ?? $verification?->verifiedBy?->username ?? '-' }}
+                pada {{ $verification?->verified_at?->format('d M Y H:i') ?? '-' }}.
             </p>
-            <a href="{{ Storage::url($verification->capture_uim_path) }}" target="_blank" class="inline-block text-xs font-bold text-blue-700 hover:underline dark:text-blue-300">Lihat Capture UIM ↗</a>
+            @include('sdi.partials.capture-links', ['uimPath' => $verification?->capture_uim_path, 'ihldPath' => $verification?->capture_ihld_path])
         @elseif($isSubmitted)
             <p class="text-xs text-gray-600 dark:text-gray-400">
-                Dokumen sudah dikirim dan dikunci. LOP akan tercatat bergerak pada tahap Golive setelah SDI mengunggah dan memverifikasi Capture UIM.
+                Dokumen sudah dikirim dan dikunci. Tahap GoLive akan tercatat bergerak setelah SDI memverifikasi Capture UIM dan Capture IHLD.
             </p>
         @else
             <p class="text-xs text-gray-600 dark:text-gray-400">Draft FI-OGP belum disubmit sehingga belum masuk antrean verifikasi SDI.</p>

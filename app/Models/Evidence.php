@@ -2,8 +2,11 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\OperationalLocationScope;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Evidence extends Model
 {
     protected $table = 'evidences';
@@ -33,6 +36,11 @@ class Evidence extends Model
     public function project()
     {
         return $this->belongsTo(Project::class, 'project_id', 'id_project');
+    }
+
+    public function lop()
+    {
+        return $this->belongsTo(Lop::class, 'lop_id', 'id_lop');
     }
 
     public function boqItem()

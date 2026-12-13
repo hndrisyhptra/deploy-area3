@@ -59,17 +59,12 @@
             <div>
                 <p class="text-xs font-black text-blue-700 uppercase tracking-widest">Analytics Dashboard</p>
                 <h1 class="text-2xl md:text-3xl font-black text-slate-900 dark:text-white mt-1">Dashboard Monitoring</h1>
-                @if(auth()->user()->role === 'admin_tif')
+                @if($locationLabel ?? null)
                     <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                        {{ ($adminAreaCode ?? null) ? 'Area '.$adminAreaCode.' · Semua Region dan Branch' : 'Tetapkan Area akun di User Management untuk melihat LOP.' }}
+                        {{ $locationLabel }}
                     </p>
                 @endif
                 @if($branchDashboard ?? false)
-                    <p class="mt-2 text-sm text-slate-600 dark:text-slate-300">
-                        {{ !empty($dashboardDistrict['branch']) && !empty($dashboardDistrict['region'])
-                            ? $dashboardDistrict['region'].' · '.$dashboardDistrict['branch']
-                            : 'Lengkapi Area, Region, dan Branch akun untuk melihat LOP.' }}
-                    </p>
                     <a href="{{ route('pt3.preparation.index') }}" class="mt-3 inline-flex rounded-lg border border-slate-300 px-3 py-2 text-sm font-semibold hover:bg-slate-50 dark:border-slate-700 dark:hover:bg-slate-800">Buka Inbox Waspang TIF</a>
                 @endif
             </div>

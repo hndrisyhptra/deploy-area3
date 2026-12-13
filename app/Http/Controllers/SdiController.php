@@ -4,9 +4,10 @@ namespace App\Http\Controllers;
 
 use App\Models\Pt2Lop;
 use App\Services\ProjectActivityService;
+use App\Services\SdiGoliveCaptures;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Storage;
+use Illuminate\Validation\ValidationException;
 
 class SdiController extends Controller
 {
@@ -61,57 +62,56 @@ class SdiController extends Controller
         return view('sdi.index', compact('lops', 'cards'));
     }
 
-    // Memproses Upload Eviden UIM dan Go-Live Per LOP
-    public function submitGolive(Request $request, $lop_id)
+    public function submitGolive(Request $request, $lop_id, SdiGoliveCaptures $captures)
     {
-        $request->validate([
-            'golive_evidence' => 'required|image|mimes:jpeg,png,jpg,webp|max:5120', 
-        ]);
+        $lop = $captures->transaction(function () use ($request, $lop_id, $captures): Pt2Lop {
+            $lop = Pt2Lop::lockForUpdate()->findOrFail($lop_id);
+            if ($lop->is_golive || $lop->sdi_approval_status !== 'pending'
+                || in_array($lop->status_progress, ['hold', 'drop', 'golive'], true)) {
+                throw ValidationException::withMessages(['verification' => 'LOP harus berada dalam antrean verifikasi GoLive SDI.']);
+            }
 
-        $lop = Pt2Lop::findOrFail($lop_id);
+            $savedUim = $lop->golive_evidence_path;
+            $files = $request->validate([
+                'golive_evidence' => SdiGoliveCaptures::rules(! $savedUim),
+                'capture_ihld' => SdiGoliveCaptures::rules(),
+            ], [], ['golive_evidence' => 'Capture UIM', 'capture_ihld' => 'Capture IHLD']);
+            $directory = 'evidences/golive/pt2/'.$lop->id_pt2_lop;
 
-        if ($request->hasFile('golive_evidence')) {
-            $wasAlreadyGolive = (bool) $lop->is_golive;
-            $file = $request->file('golive_evidence');
-            $filename = 'UIM_PT2_LOP_' . time() . '_' . $lop->id_pt2_lop . '.' . $file->getClientOriginalExtension();
-            $path = $file->storeAs('evidences/golive/pt2', $filename, 'public');
-
-            // Update status Go-Live spesifik pada tabel pt2_lops
             $lop->update([
                 'is_golive' => 1,
                 'sdi_approval_status' => 'approved',
-                'golive_evidence_path' => $path,
+                'golive_evidence_path' => $savedUim ?: $captures->store($files['golive_evidence'], $directory),
+                'capture_ihld_path' => $captures->store($files['capture_ihld'], $directory),
                 'golive_at' => now(),
             ]);
 
-            // Catat log aktivitas
             ProjectActivityService::log([
                 'project_id' => $lop->pt2_project_id,
                 'lop_id' => $lop->id_pt2_lop,
                 'activity_type' => 'lop_golive_pt2',
                 'title' => 'LOP PT 2 Go-Live (SDI)',
-                'description' => 'Tim SDI telah mengunggah Eviden UIM dan meresmikan status Go-Live untuk LOP: ' . $lop->lop_name,
+                'description' => 'Tim SDI memverifikasi Capture UIM dan IHLD untuk '.$lop->lop_name.'.',
                 'status_after' => 'completed',
             ]);
 
-            $lop->loadMissing(['project', 'assignment.teknisi']);
-            $recipient = $lop->assignment?->teknisi;
+            return $lop;
+        });
 
-            if ($recipient && ! $wasAlreadyGolive) {
-                TelegramWebhookEventService::publishProjectGolive(
-                    $recipient,
-                    'PT2',
-                    (int) $lop->pt2_project_id,
-                    (int) $lop->id_pt2_lop,
-                    (string) ($lop->project?->project_name ?? 'Project PT2'),
-                    $lop->lop_name,
-                    ['is_pt2' => true],
-                );
-            }
-
-            return back()->with('success', '🎉 Luar biasa! LOP PT 2 berhasil di-GoLive dan Eviden UIM telah tersimpan!');
+        $lop->loadMissing(['project', 'assignment.teknisi']);
+        $recipient = $lop->assignment?->teknisi;
+        if ($recipient) {
+            TelegramWebhookEventService::publishProjectGolive(
+                $recipient,
+                'PT2',
+                (int) $lop->pt2_project_id,
+                (int) $lop->id_pt2_lop,
+                (string) ($lop->project?->project_name ?? 'Project PT2'),
+                $lop->lop_name,
+                ['is_pt2' => true],
+            );
         }
 
-        return back()->with('error', 'Gagal mengupload eviden. Silakan coba lagi.');
+        return back()->with('success', 'LOP berhasil GoLive. Capture UIM dan Capture IHLD telah tersimpan.');
     }
 }

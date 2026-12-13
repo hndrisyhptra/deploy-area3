@@ -6,10 +6,12 @@
     @php
         // Revisi (permintaan user): tiap kategori dokumen sekarang boleh
         // MULTIPLE file -- SDI perlu melihat SEMUA file per kategori
-        // (bukan cuma 1) sebelum verifikasi capture UIM.
+        // sebelum verifikasi GoLive oleh SDI.
         $submission = $lop->goliveSubmission;
         $submitted = $submission?->isSubmitted() ?? false;
         $complete = $submitted && ($submission?->isComplete() ?? false);
+        $verification = $lop->goliveVerification;
+        $isGolive = $lop->is_golive || $lop->status_progress === 'golive';
         $docs = [
             'Capture Valins' => $submission?->captureValinsFiles() ?? [],
             'PDF ABD & Valid4' => $submission?->abdValid4Files() ?? [],
@@ -33,15 +35,7 @@
         </div>
     @endif
 
-    @if($errors->any())
-        <div class="mb-4 p-4 rounded-2xl bg-red-50 border border-red-200 text-red-700 text-sm">
-            <ul class="list-disc list-inside">
-                @foreach($errors->all() as $error)
-                    <li>{{ $error }}</li>
-                @endforeach
-            </ul>
-        </div>
-    @endif
+    @include('sdi.partials.verification-errors')
 
     <div class="bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-6 shadow-sm mb-4">
         <div class="flex items-center justify-between mb-3">
@@ -74,13 +68,15 @@
     </div>
 
     <div class="bg-white dark:bg-gray-900 rounded-3xl border border-gray-200 dark:border-gray-800 p-6 shadow-sm">
-        <h2 class="text-sm font-black text-gray-800 dark:text-gray-200 mb-3">Verifikasi Capture UIM</h2>
+        <h2 class="text-sm font-black text-gray-800 dark:text-gray-200 mb-3">Verifikasi GoLive SDI</h2>
 
-        @if($lop->goliveVerification?->capture_uim_path)
+        @if($isGolive)
             <p class="text-xs text-gray-500 mb-3">
-                Sudah diverifikasi pada {{ optional($lop->goliveVerification->verified_at)->format('d M Y H:i') }}.
+                Sudah GoLive{{ $verification?->verified_at ? ' · '.$verification->verified_at->format('d M Y H:i') : '' }}.
             </p>
-            <a href="{{ Storage::url($lop->goliveVerification->capture_uim_path) }}" target="_blank" class="text-xs font-bold text-blue-600 hover:underline">Lihat Capture UIM ↗</a>
+            @include('sdi.partials.capture-links', ['uimPath' => $verification?->capture_uim_path, 'ihldPath' => $verification?->capture_ihld_path])
+        @elseif($lop->status_progress !== 'fi_ogp_golive')
+            <p class="text-xs text-gray-500">LOP belum berada dalam antrean verifikasi GoLive.</p>
         @elseif(! $submitted)
             <p class="text-xs text-gray-500">
                 Dokumen FI-OGP Golive masih berstatus draft dan belum dikirim oleh Admin. Verifikasi belum bisa dilakukan.
@@ -90,15 +86,18 @@
                 Submission tidak memenuhi empat syarat dokumen. Verifikasi belum bisa dilakukan.
             </p>
         @else
-            <form method="POST" action="{{ route('sdi.golive.verify', $lop->id_lop) }}" enctype="multipart/form-data" class="space-y-4">
+            <form method="POST" action="{{ route('sdi.golive.verify', $lop->id_lop) }}" enctype="multipart/form-data" class="space-y-4" data-sdi-golive-form>
                 @csrf
-                <div>
-                    <label class="block text-xs font-bold text-gray-700 dark:text-gray-300 mb-2">Upload Capture UIM</label>
-                    <input type="file" name="capture_uim" accept="image/*" required
-                        class="block w-full text-xs text-gray-600 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-xl file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
-                    <p class="text-[10px] text-gray-400 mt-1">JPG/PNG/WEBP, maks 5MB</p>
-                </div>
-                <button type="submit" class="w-full h-11 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-sm font-bold transition">
+                @include('sdi.partials.capture-fields', [
+                    'uimField' => 'capture_uim',
+                    'inputPrefix' => 'pt3-detail-golive',
+                    'savedUimUrl' => $verification?->capture_uim_path ? Storage::url($verification->capture_uim_path) : null,
+                ])
+                <label class="flex items-center gap-2 text-sm text-gray-700 dark:text-gray-300">
+                    <input type="checkbox" data-golive-confirmation required class="rounded border-gray-300">
+                    Saya sudah memeriksa Capture UIM dan Capture IHLD.
+                </label>
+                <button type="submit" disabled class="w-full h-11 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-400 text-white text-sm font-bold transition">
                     Verifikasi & Golive-kan LOP
                 </button>
             </form>
@@ -106,4 +105,5 @@
     </div>
 
 </div>
+@include('sdi.partials.capture-script')
 @endsection

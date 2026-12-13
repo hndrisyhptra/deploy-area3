@@ -45,6 +45,7 @@ class UserManagementLocationTest extends TestCase
         (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
         (require database_path('migrations/2026_12_11_100000_add_phone_number_to_users.php'))->up();
         (require database_path('migrations/2026_12_11_110000_add_mitra_name_to_users.php'))->up();
+        (require database_path('migrations/2026_12_12_120000_add_location_scope_to_users.php'))->up();
 
         $this->actingAs(User::create([
             'nik' => '100', 'name' => 'Superadmin', 'username' => 'superadmin', 'role' => 'superadmin',
@@ -57,12 +58,40 @@ class UserManagementLocationTest extends TestCase
             ->assertOk()
             ->assertSee('Area 3')
             ->assertSee('name="area_id"', false)
-            ->assertSee('name="region_id"', false)
-            ->assertSee('name="branch_id"', false)
+            ->assertSee('region_ids[]', false)
+            ->assertSee('branch_ids[]', false)
             ->assertViewHas('locations', fn ($locations) =>
                 $locations->get(1)->regions->firstWhere('id_region', 3)->branches->pluck('name')->all()
                 === ['DENPASAR', 'FLORES', 'KUPANG', 'MATARAM']
             );
+    }
+
+    public function test_superadmin_can_save_and_replace_multi_location_scopes_for_each_role(): void
+    {
+        DB::table('ihld_locations')->insert([
+            ['area_id' => 3, 'region' => 'BALNUS', 'branch' => 'KUPANG'],
+            ['area_id' => 3, 'region' => 'BALNUS', 'branch' => 'FLORES'],
+            ['area_id' => 4, 'region' => 'JABAR', 'branch' => 'KUPANG'],
+        ]);
+        foreach (['waspang_tif', 'admin_tif', 'officer', 'superadmin'] as $index => $role) {
+            $data = array_replace($this->account(), [
+                'role' => $role, 'username' => 'scoped-'.$role, 'nik' => 200 + $index,
+                'area_id' => 1, 'region_ids' => [2, 3], 'branch_ids' => [12, 15],
+            ]);
+            $data['nik'] = (string) $data['nik'];
+            $this->post(route('admin.users.store'), $data)->assertSessionHasNoErrors();
+            $user = User::where('username', $data['username'])->sole();
+            $this->assertSame(['region_ids' => [2, 3], 'branch_ids' => [12, 15]], $user->location_scope);
+            $this->assertSame(['KUPANG', 'SURAKARTA'], IhldLocation::forUser($user)->orderBy('branch')->pluck('branch')->all());
+
+            $update = array_replace($data, ['edit_location_scope' => '1', 'region_ids' => [3], 'branch_ids' => []]);
+            $this->put(route('admin.users.update', $user), $update)->assertSessionHasNoErrors();
+            $this->assertSame(['FLORES', 'KUPANG'], IhldLocation::forUser($user->fresh())->orderBy('branch')->pluck('branch')->all());
+
+            $this->put(route('admin.users.update', $user), array_replace($update, ['branch_ids' => [12]]))
+                ->assertSessionHasErrors('branch_ids');
+            $this->assertSame(['region_ids' => [3], 'branch_ids' => []], $user->fresh()->location_scope);
+        }
     }
 
     public function test_waspang_tif_is_saved_in_the_same_district_used_by_the_ihld_inbox(): void

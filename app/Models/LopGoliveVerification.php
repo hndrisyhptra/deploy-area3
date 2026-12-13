@@ -5,15 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * Verifikasi SDI di step Golive: upload capture UIM + siapa & kapan
- * memverifikasi. Begitu baris ini ada (capture_uim_path terisi), LOP boleh
- * di-toggle jadi status_progress 'golive'.
+ * Capture UIM dan IHLD yang dipakai SDI saat verifikasi GoLive per LOP.
  */
 class LopGoliveVerification extends Model
 {
     protected $fillable = [
         'lop_id',
         'capture_uim_path',
+        'capture_ihld_path',
         'verified_by',
         'verified_at',
     ];

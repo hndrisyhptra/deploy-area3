@@ -11,6 +11,11 @@ class Pt2TimelineController extends Controller
 {
     public function show(Pt2Lop $lop, Pt2TimelineService $timeline): View
     {
+        return $this->forLop($lop, $timeline);
+    }
+
+    public function forLop(Pt2Lop $lop, Pt2TimelineService $timeline, bool $embedded = false): View|string
+    {
         $lop->load([
             'project',
             'assignment.teknisi',
@@ -35,11 +40,14 @@ class Pt2TimelineController extends Controller
         $stageDurations = $timeline->buildStageDurations($lop);
         $summary = $lop->progressSummary();
 
-        return view('pt2.timeline', compact(
+        $view = view('pt2.timeline', compact(
             'events',
             'lop',
             'stageDurations',
             'summary',
+            'embedded',
         ));
+
+        return $embedded ? $view->fragment('timeline') : $view;
     }
 }

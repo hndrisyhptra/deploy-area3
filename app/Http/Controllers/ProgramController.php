@@ -435,6 +435,7 @@ class ProgramController extends Controller
 
         $rows = (clone $base)
             ->leftJoin('lops as l', 'l.project_id', '=', 'p.id_project')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
             ->when($allPt3 && $request->integer('lop_id') > 0, fn ($query) => $query->where('l.id_lop', $request->integer('lop_id')))
             ->leftJoin('pro_assign as pa', 'pa.project_id', '=', 'p.id_project')
             ->leftJoin('users as uw', 'uw.id_user', '=', 'pa.waspang_id')
@@ -735,6 +736,7 @@ class ProgramController extends Controller
 
         $base = DB::table('pt2_lops as l')
             ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l', true, 'p'))
             ->whereIn('p.id_pt2_project', Pt2Project::forUntsel($untsel)->select('id_pt2_project'));
         if ($request->integer('lop_id') > 0) {
             $base->where('l.id_pt2_lop', $request->integer('lop_id'));

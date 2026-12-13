@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Area;
+use App\Models\Branch;
 use App\Models\IhldLocation;
 use App\Models\Role;
 use App\Models\User;
@@ -190,43 +191,70 @@ class UserManagementController extends Controller
 
     private function validatedLocation(Request $request, ?User $user = null): array
     {
-        // Optional legacy assignments can be kept until a new district is selected.
-        if ($user && ! in_array($request->input('role'), ['waspang_tif', 'admin_tif'], true)
-            && ($request->input('area_id') === 'legacy' || ! $request->hasAny(['area_id', 'region_id', 'branch_id']))) {
+        $role = $request->input('role');
+        if ($user && $role === $user->role
+            && ($request->input('area_id') === 'legacy'
+                || ! $request->hasAny(['area_id', 'region_id', 'branch_id', 'region_ids', 'branch_ids']))) {
             return [];
         }
 
+        $multiple = $request->hasAny(['edit_location_scope', 'region_ids', 'branch_ids']);
         $data = $request->validate([
             'area_id' => 'required_if:role,waspang_tif,admin_tif|required_with:region_id,branch_id|nullable|integer|min:1',
-            'region_id' => 'required_if:role,waspang_tif|required_with:branch_id|prohibited_if:role,admin_tif|nullable|integer|min:1',
-            'branch_id' => 'required_if:role,waspang_tif|prohibited_if:role,admin_tif|nullable|integer|min:1',
-        ]) + ['area_id' => null, 'region_id' => null, 'branch_id' => null];
-
+            'region_id' => $multiple ? 'prohibited' : 'required_if:role,waspang_tif|required_with:branch_id|prohibited_if:role,admin_tif|nullable|integer|min:1',
+            'branch_id' => $multiple ? 'prohibited' : 'required_if:role,waspang_tif|prohibited_if:role,admin_tif|nullable|integer|min:1',
+            'region_ids' => 'sometimes|array|max:200',
+            'region_ids.*' => 'required|integer|min:1|distinct',
+            'branch_ids' => 'sometimes|array|max:500',
+            'branch_ids.*' => 'required|integer|min:1|distinct',
+        ]);
         $area = isset($data['area_id']) ? Area::where('is_active', 1)->find($data['area_id']) : null;
-        $region = isset($data['region_id']) ? $area?->regions()->where('is_active', 1)->find($data['region_id']) : null;
-        $branch = isset($data['branch_id']) ? $region?->branches()->where('is_active', 1)->find($data['branch_id']) : null;
 
-        if (isset($data['area_id']) && ! $area) {
+        $regionIds = $multiple ? array_values(array_map('intval', $data['region_ids'] ?? [])) : array_filter([$data['region_id'] ?? null]);
+        $branchIds = $multiple ? array_values(array_map('intval', $data['branch_ids'] ?? [])) : array_filter([$data['branch_id'] ?? null]);
+
+        if (! $area && (isset($data['area_id']) || $regionIds || $branchIds)) {
             throw ValidationException::withMessages([
                 'area_id' => 'Pilih Area yang aktif dari master wilayah.',
             ]);
         }
-        if (isset($data['region_id']) && ! $region) {
+        $regions = $regionIds && $area
+            ? $area->regions()->where('is_active', 1)->whereKey($regionIds)->get()
+            : collect();
+        if ($regions->count() !== count($regionIds)) {
             throw ValidationException::withMessages([
-                'region_id' => 'Pilih Region aktif yang berada di Area tersebut.',
+                ($multiple ? 'region_ids' : 'region_id') => 'Pilih Region aktif yang berada di Area tersebut.',
             ]);
         }
-        if (isset($data['branch_id']) && ! $branch) {
+        $branches = $branchIds && $area ? Branch::query()->where('is_active', 1)->whereKey($branchIds)
+            ->whereIn('region_id', $area->regions()->where('is_active', 1)
+                ->when($regionIds, fn ($query) => $query->whereKey($regionIds))->select('id_region'))
+            ->get() : collect();
+        if ($branches->count() !== count($branchIds) || ($multiple && $role === 'waspang_tif' && ! $regionIds && ! $branchIds)) {
             throw ValidationException::withMessages([
-                'branch_id' => 'Pilih Branch aktif yang berada di Region tersebut.',
+                ($multiple ? 'branch_ids' : 'branch_id') => 'Pilih Branch aktif sesuai Area dan Region, atau pilih Region untuk mencakup semua Branch di dalamnya.',
             ]);
         }
 
-        return $data + [
+        $branch = $branches->count() === 1 ? $branches->first() : null;
+        $region = $regions->count() === 1 ? $regions->first() : null;
+        if ($branch && ! $region) {
+            $region = $area->regions()->find($branch->region_id);
+        }
+
+        $location = [
+            'area_id' => $area?->getKey(),
+            'region_id' => $region?->getKey(),
+            'branch_id' => $branch?->getKey(),
             'legacy_area_code' => ctype_digit((string) $area?->code) ? $area->code : null,
             'region' => $region ? IhldLocation::regionKey($region->name) : null,
             'branch' => $branch ? IhldLocation::branchKey($branch->name) : null,
         ];
+        if ($multiple || $user?->location_scope !== null) {
+            $location['location_scope'] = $area ? ['region_ids' => $regionIds, 'branch_ids' => $branchIds] : null;
+        }
+
+        return $location;
     }
 
     private function validatedPhoneNumber(Request $request): ?string

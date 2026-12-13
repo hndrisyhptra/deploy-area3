@@ -50,8 +50,14 @@ class PidImportService
         if ($adminTif && ($adminArea === null || ! $byIhld || $import->project_type !== 'internal')) {
             return $this->failValidation($import, 'Impor Admin TIF memerlukan Area dan kategori PT3.');
         }
-        $allowedLocationIds = $adminTif ? IhldLocation::where('area_id', $adminArea)->pluck('id')->flip() : collect();
-        $allowedLegacyBranches = $adminTif ? app(AdminTifAreaScope::class)->legacyBranches($adminArea)->pluck('branch')->flip() : collect();
+        $scoped = $uploader?->location_scope !== null;
+        $locationScope = app(AdminTifAreaScope::class);
+        $allowedLocationIds = $adminTif || $scoped ? IhldLocation::forUser($uploader)->pluck('id')->flip() : collect();
+        $allowedLegacyBranches = match (true) {
+            $scoped => $locationScope->unambiguousBranches($locationScope->selection($uploader))->pluck('branch')->flip(),
+            $adminTif => $locationScope->legacyBranches($adminArea)->pluck('branch')->flip(),
+            default => collect(),
+        };
         // PT 3 (dulu label "TIF / Regular", project_type = internal) pakai aturan
         // input lebih longgar: minimal 2 dari 3 field (PID SAP, ID IHLD, Nama LOP)
         // wajib terisi -- BUKAN pid_sap & nama_lop selalu wajib seperti sebelumnya.
@@ -242,12 +248,12 @@ class PidImportService
                         ? $this->parseRow($mapped, $rowNumber, $isPt2, $relaxedRequiredFields, $seenKeys, $byIhld)
                         : ['row' => $mapped, 'errors' => $mappingErrors, 'error_code' => 'invalid_ihld_data'];
                     $parsed['row']['ihld_metadata'] = $metadata;
-                    if ($adminTif && $parsed['errors'] === []) {
+                    if (($adminTif || $scoped) && $parsed['errors'] === []) {
                         $allowed = $metadata
                             ? $allowedLocationIds->has($metadata['ihld_location_id'])
                             : $allowedLegacyBranches->has(IhldLocation::branchKey($parsed['row']['branch'] ?? null));
                         if (! $allowed) {
-                            $parsed['errors'][] = 'Wilayah LOP berada di luar Area akun Admin TIF.';
+                            $parsed['errors'][] = 'Wilayah LOP berada di luar cakupan akun pengimpor.';
                             $parsed['error_code'] = 'ihld_area_mismatch';
                         }
                     }

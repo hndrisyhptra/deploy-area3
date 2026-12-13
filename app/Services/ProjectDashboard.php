@@ -63,11 +63,12 @@ class ProjectDashboard
     {
         $filters = $this->filters($request);
         $scoped = $request->user()->role === 'waspang_tif';
-        $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
+        $configured = $request->user()->location_scope !== null;
+        $district = $scoped && ! $configured ? ($request->user()->ihldDistrict() ?? []) : null;
         $category = $filters['category'] ?? null;
-        $groups = $this->rows($filters, $district, $request->user())->select('category', 'branch', 'metric')
+        $groups = $this->rows($filters, $district, $request->user())->select('category', 'branch', 'location_region', 'metric')
             ->selectRaw('COUNT(*) AS lop_count, SUM(boq_ready) AS boq_count, SUM(assigned) AS assigned_count')
-            ->groupBy('category', 'branch', 'metric')
+            ->groupBy('category', 'branch', 'location_region', 'metric')
             ->orderBy('branch')
             ->get();
 
@@ -84,7 +85,7 @@ class ProjectDashboard
         $assignedLop = 0;
 
         foreach ($groups as $group) {
-            $groupRegion = $district['region'] ?? $branchRegions[$group->branch] ?? self::OTHER_REGION;
+            $groupRegion = $group->location_region ?? $district['region'] ?? $branchRegions[$group->branch] ?? self::OTHER_REGION;
             $groupBranch = $group->branch;
             if ($groupRegion === self::OTHER_REGION) {
                 $regionMapping[self::OTHER_REGION][$groupBranch] = $groupBranch;
@@ -144,7 +145,10 @@ class ProjectDashboard
         unset($stats);
 
         $regionMapping[self::OTHER_REGION] = array_values($regionMapping[self::OTHER_REGION]);
-        if ($scoped) {
+        if ($configured) {
+            $regionMapping = $groups->groupBy(fn ($group) => $group->location_region ?? $branchRegions[$group->branch] ?? self::OTHER_REGION)
+                ->map(fn ($rows) => $rows->pluck('branch')->unique()->sort()->values()->all())->all();
+        } elseif ($scoped) {
             $regionMapping = $district ? [$district['region'] => [$district['branch']]] : [];
         }
 
@@ -170,8 +174,8 @@ class ProjectDashboard
             'stageCube' => collect($stageCube)->flatten(2)->values(),
             'dashboardFilters' => $filters,
             'branchDashboard' => $scoped,
-            'dashboardDistrict' => $district,
-            'adminAreaCode' => $request->user()->role === 'admin_tif' ? $request->user()->ihldAreaCode() : null,
+            'locationLabel' => ($configured || $scoped || $request->user()->role === 'admin_tif')
+                ? app(AdminTifAreaScope::class)->label($request->user()) : null,
         ];
     }
 
@@ -179,7 +183,7 @@ class ProjectDashboard
     {
         $filters = $this->filters($request);
         $scoped = $request->user()->role === 'waspang_tif';
-        $district = $scoped ? ($request->user()->ihldDistrict() ?? []) : null;
+        $district = $scoped && $request->user()->location_scope === null ? ($request->user()->ihldDistrict() ?? []) : null;
         $metric = $filters['detail'] ?? 'total';
         $rows = $this->rows($filters, $district, $request->user());
         match ($metric) {
@@ -241,7 +245,7 @@ class ProjectDashboard
     {
         return $request->validate([
             'category' => ['nullable', Rule::in(array_keys(self::CATEGORIES))],
-            'region' => ['nullable', Rule::in([...array_keys(self::REGIONS), self::OTHER_REGION])],
+            'region' => 'nullable|string|max:100',
             'branch' => 'nullable|string|max:100',
             'status' => ['nullable', Rule::in(array_keys(array_diff_key(self::METRICS, ['total' => true])))],
             'detail' => ['nullable', Rule::in(array_keys(self::METRICS + self::SUMMARY_METRICS))],
@@ -267,10 +271,12 @@ class ProjectDashboard
             ->when($filters['status'] ?? null, fn (Builder $query, string $status) => $query->where('metric', $status));
         if ($district !== null && $region && $region !== ($district['region'] ?? null)) {
             $query->whereRaw('1 = 0');
-        } elseif ($district === null && $region !== null && isset(self::REGIONS[$region])) {
-            $query->whereIn('branch', self::REGIONS[$region]);
-        } elseif ($district === null && $region === self::OTHER_REGION) {
-            $query->whereNotIn('branch', array_keys($this->branchRegions()));
+        } elseif ($district === null && $region !== null) {
+            $query->where(fn (Builder $rows) => $rows->where('location_region', $region)
+                ->orWhere(fn (Builder $legacy) => $legacy->whereNull('location_region')
+                    ->when($region === self::OTHER_REGION,
+                        fn (Builder $other) => $other->whereNotIn('branch', array_keys($this->branchRegions())),
+                        fn (Builder $mapped) => $mapped->whereIn('branch', self::REGIONS[$region] ?? []))));
         }
 
         return $query;
@@ -335,8 +341,8 @@ class ProjectDashboard
                     ELSE 'preparation'
                 END AS metric", [Pt2Project::PROGRAM_UNTSEL, Pt2Project::PROGRAM_UNTSEL]);
 
-        $this->applyDistrict($pt3Lops, $district, 'lop_id', 'l.id_lop', "UPPER(TRIM(l.branch))");
-        $this->applyDistrict($pt2Lops, $district, 'pt2_lop_id', 'l.id_pt2_lop', "UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))");
+        $this->applyDistrict($pt3Lops, $district, 'lop_id', 'l.id_lop', "UPPER(TRIM(l.branch))", $user);
+        $this->applyDistrict($pt2Lops, $district, 'pt2_lop_id', 'l.id_pt2_lop', "UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))", $user);
         $areaScope = app(AdminTifAreaScope::class);
         $areaScope->apply($pt3Lops, $user, 'l');
         $areaScope->apply($pt2Lops, $user, 'l', true, 'p');
@@ -345,8 +351,24 @@ class ProjectDashboard
         return $this->normalizeTextColumns($pt3Lops)->unionAll($this->normalizeTextColumns($pt2Lops));
     }
 
-    private function applyDistrict(Builder $rows, ?array $district, string $metadataKey, string $lopKey, string $legacyBranch): void
+    private function applyDistrict(Builder $rows, ?array $district, string $metadataKey, string $lopKey, string $legacyBranch, User $user): void
     {
+        if ($user->location_scope !== null && $this->schema->hasTables(['lop_ihld_metadata', 'ihld_locations'])) {
+            $rows->leftJoin('lop_ihld_metadata as dashboard_meta', "dashboard_meta.{$metadataKey}", '=', $lopKey)
+                ->leftJoin('ihld_locations as dashboard_location', 'dashboard_location.id', '=', 'dashboard_meta.ihld_location_id')
+                ->selectRaw('dashboard_location.region AS location_region');
+            // Use the canonical name, including SOLO → SURAKARTA, on both sides of the UNION.
+            $locationBranch = 'dashboard_location.branch';
+            if (in_array($rows->getConnection()->getDriverName(), ['mysql', 'mariadb'], true)) {
+                $locationBranch = 'CONVERT(dashboard_location.branch USING utf8mb4) COLLATE utf8mb4_unicode_ci';
+                $legacyBranch = "CONVERT(({$legacyBranch}) USING utf8mb4) COLLATE utf8mb4_unicode_ci";
+            }
+            $rows->selectRaw("COALESCE({$locationBranch}, CASE WHEN {$legacyBranch} = 'SOLO' THEN 'SURAKARTA' ELSE {$legacyBranch} END) AS branch");
+
+            return;
+        }
+
+        $rows->selectRaw('NULL AS location_region');
         if ($district === null) {
             $rows->selectRaw("COALESCE(NULLIF({$legacyBranch}, ''), '—') AS branch");
 
@@ -399,7 +421,7 @@ class ProjectDashboard
         // Tabel PT3 dan PT2 pada skema legacy memakai collation berbeda.
         // Samakan hasil teks sebelum UNION tanpa mengubah schema sumber.
         $query = $rows->newQuery()->fromSub($rows, 'category_rows')->select('lop_id', 'project_id', 'assigned', 'boq_ready');
-        foreach (['id_ihld', 'lop_name', 'project_name', 'pid', 'sto', 'status_progress', 'sdi_approval_status', 'category', 'branch', 'review_status', 'metric'] as $column) {
+        foreach (['id_ihld', 'lop_name', 'project_name', 'pid', 'sto', 'status_progress', 'sdi_approval_status', 'category', 'branch', 'location_region', 'review_status', 'metric'] as $column) {
             $query->selectRaw("CONVERT(`{$column}` USING utf8mb4) COLLATE utf8mb4_unicode_ci AS `{$column}`");
         }
 

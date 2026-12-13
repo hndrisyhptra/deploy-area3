@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Lop;
+use App\Models\BoqSurveyRound;
 use App\Models\ProjectActivityLog;
 use App\Models\Pt3Preparation;
 use App\Models\User;
@@ -43,7 +44,7 @@ class Pt3PreparationController extends Controller
         $status = $validated['status'] ?? null;
 
         $preparations = Pt3Preparation::query()
-            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->whereHas('lop',
+            ->when(in_array($request->user()->role, ['admin_tif', 'superadmin'], true), fn ($query) => $query->whereHas('lop',
                 fn ($lop) => app(AdminTifAreaScope::class)->apply($lop, $request->user())))
             ->when($reviewer, fn ($query) => $query->forDistrict($request->user())
                 ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))
@@ -63,9 +64,9 @@ class Pt3PreparationController extends Controller
             ->when($reviewer, fn ($query) => $query->with('mitra:id_user,name,mitra_name'))
             ->latest('id')->simplePaginate(20)->withQueryString();
 
-        $district = $reviewer ? $request->user()->ihldDistrict() : null;
+        $locationLabel = $reviewer ? app(AdminTifAreaScope::class)->label($request->user()) : null;
 
-        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable', 'district'));
+        return view('admin.preparation.index', compact('preparations', 'reviewer', 'osp', 'statuses', 'status', 'search', 'metadataAvailable', 'locationLabel'));
     }
 
     public function importIndex()
@@ -130,6 +131,27 @@ class Pt3PreparationController extends Controller
             ->get(['id', 'category', 'original_name'])->keyBy('category');
 
         return view('admin.preparation.review-form', compact('preparation', 'boqReady', 'documents'));
+    }
+
+    public function timeline(Request $request, int $lop)
+    {
+        $item = $this->find($request, $lop)->lop()->firstOrFail();
+
+        return app(DashboardController::class)->timelineForLop($item);
+    }
+
+    public function boq(Request $request, int $lop)
+    {
+        $item = $this->find($request, $lop)->lop()->firstOrFail();
+        $round = app(DatabaseSchemaInspector::class)->hasTables(['boq_survey_rounds', 'boq_survey_round_items'])
+            ? BoqSurveyRound::where('lop_id', $item->getKey())->where('status', 'completed')->latest('round_number')->first()
+            : null;
+        $items = $round
+            ? $round->items()->orderBy('id')->simplePaginate(25, ['designator', 'item_name', 'unit', 'quantity_plan', 'quantity_survey'])
+            : $item->boqItems()->where('project_id', $item->project_id)->orderBy('id_boq')
+                ->simplePaginate(25, ['designator', 'item_name', 'unit', 'quantity_plan']);
+
+        return view('admin.preparation.boq-detail', ['lop' => $item, 'items' => $items, 'round' => $round]);
     }
 
     public function upload(Request $request, int $lop)
@@ -265,7 +287,7 @@ class Pt3PreparationController extends Controller
     private function find(Request $request, int $lop): Pt3Preparation
     {
         return Pt3Preparation::where('lop_id', $lop)
-            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->whereHas('lop',
+            ->when(in_array($request->user()->role, ['admin_tif', 'superadmin'], true), fn ($query) => $query->whereHas('lop',
                 fn ($item) => app(AdminTifAreaScope::class)->apply($item, $request->user())))
             ->when($request->user()->role === 'waspang_tif', fn ($query) => $query->forDistrict($request->user())
                 ->whereIn('review_status', ['pending', 'returned', 'verified', 'assigned']))

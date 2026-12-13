@@ -5,6 +5,31 @@ import collapse from '@alpinejs/collapse';
 
 Alpine.plugin(collapse);
 
+Alpine.data('projectTimeline', () => ({
+    setExpanded(entry, expanded) {
+        entry.querySelector('[data-timeline-body]').classList.toggle('hidden', !expanded);
+        entry.querySelector('[data-timeline-chevron]').classList.toggle('rotate-180', expanded);
+        entry.querySelector('[data-timeline-toggle]').setAttribute('aria-expanded', expanded);
+    },
+
+    toggleEvent(index) {
+        const entry = this.$root.querySelector(`[data-timeline-event="${index}"]`);
+        this.setExpanded(entry, entry.querySelector('[data-timeline-body]').classList.contains('hidden'));
+    },
+
+    toggleAllEvents(expanded) {
+        this.$root.querySelectorAll('[data-timeline-event]').forEach(entry => this.setExpanded(entry, expanded));
+    },
+
+    jumpToEvent(index) {
+        const entry = this.$root.querySelector(`[data-timeline-event="${index}"]`);
+        this.setExpanded(entry, true);
+        entry.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        entry.classList.add('ring-2', 'ring-gray-400', 'rounded-lg');
+        setTimeout(() => entry.classList.remove('ring-2', 'ring-gray-400', 'rounded-lg'), 1500);
+    },
+}));
+
 window.Alpine = Alpine;
 Alpine.start();
 

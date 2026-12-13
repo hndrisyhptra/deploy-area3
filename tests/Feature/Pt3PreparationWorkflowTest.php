@@ -105,6 +105,157 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->withoutVite();
     }
 
+    public function test_waspang_pt3_inbox_opens_lop_timeline_and_boq_without_loading_other_lops(): void
+    {
+        DB::unprepared(<<<'SQL'
+            ALTER TABLE project_stages ADD COLUMN is_pause_type BOOL DEFAULT 0;
+            ALTER TABLE project_stages ADD COLUMN is_terminal BOOL DEFAULT 0;
+            CREATE TABLE lop_kronologis (id INTEGER PRIMARY KEY, project_id INTEGER, lop_id INTEGER,
+                permit_category_id INTEGER, event_date TEXT, note TEXT, created_at TEXT, created_by INTEGER, stage_code TEXT);
+        SQL);
+        (require database_path('migrations/2026_09_10_140000_create_boq_survey_rounds_tables.php'))->up();
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $lop = $this->importIhld($admin, "MODAL-PT3,LOP Modal Kupang,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        DB::table('project_stages')->insert(['code' => 'instalasi', 'label' => 'Instalasi', 'sequence' => 7]);
+        $lop->refresh()->advanceStage('instalasi', $reviewer->getKey());
+        $sibling = DB::table('lops')->insertGetId(['project_id' => $lop->project_id, 'lop_name' => 'LOP Cabang Lain', 'branch' => 'MATARAM']);
+        foreach ([[$lop->getKey(), 'Aktivitas LOP pilihan'], [$sibling, 'Aktivitas LOP lain'], [null, 'Aktivitas tanpa identitas LOP']] as [$target, $title]) {
+            DB::table('project_activity_logs')->insert([
+                'project_id' => $lop->project_id, 'lop_id' => $target,
+                'activity_type' => 'update_kronologi', 'title' => $title, 'created_at' => now(),
+            ]);
+        }
+        DB::table('boq_items')->insert([
+            'project_id' => $lop->project_id, 'lop_id' => $sibling, 'designator' => 'BOQ-CABANG-LAIN', 'quantity_plan' => 25,
+        ]);
+        $timeline = route('pt3.preparation.timeline', $lop);
+        $boq = route('pt3.preparation.boq', $lop);
+
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()->assertSee('Timeline')->assertSee('View BOQ');
+        $this->get($timeline)->assertOk()->assertSee('Timeline Project')->assertSee('Durasi per Tahap')->assertSee('Aktivitas LOP pilihan')
+            ->assertDontSee('Aktivitas LOP lain')->assertDontSee('Aktivitas tanpa identitas LOP')->assertDontSee('<html', false);
+        $this->get($boq)->assertOk()->assertSee('BOQ Plan')->assertSee('M-CABLE')->assertDontSee('BOQ-CABANG-LAIN');
+
+        foreach ([1 => 'completed', 2 => 'completed', 3 => 'in_progress'] as $number => $status) {
+            $round = DB::table('boq_survey_rounds')->insertGetId(['lop_id' => $lop->getKey(), 'round_number' => $number, 'status' => $status]);
+            DB::table('boq_survey_round_items')->insert([
+                'boq_survey_round_id' => $round, 'designator' => "SURVEY-{$number}", 'quantity_plan' => 10, 'quantity_survey' => 12,
+            ]);
+        }
+        $this->get($boq)->assertOk()->assertSee('BOQ Survey Tahap 2')->assertSee('Volume Survey')->assertSee('SURVEY-2')
+            ->assertDontSee('SURVEY-1')->assertDontSee('SURVEY-3');
+
+        $outside = $this->account('waspang_tif', 'MATARAM');
+        $this->actingAs($outside)->get($timeline)->assertNotFound();
+        $this->get($boq)->assertNotFound();
+        $this->actingAs($admin)->get($timeline)->assertForbidden();
+    }
+
+    public function test_waspang_pt2_and_untsel_inboxes_open_scoped_timeline_and_boq_modals(): void
+    {
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $reviewer->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $location = DB::table('ihld_locations')->where('area_id', 3)->where('branch', 'KUPANG')->value('id');
+
+        foreach (['pt2' => 'PT 2', 'pt2_untsel' => 'PT 2 UNTSEL'] as $category => $program) {
+            $project = DB::table('pt2_projects')->insertGetId(['program' => $program, 'project_name' => "Modal {$program}", 'created_at' => now()]);
+            $lop = DB::table('pt2_lops')->insertGetId([
+                'pt2_project_id' => $project, 'id_ihld' => "MODAL-{$category}", 'lop_name' => "LP {$program}", 'branch' => 'KUPANG',
+                'status_progress' => 'survey', 'created_at' => now(),
+            ]);
+            DB::table('lop_ihld_metadata')->insert(['pt2_lop_id' => $lop, 'ihld_location_id' => $location]);
+            DB::table('pt2_boq_items')->insert(['pt2_lop_id' => $lop, 'designator' => "BOQ-{$category}", 'quantity_plan' => 10]);
+            DB::table('pt2_boq_items')->insert(array_map(fn (int $item) => [
+                'pt2_lop_id' => $lop, 'designator' => "ITEM-TAMBAHAN-{$item}", 'quantity_plan' => 1,
+            ], range(1, 25)));
+
+            $timeline = route('waspang-tif.pt2.timeline', $lop);
+            $boq = route('waspang-tif.pt2.boq', $lop);
+            $this->actingAs($reviewer)->get(route('pt3.preparation.index', ['category' => $category]))
+                ->assertOk()->assertSee('Timeline')->assertSee('View BOQ');
+            $this->get($timeline)->assertOk()->assertSee("Timeline Project {$program}")->assertDontSee('<html', false);
+            $this->get($boq)->assertOk()->assertSee('BOQ Plan')->assertSee("BOQ-{$category}")->assertSee('data-modal-pagination');
+            $this->get(route('waspang-tif.pt2.boq', ['lop' => $lop, 'page' => 2]))
+                ->assertOk()->assertSee('ITEM-TAMBAHAN-25')->assertDontSee("BOQ-{$category}");
+
+            $this->actingAs($this->account('waspang_tif', 'MATARAM'))->get($timeline)->assertNotFound();
+            $this->get($boq)->assertNotFound();
+        }
+    }
+
+    public function test_preparation_review_displays_only_material_delivery_and_mos(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $mitra = $this->account('waspang');
+        $lop = $this->importIhld($admin, "PREP-REVIEW,LOP Review Persiapan,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->actingAs($reviewer)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
+            ->assertSessionHasNoErrors();
+
+        foreach ([
+            ['material_delivery', 'material_delivery', 'material-delivery-current.jpg'],
+            ['persiapan', 'mos', 'mos-current.jpg'],
+            ['persiapan_instalasi', 'barang_tiba', 'barang-tiba-lama.jpg'],
+            ['persiapan', 'perizinan', 'izin-lama.jpg'],
+            ['perizinan', 'ba_kp', 'ba-kp-lama.pdf'],
+        ] as [$stage, $type, $path]) {
+            DB::table('evidences')->insert([
+                'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'stage' => $stage,
+                'evidence_type' => $type, 'file_path' => $path, 'status' => 'pending',
+            ]);
+        }
+
+        $this->get(route('admin.evidences.review.project', $lop->project_id))->assertOk()
+            ->assertSee('material-delivery-current.jpg')->assertSee('mos-current.jpg')
+            ->assertDontSee('Riwayat Eviden Persiapan')->assertDontSee('barang-tiba-lama.jpg')
+            ->assertDontSee('izin-lama.jpg')->assertDontSee('ba-kp-lama.pdf');
+        $this->assertDatabaseCount('evidences', 5);
+    }
+
+    public function test_golive_approval_tabs_ignore_old_preparation_evidence_and_count_active_evidence(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $mitra = $this->account('waspang');
+        $lop = $this->importIhld($admin, "GOLIVE-REVIEW,LOP GoLive Review,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->actingAs($reviewer)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
+            ->assertSessionHasNoErrors();
+        DB::table('project_stages')->insert(['code' => 'golive', 'label' => 'GoLive', 'sequence' => 11]);
+        $lop->update(['status_progress' => 'golive', 'is_golive' => true]);
+
+        foreach ([
+            ['material_delivery', 'material_delivery', 'approved'],
+            ['persiapan', 'mos', 'pending'],
+            ['persiapan', 'barang_tiba', 'pending'],
+            ['persiapan', 'perizinan', 'pending'],
+        ] as [$stage, $type, $status]) {
+            DB::table('evidences')->insert([
+                'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'stage' => $stage,
+                'evidence_type' => $type, 'file_path' => $type.'.jpg', 'status' => $status,
+            ]);
+        }
+
+        $active = route('admin.evidences.approval', ['status_filter' => 'active']);
+        $complete = route('admin.evidences.approval', ['status_filter' => 'complete']);
+        $this->get($active)->assertOk()->assertSee('LOP GoLive Review')->assertSee('Perlu Review')
+            ->assertViewHas('tabCounts', ['pending' => 0, 'active' => 1, 'complete' => 0]);
+        $this->get($complete)->assertOk()->assertDontSee('LOP GoLive Review');
+
+        DB::table('evidences')->where('lop_id', $lop->getKey())->where('evidence_type', 'mos')->update(['status' => 'approved']);
+
+        $this->get($active)->assertOk()->assertDontSee('LOP GoLive Review');
+        $this->get($complete)->assertOk()->assertSee('LOP GoLive Review')->assertSee('Lihat Detail')
+            ->assertDontSee('Perlu Review')
+            ->assertViewHas('tabCounts', ['pending' => 0, 'active' => 0, 'complete' => 1])
+            ->assertViewHas('projects', fn ($projects) => (int) $projects->first()->pending_evidence_count === 0
+                && (int) $projects->first()->approved_evidence_count === 2);
+        $this->assertSame(2, DB::table('evidences')->where('lop_id', $lop->getKey())->where('status', 'pending')->count());
+    }
+
     public function test_boq_auto_queues_review_and_first_delivery_evidence_advances_assigned_lop(): void
     {
         $admin = $this->account('admin_tif');
@@ -1228,6 +1379,52 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertSame('completed', $import->fresh()->status, $import->fresh()->error_message ?? '');
 
         return $import->fresh();
+    }
+
+    public function test_multiple_branch_scopes_control_dashboard_inboxes_and_direct_access(): void
+    {
+        (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
+        (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
+        (require database_path('migrations/2026_12_12_120000_add_location_scope_to_users.php'))->up();
+        $reviewer = $this->account('waspang_tif');
+        $pm = $this->account('pm');
+        foreach ([$reviewer, $pm] as $user) {
+            $user->update(['area_id' => 1, 'location_scope' => ['region_ids' => [2, 3], 'branch_ids' => [12, 15]]]);
+        }
+
+        foreach ([
+            ['BALNUS', 'KUPANG', 3, 'cakupan-kupang'],
+            ['JATENG DIY', 'SURAKARTA', 3, 'cakupan-solo'],
+            ['BALNUS', 'FLORES', 3, 'luar-flores'],
+            ['JABAR', 'KUPANG', 4, 'luar-area'],
+        ] as $index => [$region, $branch, $area, $name]) {
+            $id = $index + 1;
+            $location = \App\Models\IhldLocation::unguarded(fn () => \App\Models\IhldLocation::firstOrCreate(
+                ['area_id' => $area, 'region' => $region, 'branch' => $branch],
+            )->id);
+            DB::table('projects')->insert(['id_project' => $id, 'program' => 'OSP', 'project_name' => $name]);
+            DB::table('pt2_projects')->insert(['id_pt2_project' => $id, 'project_name' => $name, 'program' => 'PT 2']);
+            DB::table('lops')->insert(['id_lop' => $id, 'project_id' => $id, 'lop_name' => $name, 'branch' => $branch]);
+            DB::table('pt2_lops')->insert(['id_pt2_lop' => $id, 'pt2_project_id' => $id, 'lop_name' => $name, 'branch' => $branch]);
+            DB::table('lop_ihld_metadata')->insert([
+                ['lop_id' => $id, 'pt2_lop_id' => null, 'ihld_location_id' => $location],
+                ['lop_id' => null, 'pt2_lop_id' => $id, 'ihld_location_id' => $location],
+            ]);
+            Pt3Preparation::create([
+                'lop_id' => $id, 'project_id' => $id, 'ihld_key' => $name, 'district' => $branch,
+                'review_status' => 'pending', 'prepared_by' => $reviewer->getKey(),
+            ]);
+        }
+
+        $this->actingAs($reviewer)->get(route('pt3.preparation.index'))->assertOk()
+            ->assertSee('cakupan-kupang')->assertSee('cakupan-solo')->assertDontSee('luar-flores')->assertDontSee('luar-area');
+        $this->get(route('pt3.preparation.index', ['category' => 'pt2']))->assertOk()
+            ->assertSee('cakupan-kupang')->assertSee('cakupan-solo')->assertDontSee('luar-flores')->assertDontSee('luar-area');
+        $this->getJson(route('dashboard', ['region' => 'BALNUS']))->assertOk()->assertJsonPath('count', 2);
+        $this->get(route('pt3.preparation.show', 3))->assertNotFound();
+        $this->post(route('waspang-tif.pt2.assign', 4), ['mitra_id' => $reviewer->getKey()])->assertNotFound();
+        $this->actingAs($pm)->get(route('pt2.timeline', 4))->assertNotFound();
+        $this->get(route('lops.s-curve', 3))->assertNotFound();
     }
 
     private function account(string $role, ?string $district = null): User

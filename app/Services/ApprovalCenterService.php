@@ -28,15 +28,15 @@ class ApprovalCenterService
         return $this->queueCache[$cacheKey] ??= $this->buildQueue($assignedAdminId, $viewer);
     }
 
-    public function pendingCountForAdmin(int $adminId): int
+    public function pendingCountForAdmin(int $adminId, ?User $viewer = null): int
     {
-        return $this->queue($adminId)->sum('pending_count');
+        return $this->queue($adminId, $viewer?->location_scope !== null ? $viewer : null)->sum('pending_count');
     }
 
     /** @return array<string, mixed> */
-    public function loginSnapshot(int $adminId): array
+    public function loginSnapshot(int $adminId, ?User $viewer = null): array
     {
-        $queue = $this->queue($adminId);
+        $queue = $this->queue($adminId, $viewer?->location_scope !== null ? $viewer : null);
 
         return [
             'lop_count' => $queue->count(),

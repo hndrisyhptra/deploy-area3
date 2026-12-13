@@ -24,14 +24,11 @@ final class Pt3ExecutionReview
 
     public function preparation(): array
     {
-        $groups = $this->evidences->groupBy(self::stepperStage(...), preserveKeys: true);
-        $delivery = $groups->get('delivery', collect());
-        $mos = $groups->get('mos', collect());
+        $groups = $this->evidences->groupBy(Pt3InstallationPreparation::evidenceGroup(...), preserveKeys: true);
 
         return [
-            'delivery' => $delivery,
-            'mos' => $mos,
-            'history' => $this->evidences->except($delivery->keys()->merge($mos->keys())->all())->groupBy('evidence_type'),
+            'delivery' => $groups->get('delivery', collect()),
+            'mos' => $groups->get('mos', collect()),
         ];
     }
 

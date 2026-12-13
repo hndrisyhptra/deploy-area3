@@ -1,8 +1,11 @@
 <?php
 namespace App\Models;
+use App\Models\Scopes\OperationalLocationScope;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Pt2Project extends Model
 {
     public const PROGRAM_UNTSEL = 'PT 2 UNTSEL';

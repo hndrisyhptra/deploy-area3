@@ -1,6 +1,7 @@
 @extends('layouts.admin')
 
 @section('content')
+@fragment('timeline')
 
 {{--
     Revisi (permintaan user): Fitur BARU "Timeline" -- terpisah dari
@@ -146,7 +147,7 @@
     $totalPhotos = $events->sum(fn ($e) => $e['photos']->count());
 @endphp
 
-<div class="max-w-7xl mx-auto space-y-6">
+<div x-data="projectTimeline" @class(['max-w-7xl mx-auto space-y-6', 'p-5' => $embedded ?? false])>
 
     {{-- HEADER --}}
     <div class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 p-6 shadow-sm">
@@ -157,10 +158,12 @@
                     Kronologi lengkap project dari awal (PID/BOQ) sampai dengan Golive -- {{ $totalEvents }} entri, {{ $totalPhotos }} eviden foto.
                 </p>
             </div>
-            <a href="{{ url()->previous() }}"
+            @unless($embedded ?? false)
+                <a href="{{ url()->previous() }}"
                class="inline-flex items-center justify-center px-4 py-2 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-bold hover:bg-gray-200 dark:hover:bg-gray-700 shrink-0">
                 Kembali
-            </a>
+                </a>
+            @endunless
         </div>
 
         <div class="grid grid-cols-1 md:grid-cols-4 gap-4 mt-6">
@@ -173,12 +176,17 @@
                 <p class="font-black text-gray-900 dark:text-white mt-1">{{ $project->pid_sap ?? '-' }}</p>
             </div>
             <div class="rounded-lg bg-gray-50 dark:bg-gray-800 p-4">
-                <p class="text-xs text-gray-500">Nama Project</p>
-                <p class="font-black text-gray-900 dark:text-white mt-1 truncate">{{ $project->project_name ?? '-' }}</p>
+                <p class="text-xs text-gray-500">{{ ($embedded ?? false) ? 'LOP' : 'Nama Project' }}</p>
+                <p class="font-black text-gray-900 dark:text-white mt-1 break-words">{{ ($embedded ?? false) ? ($project->lop?->lop_name ?: '-') : ($project->project_name ?? '-') }}</p>
             </div>
             <div class="rounded-lg bg-blue-50 dark:bg-blue-900/20 p-4">
-                <p class="text-xs text-blue-700 dark:text-blue-300">Progress</p>
-                <p class="font-black text-blue-700 dark:text-blue-300 mt-1">{{ $project->progressSummary()['progress'] ?? 0 }}%</p>
+                @if($embedded ?? false)
+                    <p class="text-xs text-blue-700 dark:text-blue-300">Tahapan</p>
+                    <p class="font-black text-blue-700 dark:text-blue-300 mt-1">{{ $project->lop?->stage?->label ?? '-' }}</p>
+                @else
+                    <p class="text-xs text-blue-700 dark:text-blue-300">Progress</p>
+                    <p class="font-black text-blue-700 dark:text-blue-300 mt-1">{{ $project->progressSummary()['progress'] ?? 0 }}%</p>
+                @endif
             </div>
         </div>
     </div>
@@ -286,7 +294,7 @@
                     <div class="absolute left-0 right-0 top-3.5 h-px bg-gray-300 dark:bg-gray-600"></div>
                     @foreach($events as $i => $e)
                         <button type="button"
-                                onclick="jumpToEvent({{ $i }})"
+                                @click="jumpToEvent({{ $i }})"
                                 class="relative z-10 flex flex-col items-center text-center w-[168px] shrink-0 px-2 group">
                             <span class="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-gray-950 text-[10px] font-black text-white shadow-sm transition-transform group-hover:scale-110 dark:border-gray-900 dark:bg-white dark:text-gray-950">
                                 {{ $i + 1 }}
@@ -311,8 +319,8 @@
                 <p class="text-xs text-gray-400 mt-0.5">Klik satu entri untuk lihat detail lengkap &amp; foto eviden</p>
             </div>
             <div class="flex items-center gap-2">
-                <button type="button" onclick="toggleAllEvents(true)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700">Buka Semua</button>
-                <button type="button" onclick="toggleAllEvents(false)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700">Tutup Semua</button>
+                <button type="button" @click="toggleAllEvents(true)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700">Buka Semua</button>
+                <button type="button" @click="toggleAllEvents(false)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300 hover:bg-gray-200 dark:hover:bg-gray-700">Tutup Semua</button>
             </div>
         </div>
 
@@ -324,13 +332,13 @@
 
                 @foreach($events as $i => $e)
                     @php $cls = $colorClasses[$e['style']['color']] ?? $colorClasses['gray']; @endphp
-                    <div id="event-{{ $i }}" class="relative pb-6 last:pb-0">
+                    <div data-timeline-event="{{ $i }}" class="relative pb-6 last:pb-0">
                         <span class="absolute -left-8 top-1.5 w-6 h-6 rounded-full {{ $cls['iconBg'] }} flex items-center justify-center text-xs ring-4 ring-white dark:ring-gray-900">
                             {{ $e['style']['icon'] }}
                         </span>
 
                         <button type="button"
-                                onclick="toggleEvent({{ $i }})"
+                                @click="toggleEvent({{ $i }})" data-timeline-toggle aria-expanded="false" aria-controls="event-body-{{ $i }}"
                                 class="w-full text-left bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg px-4 py-3 transition flex items-start justify-between gap-3">
                             <div class="min-w-0">
                                 <div class="flex flex-wrap items-center gap-2 mb-1">
@@ -347,12 +355,12 @@
                                     <p class="text-xs text-gray-400 mt-0.5">oleh {{ $e['user']->name ?? '-' }}</p>
                                 @endif
                             </div>
-                            <svg data-chevron="{{ $i }}" class="w-4 h-4 text-gray-400 shrink-0 mt-1 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                            <svg data-timeline-chevron class="w-4 h-4 text-gray-400 shrink-0 mt-1 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                                 <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
                             </svg>
                         </button>
 
-                        <div id="event-body-{{ $i }}" class="hidden mt-2 px-4 py-4 rounded-lg border border-gray-100 dark:border-gray-800">
+                        <div id="event-body-{{ $i }}" data-timeline-body class="hidden mt-2 px-4 py-4 rounded-lg border border-gray-100 dark:border-gray-800">
                             @if($e['desc'])
                                 <p class="text-sm text-gray-600 dark:text-gray-300 whitespace-pre-line">{{ $e['desc'] }}</p>
                             @else
@@ -393,42 +401,5 @@
 
 </div>
 
-@push('scripts')
-<script>
-    function toggleEvent(i) {
-        const body = document.getElementById('event-body-' + i);
-        const chevron = document.querySelector('[data-chevron="' + i + '"]');
-        if (!body) return;
-        body.classList.toggle('hidden');
-        if (chevron) {
-            chevron.classList.toggle('rotate-180', !body.classList.contains('hidden'));
-        }
-    }
-
-    function toggleAllEvents(open) {
-        document.querySelectorAll('[id^="event-body-"]').forEach(function (body) {
-            body.classList.toggle('hidden', !open);
-        });
-        document.querySelectorAll('[data-chevron]').forEach(function (chevron) {
-            chevron.classList.toggle('rotate-180', open);
-        });
-    }
-
-    function jumpToEvent(i) {
-        const body = document.getElementById('event-body-' + i);
-        const target = document.getElementById('event-' + i);
-        if (body && body.classList.contains('hidden')) {
-            toggleEvent(i);
-        }
-        if (target) {
-            target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-            target.classList.add('ring-2', 'ring-gray-400', 'rounded-lg');
-            setTimeout(function () {
-                target.classList.remove('ring-2', 'ring-gray-400', 'rounded-lg');
-            }, 1500);
-        }
-    }
-</script>
-@endpush
-
+@endfragment
 @endsection

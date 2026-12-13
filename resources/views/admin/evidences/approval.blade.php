@@ -278,7 +278,7 @@
                                     
                                     <a href="{{ route($reviewRoute, $projectId) }}"
                                        class="h-8 px-4 mt-1 rounded-xl bg-white dark:bg-slate-800 border border-slate-200 dark:border-slate-700 hover:bg-slate-900 hover:text-white dark:hover:bg-slate-100 dark:hover:text-slate-900 text-slate-700 dark:text-slate-200 inline-flex items-center justify-center gap-1.5 text-xs font-black transition-all shadow-sm group">
-                                        Review
+                                        {{ $statusFilter === 'complete' ? 'Lihat Detail' : 'Review' }}
                                         <svg xmlns="http://www.w3.org/2000/svg" class="w-3 h-3 group-hover:translate-x-0.5 transition-transform" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="3"><path stroke-linecap="round" stroke-linejoin="round" d="M9 5l7 7-7 7"/></svg>
                                     </a>
                                 </div>

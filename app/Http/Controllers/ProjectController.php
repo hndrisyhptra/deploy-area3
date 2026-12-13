@@ -22,9 +22,11 @@ use App\Services\ProjectActivityService;
 use App\Services\ProjectKml;
 use App\Services\Pt3MitraEvidenceFlow;
 use App\Services\Pt3FinishingLabeling;
+use App\Services\Pt3InstallationPreparation;
 use App\Services\Pt3PreparationWorkflow;
 use App\Services\TelegramWebhookEventService;
 use App\View\Pt3ExecutionReview;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
@@ -630,8 +632,20 @@ class ProjectController extends Controller
         $branchFilter = $request->branch;
 
         $allowedPrograms = ['OSP', 'HEM', 'OLO', 'NODE B'];
+        $hasPreparation = app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations');
+        $isGoDeployReview = $hasPreparation && $request->user()?->role === 'waspang_tif';
+        $reviewEvidence = static function (Builder $evidence) use ($isGoDeployReview): void {
+            if ($isGoDeployReview) {
+                $evidence->where(fn (Builder $active) => $active
+                    ->whereIn('stage', ['instalasi', 'pengukuran', 'finishing'])
+                    ->orWhere(Pt3InstallationPreparation::constrainReviewEvidence(...)));
+            }
+        };
+        $approvedEvidence = fn (Builder $evidence) => $evidence->tap($reviewEvidence)->where('status', 'approved');
+        $outstandingEvidence = fn (Builder $evidence) => $evidence->tap($reviewEvidence)
+            ->where(fn (Builder $status) => $status->where('status', '!=', 'approved')->orWhereNull('status'));
 
-        $query = Project::whereHas('evidences')
+        $query = Project::whereHas('evidences', $reviewEvidence)
             ->where(function ($q) use ($allowedPrograms) {
                 $q->whereIn('program', $allowedPrograms)
                     ->orWhereHas('lop', function ($sub) use ($allowedPrograms) {
@@ -639,9 +653,9 @@ class ProjectController extends Controller
                     });
             });
 
-        if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
-            $preparations = \App\Models\Pt3Preparation::select('project_id');
-            if ($request->user()?->role === 'waspang_tif') {
+        if ($hasPreparation) {
+            $preparations = Pt3Preparation::select('project_id');
+            if ($isGoDeployReview) {
                 $query->whereIn('projects.id_project', $preparations->forDistrict($request->user())->where('review_status', 'assigned'));
             } else {
                 $query->whereNotIn('projects.id_project', $preparations);
@@ -654,11 +668,7 @@ class ProjectController extends Controller
         //   syarat Selesai (termasuk jika masih ada pending/rejected).
         // - Selesai: seluruh eviden approved DAN LOP benar-benar Golive 100%.
 
-        $applyPendingFilter = function ($q) {
-            $q->whereDoesntHave('evidences', function ($sub) {
-                $sub->where('status', 'approved');
-            });
-        };
+        $applyPendingFilter = fn (Builder $projects) => $projects->whereDoesntHave('evidences', $approvedEvidence);
 
         $applyNotGoliveFilter = function ($lopQuery) {
             $lopQuery->where(function ($statusQuery) {
@@ -669,31 +679,14 @@ class ProjectController extends Controller
             });
         };
 
-        $applyActiveFilter = function ($q) use ($applyNotGoliveFilter) {
-            $q->whereHas('evidences', function ($sub) {
-                $sub->where('status', 'approved');
-            })->where(function ($notComplete) use ($applyNotGoliveFilter) {
-                $notComplete
-                    ->whereHas('lops', $applyNotGoliveFilter)
-                    ->orWhereHas('evidences', function ($evidenceQuery) {
-                        $evidenceQuery->where(function ($statusQuery) {
-                            $statusQuery->where('status', '!=', 'approved')
-                                ->orWhereNull('status');
-                        });
-                    });
-            });
-        };
+        $applyActiveFilter = fn (Builder $projects) => $projects->whereHas('evidences', $approvedEvidence)
+            ->where(fn (Builder $notComplete) => $notComplete
+                ->whereHas('lops', $applyNotGoliveFilter)
+                ->orWhereHas('evidences', $outstandingEvidence));
 
-        $applyCompleteFilter = function ($q) use ($applyNotGoliveFilter) {
-            $q->whereHas('lops')
-                ->whereDoesntHave('lops', $applyNotGoliveFilter)
-                ->whereDoesntHave('evidences', function ($ev) {
-                $ev->where(function ($statusQuery) {
-                    $statusQuery->where('status', '!=', 'approved')
-                        ->orWhereNull('status');
-                });
-                });
-        };
+        $applyCompleteFilter = fn (Builder $projects) => $projects->whereHas('lops')
+            ->whereDoesntHave('lops', $applyNotGoliveFilter)
+            ->whereDoesntHave('evidences', $outstandingEvidence);
 
         if ($search) {
             $query->where(function ($q) use ($search) {
@@ -762,9 +755,9 @@ class ProjectController extends Controller
 
         $projects = $query->with(['assignment.waspang', 'lop.stage', 'lop.stageBeforeHold'])
             ->withCount([
-                'evidences as pending_evidence_count' => fn ($evidence) => $evidence->where('status', 'pending'),
-                'evidences as approved_evidence_count' => fn ($evidence) => $evidence->where('status', 'approved'),
-                'evidences as rejected_evidence_count' => fn ($evidence) => $evidence->where('status', 'rejected'),
+                'evidences as pending_evidence_count' => fn ($evidence) => $evidence->tap($reviewEvidence)->where('status', 'pending'),
+                'evidences as approved_evidence_count' => $approvedEvidence,
+                'evidences as rejected_evidence_count' => fn ($evidence) => $evidence->tap($reviewEvidence)->where('status', 'rejected'),
             ])
             ->latest('updated_at')->paginate(10)->withQueryString();
 
@@ -784,6 +777,7 @@ class ProjectController extends Controller
             'availablePrograms',
             'tabCounts',
             'progressSummaries',
+            'statusFilter',
         ));
     }
 
@@ -1328,14 +1322,17 @@ class ProjectController extends Controller
     {
         $project = $this->goDeployReviewProject($id);
         $lop = $project->lop;
-        $stages = match ($step) {
-            'preparation' => ['persiapan', 'persiapan_instalasi', 'material_delivery', 'perizinan'],
-            'installation' => ['instalasi'],
-            'labeling' => ['finishing'],
-        };
-        $evidences = $project->evidences()->whereIn('stage', $stages)
-            ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'))
-            ->latest('id_evidence')->get();
+        $evidenceQuery = $project->evidences()
+            ->where(fn ($query) => $query->where('lop_id', $lop->getKey())->orWhereNull('lop_id'));
+        if ($step === 'preparation') {
+            Pt3InstallationPreparation::constrainReviewEvidence($evidenceQuery->getQuery());
+        } else {
+            $evidenceQuery->where('stage', match ($step) {
+                'installation' => 'instalasi',
+                'labeling' => 'finishing',
+            });
+        }
+        $evidences = $evidenceQuery->latest('id_evidence')->get();
         $materialSource = $step !== 'preparation' ? $project->materialProgressItems() : null;
         $stepperStates = $this->goDeployStepperStates($project);
         $savedLabeling = $step === 'labeling'
@@ -1907,6 +1904,15 @@ class ProjectController extends Controller
 
     private function ensureLegacyAssignment($projectId): void
     {
+        if (auth()->user()?->location_scope !== null) {
+            $eligibleLops = Lop::where('project_id', $projectId);
+            abort_unless((clone $eligibleLops)->exists(), 404);
+            abort_if(Lop::withoutGlobalScope(\App\Models\Scopes\OperationalLocationScope::class)
+                ->where('project_id', $projectId)
+                ->whereNotIn('id_lop', $eligibleLops->select('id_lop'))->exists(), 403,
+                'Aksi tingkat project memerlukan cakupan untuk seluruh LOP di project ini.');
+        }
+
         if (app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
             abort_if(\App\Models\Pt3Preparation::where('project_id', $projectId)->exists(), 403,
                 'Assignment LOP ini dilakukan melalui verifikasi Go Deploy.');

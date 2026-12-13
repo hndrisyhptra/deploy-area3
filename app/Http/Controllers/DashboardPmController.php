@@ -12,6 +12,7 @@ use App\Models\Lop;
 use App\Models\BoqItem;
 use App\Models\Designator;
 use App\Models\ProjectActivityLog;
+use App\Services\AdminTifAreaScope;
 use App\Services\DeploymentMovementSummaryService;
 use App\Services\ProjectDashboard;
 use Carbon\CarbonImmutable;
@@ -51,15 +52,9 @@ class DashboardPmController extends Controller
         $summaryData = null;
 
         if ($activeTab === 'summary') {
-            $summaryData = $movementSummary->build($summaryDate, $this->regionBranchMap());
+            $summaryData = $movementSummary->build($summaryDate, $this->regionBranchMap(), $request->user());
         } else {
-            $stageCube = Cache::remember('pm_report_deployment_cube_v1', 90, function () {
-                return $this->buildStageCube();
-            });
-
-            $pt2StageCube = Cache::remember('pm_report_deployment_pt2_cube_v1', 90, function () {
-                return $this->buildPt2StageCube();
-            });
+            [$stageCube, $pt2StageCube] = $this->deploymentCubes($request->user());
         }
 
         return view('pm.report_deployment', compact(
@@ -82,6 +77,18 @@ class DashboardPmController extends Controller
             $validated['date'] ?? now()->toDateString(),
             config('app.timezone'),
         )->startOfDay();
+    }
+
+    public function deploymentCubes(User $viewer): array
+    {
+        if ($viewer->location_scope !== null) {
+            return [$this->buildStageCube($viewer), $this->buildPt2StageCube($viewer)];
+        }
+
+        return [
+            Cache::remember('pm_report_deployment_cube_v1', 90, fn () => $this->buildStageCube()),
+            Cache::remember('pm_report_deployment_pt2_cube_v1', 90, fn () => $this->buildPt2StageCube()),
+        ];
     }
 
     /**
@@ -164,7 +171,7 @@ class DashboardPmController extends Controller
         return $branchToRegion;
     }
 
-    public function buildStageCube(): array
+    public function buildStageCube(?User $viewer = null): array
     {
         $branchToRegion = $this->regionBranchMap();
 
@@ -175,6 +182,7 @@ class DashboardPmController extends Controller
 
         $stageRows = DB::table('lops as l')
             ->join('projects as p', 'l.project_id', '=', 'p.id_project')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l'))
             ->get(['l.branch', 'l.status_progress', 'l.is_golive', DB::raw('UPPER(TRIM(p.program)) as program')]);
 
         $stageCubeAccumulator = [];
@@ -622,6 +630,7 @@ class DashboardPmController extends Controller
             }
 
             $lopRows = DB::table('lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
                 ->join('projects as p', 'l.project_id', '=', 'p.id_project')
                 ->where('l.status_progress', '!=', 'drop')
                 ->whereRaw('UPPER(TRIM(p.program)) = ?', [$program])
@@ -666,6 +675,7 @@ class DashboardPmController extends Controller
             $title = 'Matriks Regular — ' . $program . ' — ' . $regionKey . ($branchKey !== '' ? ' / ' . $branchKey : '') . ' — ' . $metricLabel;
         } elseif ($type === 'pt2') {
             $pt2Query = DB::table('pt2_lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l', true, 'p'))
                 ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project');
 
             $pt2Query->where('l.status_progress', '!=', 'drop');
@@ -726,6 +736,7 @@ class DashboardPmController extends Controller
             $programFilter = trim((string) $request->input('program_filter', ''));
 
             $stageRows = DB::table('lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
                 ->join('projects as p', 'l.project_id', '=', 'p.id_project')
                 ->whereIn(DB::raw('UPPER(TRIM(l.branch))'), $branchList)
                 ->select([
@@ -783,6 +794,7 @@ class DashboardPmController extends Controller
             // atas: 7 bucket sesuai istilah PT2 baru (Section BM), TANPA
             // kolom Hold & TANPA filter Program (PT2 cuma 1 program).
             $pt2StageRows = DB::table('pt2_lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l', true, 'p'))
                 ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
                 ->whereIn(
                     DB::raw("UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))"),
@@ -862,6 +874,7 @@ class DashboardPmController extends Controller
     {
         $projectsData = \Illuminate\Support\Facades\DB::table('projects as p')
             ->leftJoin('lops as l', 'p.id_project', '=', 'l.project_id')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
             ->select([
                 'p.id_project',
                 'p.project_name',
@@ -907,7 +920,7 @@ class DashboardPmController extends Controller
         $normalizedProgram = strtoupper(trim($activeProgram));
 
         // Daftar cabang untuk filter tambahan di dalam halaman
-        $branches = DB::table('lops')->whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch', 'asc')->pluck('branch');
+        $branches = Lop::whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch', 'asc')->pluck('branch');
 
         /*
         |--------------------------------------------------------------------------
@@ -921,6 +934,7 @@ class DashboardPmController extends Controller
         |   Target FO / Target Tiang akan tampil 2x lipat dari nilai sebenarnya.
         */
         $baseQuery = DB::table('lops as l')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
             ->join('projects as p', 'l.project_id', '=', 'p.id_project')
             ->leftJoin('boq_items as b', 'l.id_lop', '=', 'b.lop_id')
             ->leftJoin('designators as d', 'b.designator_id', '=', 'd.id_designator')
@@ -1060,7 +1074,7 @@ class DashboardPmController extends Controller
      */
     public function waspangPerformance(Request $request)
     {
-        $branches = DB::table('lops')->whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch', 'asc')->pluck('branch');
+        $branches = Lop::whereNotNull('branch')->where('branch', '!=', '')->distinct()->orderBy('branch', 'asc')->pluck('branch');
 
         /*
         |--------------------------------------------------------------------------
@@ -1072,6 +1086,7 @@ class DashboardPmController extends Controller
             ->join('pro_assign as pa', 'pa.waspang_id', '=', 'u.id_user')
             ->join('projects as p', 'p.id_project', '=', 'pa.project_id')
             ->join('lops as l', 'l.project_id', '=', 'p.id_project')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
             ->leftJoin('boq_items as b', 'l.id_lop', '=', 'b.lop_id')
             ->leftJoin('designators as d', 'b.designator_id', '=', 'd.id_designator')
             ->select([
@@ -1262,7 +1277,7 @@ class DashboardPmController extends Controller
      * dgn matrixDetail() type 'pt2' & type 'stage_breakdown_pt2' di bawah
      * (COALESCE ke pt2_projects.branch kalau pt2_lops.branch kosong).
      */
-    public function buildPt2StageCube(): array
+    public function buildPt2StageCube(?User $viewer = null): array
     {
         $branchToRegion = $this->regionBranchMap();
 
@@ -1273,6 +1288,7 @@ class DashboardPmController extends Controller
 
         $stageRows = DB::table('pt2_lops as l')
             ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l', true, 'p'))
             ->get([
                 DB::raw("COALESCE(NULLIF(TRIM(l.branch), ''), p.branch) as branch"),
                 'l.status_progress',

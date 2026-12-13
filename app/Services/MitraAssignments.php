@@ -39,4 +39,17 @@ final class MitraAssignments
             throw ValidationException::withMessages(['mitra_id' => 'Penugasan sudah berubah. Muat ulang daftar dan coba lagi.']);
         }
     }
+
+    public static function assertMitraLocation(User $mitra, Lop|Pt2Lop $lop): void
+    {
+        if ($mitra->location_scope === null) {
+            return;
+        }
+
+        $query = $lop->newQuery()->withoutGlobalScopes()->whereKey($lop->getKey());
+        app(AdminTifAreaScope::class)->apply($query, $mitra, $lop->getTable(), $lop instanceof Pt2Lop);
+        if (! $query->exists()) {
+            throw ValidationException::withMessages(['mitra_id' => 'Branch LOP berada di luar cakupan akun pelaksana yang dipilih.']);
+        }
+    }
 }

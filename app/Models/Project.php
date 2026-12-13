@@ -2,9 +2,12 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\OperationalLocationScope;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Project extends Model
 {
     public const PT3_INTERNAL_PROGRAMS = ['OSP', 'NODE B', 'HEM', 'OLO'];

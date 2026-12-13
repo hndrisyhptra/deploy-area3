@@ -10,6 +10,7 @@ use App\Models\SiteSurveyRoute;
 use App\Models\User;
 use App\Services\ProjectActivityService;
 use App\Services\SiteSurveyKmlService;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
 
@@ -44,7 +45,7 @@ class SurveyorController extends Controller
      */
     private function findSurveyOrFail($id, User $user): SiteSurvey
     {
-        $query = SiteSurvey::query();
+        $query = $this->surveysInLocation($user);
 
         if ($user->role === 'waspang') {
             $query->where(function ($surveyQuery) use ($user) {
@@ -58,6 +59,13 @@ class SurveyorController extends Controller
         }
 
         return $query->findOrFail($id);
+    }
+
+    private function surveysInLocation(User $user): Builder
+    {
+        return SiteSurvey::query()->when($user->location_scope !== null, fn (Builder $query) => $query
+            ->where(fn (Builder $scope) => $scope->whereHas('project')->orWhere(fn (Builder $standalone) => $standalone
+                ->whereNull('project_id')->where('surveyor_id', $user->id_user))));
     }
 
     private function ensureSurveyIsEditable(SiteSurvey $survey): void
@@ -76,7 +84,7 @@ class SurveyorController extends Controller
      */
     private function baseSurveyQuery(User $user)
     {
-        $query = SiteSurvey::with(['project', 'surveyor'])
+        $query = $this->surveysInLocation($user)->with(['project', 'surveyor'])
             ->withCount(['points', 'routes']);
 
         if (! in_array($user->role, ['admin', 'sdi', 'superadmin', 'super_tif'], true)) {
@@ -132,7 +140,8 @@ class SurveyorController extends Controller
     {
         $user = $this->guardAccess();
 
-        $query = SiteSurvey::with(['project', 'surveyor'])
+        $base = $this->surveysInLocation($user);
+        $query = (clone $base)->with(['project', 'surveyor'])
             ->withCount(['points', 'routes']);
 
         if ($request->filled('search')) {
@@ -157,9 +166,9 @@ class SurveyorController extends Controller
         $surveys = $query->latest('updated_at')->paginate(15)->withQueryString();
 
         $stats = [
-            'total' => SiteSurvey::count(),
-            'draft' => SiteSurvey::where('status', 'draft')->count(),
-            'completed' => SiteSurvey::where('status', 'completed')->count(),
+            'total' => (clone $base)->count(),
+            'draft' => (clone $base)->where('status', 'draft')->count(),
+            'completed' => (clone $base)->where('status', 'completed')->count(),
         ];
 
         return view('admin.site-surveys.index', compact('surveys', 'stats'));
@@ -204,6 +213,10 @@ class SurveyorController extends Controller
             'title' => 'required|string|max:255',
             'notes' => 'nullable|string|max:2000',
         ]);
+
+        if ($user->location_scope !== null && ! empty($validated['project_id'])) {
+            Project::findOrFail($validated['project_id']);
+        }
 
         if ($user->role === 'waspang' && ! empty($validated['project_id'])) {
             $isAssigned = ProjectAssignment::query()
@@ -319,6 +332,7 @@ class SurveyorController extends Controller
     {
         $user = $this->guardAccess();
         $point = SiteSurveyPoint::with('survey')->findOrFail($pointId);
+        $this->ensureSurveyLocation($point->survey, $user);
 
         if (! in_array($user->role, ['admin', 'sdi', 'superadmin', 'super_tif'], true) && $point->survey->surveyor_id !== $user->id_user) {
             abort(404);
@@ -341,6 +355,7 @@ class SurveyorController extends Controller
     {
         $user = $this->guardAccess();
         $point = SiteSurveyPoint::with('survey')->findOrFail($pointId);
+        $this->ensureSurveyLocation($point->survey, $user);
 
         if (! in_array($user->role, ['admin', 'sdi', 'superadmin', 'super_tif'], true) && $point->survey->surveyor_id !== $user->id_user) {
             abort(404);
@@ -397,6 +412,7 @@ class SurveyorController extends Controller
     {
         $user = $this->guardAccess();
         $route = SiteSurveyRoute::with('survey')->findOrFail($routeId);
+        $this->ensureSurveyLocation($route->survey, $user);
 
         if (! in_array($user->role, ['admin', 'sdi', 'superadmin', 'super_tif'], true) && $route->survey->surveyor_id !== $user->id_user) {
             abort(404);
@@ -424,6 +440,7 @@ class SurveyorController extends Controller
     {
         $user = $this->guardAccess();
         $route = SiteSurveyRoute::with('survey')->findOrFail($routeId);
+        $this->ensureSurveyLocation($route->survey, $user);
 
         if (! in_array($user->role, ['admin', 'sdi', 'superadmin', 'super_tif'], true) && $route->survey->surveyor_id !== $user->id_user) {
             abort(404);
@@ -533,6 +550,13 @@ class SurveyorController extends Controller
         $survey->delete();
 
         return redirect()->route('surveyor.index')->with('success', 'Survey berhasil dihapus.');
+    }
+
+    private function ensureSurveyLocation(SiteSurvey $survey, User $user): void
+    {
+        if ($user->location_scope !== null) {
+            abort_unless($this->surveysInLocation($user)->whereKey($survey->getKey())->exists(), 404);
+        }
     }
 
     /*

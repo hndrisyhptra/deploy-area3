@@ -8,9 +8,11 @@ use App\Models\Pt2Assignment;
 use App\Models\Pt2Lop;
 use App\Models\Pt2Project;
 use App\Models\User;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use App\Services\MitraAssignments;
 use App\Services\ProjectActivityService;
+use App\Services\Pt2TimelineService;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\Request;
@@ -41,9 +43,9 @@ class Pt2AssignmentController extends Controller
             ->when($assignment === 'assigned', fn (Builder $query) => $query->whereHas('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
             ->when($assignment === 'unassigned', fn (Builder $query) => $query->whereDoesntHave('assignment', fn (Builder $item) => $item->whereNotNull('teknisi_id')))
             ->orderByDesc('id_pt2_lop')->simplePaginate(20)->withQueryString();
-        $district = $request->user()->ihldDistrict();
+        $locationLabel = app(AdminTifAreaScope::class)->label($request->user());
 
-        return view('admin.preparation.pt2-inbox', compact('lops', 'category', 'assignment', 'search', 'district'));
+        return view('admin.preparation.pt2-inbox', compact('lops', 'category', 'assignment', 'search', 'locationLabel'));
     }
 
     public function assignForm(Request $request, int $lop)
@@ -62,6 +64,21 @@ class Pt2AssignmentController extends Controller
             'approvesGoDeploy' => false,
             'mitraOptions' => User::activeMitraOptions($currentMitraId),
         ]);
+    }
+
+    public function timeline(Request $request, int $lop, Pt2TimelineService $timeline)
+    {
+        $item = $this->regionalLops($request->user())->findOrFail($lop);
+
+        return app(Pt2TimelineController::class)->forLop($item, $timeline, embedded: true);
+    }
+
+    public function boq(Request $request, int $lop)
+    {
+        $item = $this->regionalLops($request->user())->findOrFail($lop);
+        $items = $item->boqItems()->orderBy('id_pt2_boq')->simplePaginate(25, ['designator', 'item_name', 'unit', 'quantity_plan']);
+
+        return view('admin.preparation.boq-detail', ['lop' => $item, 'items' => $items, 'round' => null]);
     }
 
     public function assignMitra(Request $request, int $lop)
@@ -94,6 +111,7 @@ class Pt2AssignmentController extends Controller
                 throw ValidationException::withMessages(['mitra_id' => 'LOP sudah ditugaskan atau statusnya sudah berubah.']);
             }
             $mitra = MitraAssignments::lockActiveMitra($mitraId, $currentMitraId);
+            MitraAssignments::assertMitraLocation($mitra, $item);
 
             $item->assignment()->updateOrCreate(
                 ['pt2_lop_id' => $item->getKey()],
@@ -192,6 +210,7 @@ class Pt2AssignmentController extends Controller
             ->with('project')->lockForUpdate()->findOrFail($request->pt2_lop_id);
         $oldAssignment = Pt2Assignment::where('pt2_lop_id', $request->pt2_lop_id)->first();
         $targetUser = User::where('id_user', $request->assigned_user_id)->first();
+        MitraAssignments::assertMitraLocation($targetUser, $pt2Lop);
 
         // Di PT 2, kita fokus menggunakan Teknisi. 
         // Namun jika role-nya dinamis, logic-nya tetap kita amankan.

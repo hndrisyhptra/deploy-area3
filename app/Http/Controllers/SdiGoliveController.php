@@ -3,11 +3,12 @@
 namespace App\Http\Controllers;
 
 use App\Models\Lop;
-use App\Models\LopGoliveVerification;
 use App\Models\ProjectAssignment;
 use App\Services\ProjectActivityService;
+use App\Services\SdiGoliveCaptures;
 use App\Services\TelegramWebhookEventService;
 use Illuminate\Http\Request;
+use Illuminate\Validation\ValidationException;
 
 /**
  * Section AF: verifikasi tahap Golive (sequence 11) utk LOP REGULER (model
@@ -15,7 +16,7 @@ use Illuminate\Http\Request;
  * lewat submitGolive()). LOP yang muncul di sini adalah yang sudah sampai
  * status_progress 'fi_ogp_golive' (sequence 10) dan dokumen submission-nya
  * (LopGoliveSubmission, diisi Admin di ProjectController::reviewGolive()/
- * submitGoliveDocuments()) sudah lengkap. SDI upload capture UIM di sini,
+ * submitGoliveDocuments()) sudah lengkap. SDI upload Capture UIM dan IHLD,
  * lalu LOP resmi jadi 'golive' + lops.is_golive=true.
  */
 class SdiGoliveController extends Controller
@@ -89,64 +90,43 @@ class SdiGoliveController extends Controller
         return view('sdi.golive.show', compact('lop'));
     }
 
-    public function verify(Request $request, $id)
+    public function verify(Request $request, $id, SdiGoliveCaptures $captures)
     {
-        $lop = Lop::with(['project', 'stage', 'goliveSubmission', 'goliveVerification'])->findOrFail($id);
+        $lop = $captures->transaction(function () use ($request, $id, $captures): Lop {
+            $lop = Lop::with(['goliveSubmission', 'goliveVerification'])->lockForUpdate()->findOrFail($id);
 
-        $request->validate([
-            'capture_uim' => 'required|image|mimes:jpeg,png,jpg,webp|max:5120',
-        ]);
+            if ($lop->is_golive || $lop->status_progress !== 'fi_ogp_golive'
+                || preg_match('/PT[\s-]*2/i', (string) $lop->program_sap)) {
+                throw ValidationException::withMessages(['verification' => 'LOP harus berada dalam antrean verifikasi GoLive PT3.']);
+            }
 
-        if (! $lop->goliveSubmission || ! $lop->goliveSubmission->isSubmitted() || ! $lop->goliveSubmission->isComplete()) {
-            return back()->with('error', 'Dokumen FI-OGP Golive belum disubmit oleh Admin. Verifikasi belum bisa dilakukan.');
-        }
+            if (! $lop->goliveSubmission?->isSubmitted() || ! $lop->goliveSubmission->isComplete()) {
+                throw ValidationException::withMessages(['verification' => 'Empat kategori dokumen FI-OGP harus lengkap dan sudah disubmit.']);
+            }
 
-        if ($lop->goliveVerification?->capture_uim_path || $lop->status_progress === 'golive' || $lop->is_golive) {
-            return back()->with('error', 'LOP sudah diverifikasi dan eviden UIM telah dikunci.');
-        }
+            $savedUim = $lop->goliveVerification?->capture_uim_path;
+            $files = $request->validate([
+                'capture_uim' => SdiGoliveCaptures::rules(! $savedUim),
+                'capture_ihld' => SdiGoliveCaptures::rules(),
+            ], [], ['capture_uim' => 'Capture UIM', 'capture_ihld' => 'Capture IHLD']);
+            $directory = 'evidences/golive/'.$lop->id_lop;
 
-        $file = $request->file('capture_uim');
-        $path = $file->storeAs(
-            'evidences/golive/'.$lop->id_lop,
-            'capture_uim_'.time().'.'.$file->getClientOriginalExtension(),
-            'public'
-        );
-
-        LopGoliveVerification::updateOrCreate(
-            ['lop_id' => $lop->id_lop],
-            [
-                'capture_uim_path' => $path,
+            $lop->goliveVerification()->updateOrCreate([], [
+                'capture_uim_path' => $savedUim ?: $captures->store($files['capture_uim'], $directory),
+                'capture_ihld_path' => $captures->store($files['capture_ihld'], $directory),
                 'verified_by' => auth()->id(),
                 'verified_at' => now(),
-            ]
-        );
+            ]);
 
-        ProjectActivityService::log([
-            'project_id' => $lop->project_id,
-            'lop_id' => $lop->id_lop,
-            'activity_type' => 'golive_verification_upload',
-            'title' => 'Capture UIM Diverifikasi SDI',
-            'description' => 'Tim SDI mengunggah capture UIM untuk LOP: '.$lop->lop_name,
-            'stage' => 'golive',
-        ]);
+            ProjectActivityService::log([
+                'project_id' => $lop->project_id,
+                'lop_id' => $lop->id_lop,
+                'activity_type' => 'golive_verification_upload',
+                'title' => 'Capture UIM dan IHLD Diverifikasi SDI',
+                'description' => 'Tim SDI memverifikasi Capture UIM dan IHLD untuk '.$lop->lop_name.'.',
+                'stage' => 'golive',
+            ]);
 
-        /*
-        |--------------------------------------------------------------------------
-        | AUTO-ADVANCE status_progress: fi_ogp_golive (10) -> golive (11)
-        |--------------------------------------------------------------------------
-        | Gate sama dgn transisi lain: bukan PT2, belum drop/closed, tidak
-        | sedang hold/drop, persis di sequence 10. Begitu capture UIM
-        | tersimpan, LOP resmi Golive dan is_golive di-set true (dibaca
-        | ProjectController's isAlreadyClosed check & tempat lain).
-        */
-        $programSap = strtoupper($lop->program_sap ?? '');
-        $isPt2 = str_contains($programSap, 'PT2') || str_contains($programSap, 'PT-2') || str_contains($programSap, 'PT 2');
-        $isAlreadyClosed = in_array($lop->status_progress, ['drop', 'golive'], true) || (bool) $lop->is_golive;
-        $currentStage = $lop->stage;
-        $currentSequence = $currentStage?->sequence;
-        $isPausedOrDropped = (bool) ($currentStage?->is_pause_type || $currentStage?->is_terminal);
-
-        if (! $isPt2 && ! $isAlreadyClosed && $currentSequence === 10 && ! $isPausedOrDropped) {
             $lop->advanceStage('golive', auth()->id());
             $lop->update([
                 'is_golive' => true,
@@ -158,31 +138,31 @@ class SdiGoliveController extends Controller
                 'lop_id' => $lop->id_lop,
                 'activity_type' => 'lop_golive',
                 'title' => 'LOP Golive',
-                'description' => 'LOP resmi Golive setelah verifikasi capture UIM oleh SDI.',
+                'description' => 'LOP resmi Golive setelah verifikasi Capture UIM dan IHLD oleh SDI.',
                 'stage' => 'golive',
                 'status_before' => 'fi_ogp_golive',
                 'status_after' => 'golive',
             ]);
 
-            $assignment = ProjectAssignment::with(['waspang', 'teknisi'])
-                ->where('project_id', $lop->project_id)
-                ->first();
-            $recipients = collect([$assignment?->waspang, $assignment?->teknisi])
-                ->filter()
-                ->unique('id_user');
-            $lop->loadMissing('project');
+            return $lop;
+        });
 
-            foreach ($recipients as $recipient) {
-                TelegramWebhookEventService::publishProjectGolive(
-                    $recipient,
-                    'PT3',
-                    (int) $lop->project_id,
-                    (int) $lop->id_lop,
-                    (string) ($lop->project?->project_name ?? 'Project PT3'),
-                    $lop->lop_name,
-                    ['pid' => $lop->project?->pid],
-                );
-            }
+        $assignment = ProjectAssignment::with(['waspang', 'teknisi'])
+            ->where('project_id', $lop->project_id)
+            ->first();
+        $recipients = collect([$assignment?->waspang, $assignment?->teknisi])->filter()->unique('id_user');
+        $lop->loadMissing('project');
+
+        foreach ($recipients as $recipient) {
+            TelegramWebhookEventService::publishProjectGolive(
+                $recipient,
+                'PT3',
+                (int) $lop->project_id,
+                (int) $lop->id_lop,
+                (string) ($lop->project?->project_name ?? 'Project PT3'),
+                $lop->lop_name,
+                ['pid' => $lop->project?->pid],
+            );
         }
 
         return redirect()->route('sdi.golive.index')->with('success', 'LOP berhasil diverifikasi dan di-Golive-kan.');

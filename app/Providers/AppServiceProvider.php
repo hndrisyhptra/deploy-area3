@@ -5,6 +5,7 @@ namespace App\Providers;
 use App\Console\DevelopmentServeCommand;
 use App\Console\PreventFrozenMigrations;
 use App\Services\ApprovalCenterService;
+use App\Services\AdminTifAreaScope;
 use App\Services\DatabaseSchemaInspector;
 use Illuminate\Console\Events\CommandStarting;
 use Illuminate\Foundation\Console\ServeCommand;
@@ -21,6 +22,7 @@ class AppServiceProvider extends ServiceProvider
     public function register(): void
     {
         $this->app->singleton(DatabaseSchemaInspector::class);
+        $this->app->scoped(AdminTifAreaScope::class);
 
         // Satu instance per request menjaga perhitungan badge desktop/mobile
         // memakai cache antrean yang sama.
@@ -50,7 +52,7 @@ class AppServiceProvider extends ServiceProvider
         ], function ($view): void {
             $user = auth()->user();
             $count = $user?->role === 'admin'
-                ? app(ApprovalCenterService::class)->pendingCountForAdmin((int) $user->id_user)
+                ? app(ApprovalCenterService::class)->pendingCountForAdmin((int) $user->id_user, $user)
                 : 0;
 
             $view->with('adminApprovalInboxCount', $count);

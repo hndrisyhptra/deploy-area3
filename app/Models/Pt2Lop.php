@@ -1,9 +1,12 @@
 <?php
 namespace App\Models;
 
+use App\Models\Scopes\OperationalLocationScope;
 use App\Services\MitraAssignments;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Model;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Pt2Lop extends Model
 {
     protected $table = 'pt2_lops';

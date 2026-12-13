@@ -2,7 +2,7 @@
     <dialog x-ref="dialog" @click.self="$refs.dialog.close()" @close="requestId++"
             aria-labelledby="preparation-action-title"
             class="m-auto max-h-[90dvh] w-[calc(100%-2rem)] rounded-lg border border-slate-200 bg-white p-0 text-slate-900 shadow-xl backdrop:bg-slate-950/50 dark:border-slate-700 dark:bg-slate-900 dark:text-white"
-            :class="wide && title === 'Detail LOP' ? 'max-w-4xl' : 'max-w-lg'">
+            :class="['Timeline', 'View BOQ'].includes(title) ? 'max-w-6xl' : (wide && title === 'Detail LOP' ? 'max-w-4xl' : 'max-w-lg')">
         <div>
             <header class="flex items-center justify-between gap-3 border-b border-slate-200 px-5 py-4 dark:border-slate-700">
                 <h2 id="preparation-action-title" class="text-lg font-bold" x-text="title"></h2>
@@ -62,7 +62,7 @@
                             if (!response.ok || response.redirected) {
                                 throw new Error(response.status === 409
                                     ? 'Status LOP sudah berubah. Muat ulang daftar untuk melihat aksi yang tersedia.'
-                                    : 'Form LOP gagal dimuat. Muat ulang halaman dan coba lagi.');
+                                    : 'Data LOP gagal dimuat. Muat ulang halaman dan coba lagi.');
                             }
                             const html = await response.text();
                             if (requestId === this.requestId) this.content = html;

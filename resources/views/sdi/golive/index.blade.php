@@ -2,6 +2,7 @@
 
 @section('content')
 <div class="container mx-auto px-4 py-6">
+    @include('sdi.partials.verification-errors')
 
     {{-- Revisi (permintaan user): desain halaman Approval Golive PT 3
     disamakan PERSIS dengan Approval Golive PT 2 (resources/views/sdi/index.blade.php)
@@ -12,7 +13,7 @@
     <div class="mb-6 bg-white dark:bg-gray-900 rounded-3xl p-5 shadow-sm border border-gray-200 dark:border-gray-800 flex flex-col md:flex-row items-center justify-between gap-4">
         <div>
             <h1 class="text-xl font-black text-gray-900 dark:text-white">Approval Golive PT 3</h1>
-            <p class="text-sm text-gray-500 mt-1">Verifikasi Golive khusus Program PT 3 per LOP</p>
+            <p class="text-sm text-gray-500 mt-1">Verifikasi Capture UIM dan Capture IHLD per LOP</p>
         </div>
         <form method="GET" action="{{ route('sdi.golive.index') }}" class="w-full md:w-auto relative">
             <input type="text" name="search" value="{{ request('search') }}" placeholder="Cari LOP, IHLD, STO..."
@@ -183,7 +184,7 @@
                                     Approval Golive PT 2 -- lengkap dgn toggle konfirmasi & preview
                                     Dokumen FI-OGP yang sudah diupload Admin. --}}
                                     <button type="button"
-                                            onclick="openVerifyModal('{{ route('sdi.golive.verify', $lop->id_lop) }}', '{{ $lop->lop_name }}', '{{ $project->pid ?? '-' }}', 'docs-tpl-{{ $lop->id_lop }}', {{ $docsComplete ? 'true' : 'false' }})"
+                                            onclick="openVerifyModal(@js(route('sdi.golive.verify', $lop->id_lop)), @js($lop->lop_name), @js($project?->pid), 'docs-tpl-{{ $lop->id_lop }}', @js($docsComplete), @js($lop->goliveVerification?->capture_uim_path ? Storage::url($lop->goliveVerification->capture_uim_path) : null))"
                                             class="h-9 px-4 rounded-xl bg-blue-600 hover:bg-blue-700 text-white text-xs font-bold transition shadow-sm inline-flex items-center gap-2">
                                         Verifikasi 🚀
                                     </button>
@@ -214,7 +215,7 @@
                                         </ul>
                                     </template>
                                 @else
-                                    <a href="{{ $lop->goliveVerification?->capture_uim_path ? Storage::url($lop->goliveVerification->capture_uim_path) : route('sdi.golive.show', $lop->id_lop) }}" target="_blank"
+                                    <a href="{{ route('sdi.golive.show', $lop->id_lop) }}"
                                     class="h-9 px-4 rounded-xl bg-white border border-gray-300 text-gray-700 hover:bg-gray-50 text-xs font-bold transition shadow-sm inline-flex items-center gap-2">
                                         Lihat Eviden 🖼️
                                     </a>
@@ -267,38 +268,24 @@ FI-OGP dari Admin di bagian atas form. --}}
                 <div id="verifyDocsBody" class="bg-gray-50 dark:bg-gray-800 rounded-2xl p-4 border border-gray-100 dark:border-gray-800"></div>
             </div>
 
-            <form id="verifyForm" method="POST" enctype="multipart/form-data" class="flex flex-col">
+            <form id="verifyForm" method="POST" enctype="multipart/form-data" class="flex flex-col" data-sdi-golive-form>
                 @csrf
                 <div class="p-6 space-y-6">
 
-                    {{-- 1. UPLOAD CAPTURE UIM --}}
-                    <div>
-                        <label class="flex items-center justify-between text-sm font-bold text-gray-700 dark:text-gray-300 mb-2">
-                            <span>1. Upload Capture UIM</span>
-                            <span class="text-red-500 text-[10px] uppercase tracking-wider bg-red-50 px-2 py-0.5 rounded">* Wajib</span>
-                        </label>
-                        <label class="relative flex flex-col items-center justify-center w-full h-32 px-4 transition bg-gray-50 border-2 border-gray-300 border-dashed rounded-2xl cursor-pointer hover:bg-gray-100 hover:border-blue-400">
-                            <div class="flex flex-col items-center justify-center pt-5 pb-6">
-                                <span id="verifyUploadIcon" class="text-2xl mb-2">📸</span>
-                                <p id="verifyUploadText" class="text-xs font-bold text-gray-500 text-center">Klik untuk memilih file bukti<br><span class="font-medium text-[10px]">(JPG, PNG, max 5MB)</span></p>
-                            </div>
-                            <input type="file" id="verifyFileUim" name="capture_uim" accept="image/*" class="hidden" onchange="validateVerifyForm()" required>
-                        </label>
-                    </div>
+                    @include('sdi.partials.capture-fields', ['uimField' => 'capture_uim', 'inputPrefix' => 'pt3-golive'])
 
                     <hr class="border-gray-100">
 
-                    {{-- 2. TOGGLE GO LIVE --}}
                     <div>
-                        <label class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-3">2. Konfirmasi Status</label>
+                        <p class="block text-sm font-bold text-gray-700 dark:text-gray-300 mb-3">3. Konfirmasi Status</p>
 
                         <label class="flex items-center justify-between cursor-pointer p-4 rounded-2xl border border-gray-200 bg-white hover:bg-gray-50 transition shadow-sm">
                             <div>
                                 <p class="text-sm font-black text-gray-900">Ubah Status menjadi GO-LIVE</p>
-                                <p class="text-[10px] font-medium text-gray-500 mt-0.5">Dengan ini, data UIM LOP ini dinyatakan sinkron.</p>
+                                <p class="text-[10px] font-medium text-gray-500 mt-0.5">Capture UIM dan Capture IHLD telah diperiksa.</p>
                             </div>
                             <div class="relative">
-                                <input type="checkbox" id="verifyGoliveToggle" class="sr-only peer" onchange="validateVerifyForm()" required>
+                                <input type="checkbox" data-golive-confirmation class="sr-only peer" required>
                                 <div class="w-11 h-6 bg-gray-300 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:border-gray-300 after:border after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-emerald-500"></div>
                             </div>
                         </label>
@@ -308,7 +295,7 @@ FI-OGP dari Admin di bagian atas form. --}}
 
                 <div class="px-6 py-5 bg-gray-50 dark:bg-gray-800 flex justify-end gap-3 border-t border-gray-200 dark:border-gray-700 rounded-b-3xl">
                     <button type="button" onclick="closeVerifyModal()" class="h-11 px-5 rounded-xl text-sm font-bold text-gray-600 bg-white border border-gray-300 hover:bg-gray-100 transition">Batal</button>
-                    <button type="submit" id="btnSubmitVerify" disabled class="h-11 px-6 rounded-xl text-sm font-bold text-white bg-gray-400 cursor-not-allowed transition-all shadow-sm flex items-center gap-2">
+                    <button type="submit" disabled class="h-11 px-6 rounded-lg text-sm font-bold text-white bg-emerald-600 hover:bg-emerald-700 disabled:cursor-not-allowed disabled:bg-gray-400 transition-all shadow-sm">
                         Submit & Selesaikan
                     </button>
                 </div>
@@ -318,6 +305,7 @@ FI-OGP dari Admin di bagian atas form. --}}
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+@include('sdi.partials.capture-script')
 <script>
     @if(session('success'))
         Swal.fire({
@@ -329,9 +317,14 @@ FI-OGP dari Admin di bagian atas form. --}}
         });
     @endif
 
-    function openVerifyModal(actionUrl, lopName, pid, docsTplId, docsComplete) {
+    function openVerifyModal(actionUrl, lopName, pid, docsTplId, docsComplete, savedUimUrl) {
         document.getElementById('verifyProjectName').innerText = lopName + ' (PID: ' + (pid || '-') + ')';
-        document.getElementById('verifyForm').action = actionUrl;
+        const form = document.getElementById('verifyForm');
+        form.reset();
+        form.action = actionUrl;
+        form.dataset.ready = String(docsComplete);
+        setSdiSavedUim(form, savedUimUrl);
+        syncSdiGoliveForm(form);
 
         var tpl = document.getElementById(docsTplId);
         document.getElementById('verifyDocsBody').innerHTML = tpl ? tpl.innerHTML : '<p class="text-xs text-gray-400">Belum ada dokumen.</p>';
@@ -366,41 +359,8 @@ FI-OGP dari Admin di bagian atas form. --}}
         setTimeout(() => {
             modal.classList.remove('flex');
             modal.classList.add('hidden');
-            document.getElementById('verifyForm').reset();
-            resetVerifyUploadUI();
-            validateVerifyForm();
         }, 300);
     }
 
-    document.getElementById('verifyFileUim').addEventListener('change', function (e) {
-        let fileName = e.target.files[0]?.name;
-        if (fileName) {
-            document.getElementById('verifyUploadIcon').innerText = '✅';
-            document.getElementById('verifyUploadText').innerHTML = `<span class="text-emerald-600 font-bold">${fileName}</span><br><span class="text-[10px] text-gray-400">Siap diupload</span>`;
-        } else {
-            resetVerifyUploadUI();
-        }
-    });
-
-    function resetVerifyUploadUI() {
-        document.getElementById('verifyUploadIcon').innerText = '📸';
-        document.getElementById('verifyUploadText').innerHTML = `Klik untuk memilih file bukti<br><span class="font-medium text-[10px]">(JPG, PNG, max 5MB)</span>`;
-    }
-
-    function validateVerifyForm() {
-        let isToggled = document.getElementById('verifyGoliveToggle').checked;
-        let hasFile = document.getElementById('verifyFileUim').files.length > 0;
-        let btn = document.getElementById('btnSubmitVerify');
-
-        if (isToggled && hasFile) {
-            btn.disabled = false;
-            btn.classList.remove('bg-gray-400', 'cursor-not-allowed');
-            btn.classList.add('bg-emerald-600', 'hover:bg-emerald-700');
-        } else {
-            btn.disabled = true;
-            btn.classList.add('bg-gray-400', 'cursor-not-allowed');
-            btn.classList.remove('bg-emerald-600', 'hover:bg-emerald-700');
-        }
-    }
 </script>
 @endsection

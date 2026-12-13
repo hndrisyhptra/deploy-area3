@@ -25,7 +25,7 @@ class DeploymentMovementSummaryService
      * @param  array<string, string>  $branchToRegion
      * @return array<string, mixed>
      */
-    public function build(CarbonImmutable $date, array $branchToRegion): array
+    public function build(CarbonImmutable $date, array $branchToRegion, ?\App\Models\User $viewer = null): array
     {
         $date = $date->startOfDay();
         $end = $date->addDay();
@@ -33,6 +33,7 @@ class DeploymentMovementSummaryService
 
         $allLopsByBranch = DB::table('lops as l')
             ->leftJoin('projects as p', 'p.id_project', '=', 'l.project_id')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l'))
             ->leftJoin('project_stages as ps', 'ps.code', '=', 'l.status_progress')
             ->select([
                 'l.id_lop',
@@ -48,7 +49,7 @@ class DeploymentMovementSummaryService
             ->get()
             ->groupBy(fn ($row) => strtoupper(trim((string) $row->branch)));
 
-        $activityScope = $this->regularActivityQuery()
+        $activityScope = $this->regularActivityQuery($viewer)
             ->where('pal.created_at', '<', $end->toDateTimeString())
             ->selectRaw("{$branchExpression} as branch, pal.created_at");
 
@@ -59,7 +60,7 @@ class DeploymentMovementSummaryService
             ->groupBy('branch')
             ->pluck('last_activity_at', 'branch');
 
-        $dailyLogs = $this->regularActivityQuery()
+        $dailyLogs = $this->regularActivityQuery($viewer)
             ->leftJoin('users as u', 'u.id_user', '=', 'pal.user_id')
             ->leftJoin('project_stages as ps', 'ps.code', '=', 'l.status_progress')
             ->where('pal.created_at', '>=', $date->toDateTimeString())
@@ -185,10 +186,11 @@ class DeploymentMovementSummaryService
         ];
     }
 
-    private function regularActivityQuery(): Builder
+    private function regularActivityQuery(?\App\Models\User $viewer): Builder
     {
         return DB::table('project_activity_logs as pal')
             ->join('lops as l', 'l.id_lop', '=', 'pal.lop_id')
+            ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $viewer, 'l'))
             ->leftJoin('projects as p', 'p.id_project', '=', 'l.project_id')
             // Hindari log PT2 yang memakai tabel activity generik dengan ID
             // numerik yang bisa kebetulan sama dengan ID LOP reguler.

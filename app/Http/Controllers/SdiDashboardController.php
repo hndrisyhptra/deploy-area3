@@ -80,6 +80,7 @@ class SdiDashboardController extends Controller
         if ($type === 'pt2') {
             return DB::table('pt2_lops as l')
                 ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
+                ->tap(fn ($query) => app(\App\Services\AdminTifAreaScope::class)->apply($query, request()->user(), 'l', true, 'p'))
                 ->whereNotNull('l.sdi_approval_status')
                 ->where('l.sdi_approval_status', '!=', '')
                 ->select(['l.id_pt2_lop as id', 'l.lop_name'])
@@ -88,6 +89,7 @@ class SdiDashboardController extends Controller
         }
 
         return DB::table('lops as l')
+            ->tap(fn ($query) => app(\App\Services\AdminTifAreaScope::class)->apply($query, request()->user(), 'l'))
             ->whereIn('l.status_progress', ['fi_ogp_golive', 'golive'])
             ->whereRaw("UPPER(COALESCE(l.program_sap, '')) NOT LIKE '%PT2%'")
             ->whereRaw("UPPER(COALESCE(l.program_sap, '')) NOT LIKE '%PT-2%'")

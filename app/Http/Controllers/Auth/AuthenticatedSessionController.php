@@ -37,7 +37,7 @@ class AuthenticatedSessionController extends Controller
         // yang memang di-assign oleh admin tersebut. Data disimpan sebagai
         // flash agar tampil satu kali setelah login, bukan setiap refresh.
         if (Auth::user()?->role === 'admin') {
-            $snapshot = $approvalCenter->loginSnapshot((int) Auth::user()->id_user);
+            $snapshot = $approvalCenter->loginSnapshot((int) Auth::user()->id_user, Auth::user());
 
             if ($snapshot['evidence_count'] > 0) {
                 $request->session()->flash('admin_approval_alert', $snapshot);

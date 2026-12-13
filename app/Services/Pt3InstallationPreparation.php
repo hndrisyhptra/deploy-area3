@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Lop;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
 
 final class Pt3InstallationPreparation
@@ -15,6 +16,11 @@ final class Pt3InstallationPreparation
         'persiapan_instalasi',
     ];
 
+    private const EVIDENCE_SLOTS = [
+        'material_delivery' => ['delivery', ['material_delivery', 'persiapan', 'persiapan_instalasi']],
+        'mos' => ['mos', ['persiapan', 'persiapan_instalasi']],
+    ];
+
     public static function isPreparationStage(Lop $lop): bool
     {
         return in_array($lop->status_progress, self::PREPARATION_STAGES, true);
@@ -22,12 +28,19 @@ final class Pt3InstallationPreparation
 
     public static function evidenceGroup(object $evidence): ?string
     {
-        return match (true) {
-            $evidence->evidence_type === 'material_delivery'
-                && in_array($evidence->stage, ['material_delivery', 'persiapan', 'persiapan_instalasi'], true) => 'delivery',
-            $evidence->evidence_type === 'mos' && in_array($evidence->stage, ['persiapan', 'persiapan_instalasi'], true) => 'mos',
-            default => null,
-        };
+        [$group, $stages] = self::EVIDENCE_SLOTS[$evidence->evidence_type] ?? [null, []];
+
+        return in_array($evidence->stage, $stages, true) ? $group : null;
+    }
+
+    public static function constrainReviewEvidence(Builder $query): void
+    {
+        $query->where(function (Builder $activeEvidence): void {
+            foreach (self::EVIDENCE_SLOTS as $type => [, $stages]) {
+                $activeEvidence->orWhere(fn (Builder $slot) => $slot
+                    ->where('evidence_type', $type)->whereIn('stage', $stages));
+            }
+        });
     }
 
     public static function forLop(Lop $lop, Collection $evidences): Collection

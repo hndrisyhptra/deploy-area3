@@ -2,10 +2,13 @@
 
 namespace App\Models;
 
+use App\Models\Scopes\OperationalLocationScope;
+use Illuminate\Database\Eloquent\Attributes\ScopedBy;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use App\Models\Package;
 
+#[ScopedBy(OperationalLocationScope::class)]
 class Lop extends Model
 {
     protected $table = 'lops';

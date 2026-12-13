@@ -1,8 +1,10 @@
 @extends('layouts.admin')
 
 @section('content')
+@fragment('timeline')
 @php
     $project = $lop->project;
+    $program = $project?->program === \App\Models\Pt2Project::PROGRAM_UNTSEL ? 'PT 2 UNTSEL' : 'PT 2';
     $totalPhotos = $events->sum(fn ($event) => $event['photos']->count());
 
     $colors = [
@@ -71,23 +73,25 @@
     };
 @endphp
 
-<div class="max-w-7xl mx-auto space-y-6">
+<div x-data="projectTimeline" @class(['max-w-7xl mx-auto space-y-6', 'p-5' => $embedded ?? false])>
     <section class="bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800 p-5 sm:p-6 shadow-sm">
         <div class="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-4">
             <div class="min-w-0">
                 <div class="flex flex-wrap items-center gap-2 mb-2">
-                    <span class="inline-flex px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 text-[10px] font-black uppercase tracking-wider">Project PT 2</span>
+                    <span class="inline-flex px-2.5 py-1 rounded-full bg-indigo-100 text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300 text-[10px] font-black uppercase tracking-wider">Project {{ $program }}</span>
                     <span class="inline-flex px-2.5 py-1 rounded-full {{ $summary['badge'] ?? 'bg-gray-100 text-gray-600' }} text-[10px] font-black">{{ $summary['stageLabel'] ?? '-' }}</span>
                 </div>
-                <h1 class="text-2xl font-black text-gray-900 dark:text-white">Timeline Project PT 2</h1>
+                <h1 class="text-2xl font-black text-gray-900 dark:text-white">Timeline Project {{ $program }}</h1>
                 <p class="text-sm text-gray-500 mt-1">
                     Kronologi {{ $lop->lop_name ?? '-' }} dari input PID/BOQ sampai Golive · {{ $events->count() }} aktivitas · {{ $totalPhotos }} eviden.
                 </p>
             </div>
-            <a href="{{ url()->previous() }}"
-               class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-bold hover:bg-gray-200 dark:hover:bg-gray-700 shrink-0">
-                ← Kembali
-            </a>
+            @unless($embedded ?? false)
+                <a href="{{ url()->previous() }}"
+                   class="inline-flex items-center justify-center px-4 py-2.5 rounded-xl bg-gray-100 dark:bg-gray-800 text-gray-700 dark:text-gray-200 text-sm font-bold hover:bg-gray-200 dark:hover:bg-gray-700 shrink-0">
+                    ← Kembali
+                </a>
+            @endunless
         </div>
 
         <div class="grid grid-cols-2 lg:grid-cols-5 gap-3 mt-6">
@@ -167,7 +171,7 @@
                     @php
                         $eventStyle = $styleFor($event['type']);
                     @endphp
-                    <button type="button" onclick="jumpToPt2Event({{ $index }})"
+                    <button type="button" @click="jumpToEvent({{ $index }})"
                             class="relative z-10 flex flex-col items-center text-center w-[168px] shrink-0 px-2 group">
                         <span class="flex h-7 w-7 items-center justify-center rounded-full border-2 border-white bg-gray-950 text-[10px] font-black text-white shadow-sm transition-transform group-hover:scale-110 dark:border-gray-900 dark:bg-white dark:text-gray-950">
                             {{ $index + 1 }}
@@ -190,8 +194,8 @@
                 <p class="text-xs text-gray-400 mt-0.5">Klik aktivitas untuk melihat keterangan dan file eviden.</p>
             </div>
             <div class="flex items-center gap-2">
-                <button type="button" onclick="toggleAllPt2Events(true)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">Buka Semua</button>
-                <button type="button" onclick="toggleAllPt2Events(false)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">Tutup Semua</button>
+                <button type="button" @click="toggleAllEvents(true)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">Buka Semua</button>
+                <button type="button" @click="toggleAllEvents(false)" class="px-3 py-1.5 rounded-xl text-xs font-bold bg-gray-100 dark:bg-gray-800 text-gray-600 dark:text-gray-300">Tutup Semua</button>
             </div>
         </div>
 
@@ -202,10 +206,11 @@
                 @php
                     $eventStyle = $styleFor($event['type']);
                 @endphp
-                <article id="pt2-event-{{ $index }}" class="relative pb-6 last:pb-0">
+                <article data-timeline-event="{{ $index }}" class="relative pb-6 last:pb-0">
                     <span class="absolute -left-8 top-1.5 w-6 h-6 rounded-full {{ $colors[$eventStyle['color']]['icon'] ?? $colors['gray']['icon'] }} flex items-center justify-center text-xs ring-4 ring-white dark:ring-gray-900">{{ $eventStyle['icon'] }}</span>
 
-                    <button type="button" onclick="togglePt2Event({{ $index }})"
+                    <button type="button" @click="toggleEvent({{ $index }})"
+                            data-timeline-toggle aria-expanded="false" aria-controls="pt2-event-body-{{ $index }}"
                             class="w-full text-left bg-gray-50 dark:bg-gray-800/60 hover:bg-gray-100 dark:hover:bg-gray-800 rounded-lg px-4 py-3 transition flex items-start justify-between gap-3">
                         <div class="min-w-0">
                             <div class="flex flex-wrap items-center gap-2 mb-1">
@@ -222,12 +227,12 @@
                                 <p class="text-xs text-gray-400 mt-0.5">oleh {{ $event['user']->name ?? '-' }}</p>
                             @endif
                         </div>
-                        <svg data-pt2-chevron="{{ $index }}" class="w-4 h-4 text-gray-400 shrink-0 mt-1 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+                        <svg data-timeline-chevron class="w-4 h-4 text-gray-400 shrink-0 mt-1 transition-transform duration-200" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
                             <path stroke-linecap="round" stroke-linejoin="round" d="M19 9l-7 7-7-7" />
                         </svg>
                     </button>
 
-                    <div id="pt2-event-body-{{ $index }}" class="hidden mt-2 px-4 py-4 rounded-lg border border-gray-100 dark:border-gray-800">
+                    <div id="pt2-event-body-{{ $index }}" data-timeline-body class="hidden mt-2 px-4 py-4 rounded-lg border border-gray-100 dark:border-gray-800">
                         <p class="text-sm text-gray-600 dark:text-gray-300 whitespace-pre-line">{{ $event['desc'] ?: 'Tidak ada keterangan tambahan.' }}</p>
 
                         @if($event['photos']->isNotEmpty())
@@ -263,34 +268,5 @@
     </section>
 </div>
 
-<script>
-    function togglePt2Event(index) {
-        const body = document.getElementById('pt2-event-body-' + index);
-        const chevron = document.querySelector('[data-pt2-chevron="' + index + '"]');
-        if (!body) return;
-        body.classList.toggle('hidden');
-        if (chevron) chevron.classList.toggle('rotate-180', !body.classList.contains('hidden'));
-    }
-
-    function toggleAllPt2Events(open) {
-        document.querySelectorAll('[id^="pt2-event-body-"]').forEach(function (body) {
-            body.classList.toggle('hidden', !open);
-        });
-        document.querySelectorAll('[data-pt2-chevron]').forEach(function (chevron) {
-            chevron.classList.toggle('rotate-180', open);
-        });
-    }
-
-    function jumpToPt2Event(index) {
-        const body = document.getElementById('pt2-event-body-' + index);
-        const target = document.getElementById('pt2-event-' + index);
-        if (body && body.classList.contains('hidden')) togglePt2Event(index);
-        if (!target) return;
-        target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-        target.classList.add('ring-2', 'ring-gray-400', 'rounded-lg');
-        setTimeout(function () {
-            target.classList.remove('ring-2', 'ring-gray-400', 'rounded-lg');
-        }, 1500);
-    }
-</script>
+@endfragment
 @endsection

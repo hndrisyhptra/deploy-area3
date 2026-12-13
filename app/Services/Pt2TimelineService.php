@@ -111,13 +111,9 @@ class Pt2TimelineService
             $photos = $photo ? collect([$this->photo($photo)]) : collect();
             $stageLabel = $this->stageLabel($log->stage);
 
-            if ($log->activity_type === 'lop_golive_pt2' && $lop->golive_evidence_path) {
+            if ($log->activity_type === 'lop_golive_pt2') {
                 $stageLabel = 'Golive';
-                $photos->push([
-                    'path' => $lop->golive_evidence_path,
-                    'label' => 'Capture UIM',
-                    'status' => 'approved',
-                ]);
+                $photos = $photos->concat($this->goliveCaptures($lop));
             }
 
             $events->push($this->event(
@@ -162,23 +158,14 @@ class Pt2TimelineService
         $hasGoliveLog = $logs->contains(fn (ProjectActivityLog $log) => $log->activity_type === 'lop_golive_pt2');
 
         if (! $hasGoliveLog && ($lop->golive_at || $lop->is_golive || $lop->sdi_approval_status === 'approved')) {
-            $photos = collect();
-            if ($lop->golive_evidence_path) {
-                $photos->push([
-                    'path' => $lop->golive_evidence_path,
-                    'label' => 'Capture UIM',
-                    'status' => 'approved',
-                ]);
-            }
-
             $events->push($this->event(
                 $lop->golive_at ?? $lop->updated_at,
                 'lop_golive_pt2',
                 'LOP PT 2 Go-Live',
-                'SDI menyelesaikan verifikasi dan mengunggah eviden UIM.',
-                $logs->firstWhere('activity_type', 'lop_golive_pt2')?->user,
+                'SDI menyelesaikan verifikasi GoLive.',
+                null,
                 'Golive',
-                $photos,
+                $this->goliveCaptures($lop),
             ));
         }
 
@@ -263,6 +250,18 @@ class Pt2TimelineService
             'mancore', 'done', 'complete' => 'fi_ogp_golive',
             default => strtolower((string) $lop->status_progress) ?: 'inisiasi',
         };
+    }
+
+    private function goliveCaptures(Pt2Lop $lop): Collection
+    {
+        return collect([
+            'Capture UIM' => $lop->golive_evidence_path,
+            'Capture IHLD' => $lop->capture_ihld_path,
+        ])->filter()->map(fn (string $path, string $label) => [
+            'path' => $path,
+            'label' => $label,
+            'status' => 'approved',
+        ])->values();
     }
 
     private function event(

@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\AdminTifAreaScope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
@@ -11,11 +12,10 @@ class IhldLocation extends Model
 
     public function scopeForUser(Builder $query, User $user): Builder
     {
-        $district = $user->ihldDistrict();
+        $scope = app(AdminTifAreaScope::class);
+        $scope->applyLocations($query, $scope->selection($user));
 
-        return $district && $district['area_id'] !== null && $district['region'] !== '' && $district['branch'] !== ''
-            ? $query->where($district)
-            : $query->whereRaw('1 = 0');
+        return $query;
     }
 
     public static function key(?string $value): string

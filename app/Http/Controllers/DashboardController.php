@@ -8,11 +8,14 @@ use App\Models\Evidence;
 use App\Models\ProjectAssignment;
 use App\Models\EvidenceRevisionHistory;
 use App\Models\Lop;
+use App\Models\LopKronologi;
 use App\Models\BoqItem;
 use App\Models\Designator;
 use App\Models\ProjectActivityLog;
 use App\Models\Pt2Lop;
+use App\Models\Scopes\OperationalLocationScope;
 use App\Services\DeploymentMovementSummaryService;
+use App\Services\AdminTifAreaScope;
 use App\Services\ProjectDashboard;
 use Illuminate\Http\Request;
 use Illuminate\Pagination\LengthAwarePaginator;
@@ -202,6 +205,7 @@ class DashboardController extends Controller
             }
 
             $lopRows = DB::table('lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
                 ->join('projects as p', 'l.project_id', '=', 'p.id_project')
                 ->where('l.status_progress', '!=', 'drop')
                 ->whereRaw('UPPER(TRIM(p.program)) = ?', [$program])
@@ -246,6 +250,7 @@ class DashboardController extends Controller
             $title = 'Matriks Regular — ' . $program . ' — ' . $regionKey . ($branchKey !== '' ? ' / ' . $branchKey : '') . ' — ' . $metricLabel;
         } elseif ($type === 'pt2') {
             $pt2Query = DB::table('pt2_lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l', true, 'p'))
                 ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project');
 
             if ($request->filled('f_status') && strtolower((string) $request->f_status) === 'drop') {
@@ -330,6 +335,7 @@ class DashboardController extends Controller
             $programFilter = trim((string) $request->input('program_filter', ''));
 
             $stageRows = DB::table('lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
                 ->join('projects as p', 'l.project_id', '=', 'p.id_project')
                 ->whereIn(DB::raw('UPPER(TRIM(l.branch))'), $branchList)
                 ->select([
@@ -392,6 +398,7 @@ class DashboardController extends Controller
             $pmDashboard = app(\App\Http\Controllers\DashboardPmController::class);
 
             $pt2StageRows = DB::table('pt2_lops as l')
+                ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l', true, 'p'))
                 ->join('pt2_projects as p', 'l.pt2_project_id', '=', 'p.id_pt2_project')
                 ->whereIn(
                     DB::raw("UPPER(TRIM(COALESCE(NULLIF(TRIM(l.branch), ''), p.branch)))"),
@@ -477,7 +484,7 @@ class DashboardController extends Controller
         $summaryData = null;
 
         if ($activeTab === 'summary') {
-            $summaryData = $movementSummary->build($summaryDate, $pmController->regionBranchMap());
+            $summaryData = $movementSummary->build($summaryDate, $pmController->regionBranchMap(), $request->user());
 
             return view('admin.report_deployment', compact(
                 'activeTab',
@@ -488,17 +495,7 @@ class DashboardController extends Controller
             ));
         }
 
-        // Cache key SENGAJA disamakan dgn DashboardPmController::reportDeployment()
-        // -- buildStageCube() hasilnya identik utk semua role (tidak
-        // dipengaruhi role pemanggil), jadi 1 cache key yang sama dipakai
-        // bersama supaya tidak query DB 2x utk data yang sama.
-        $stageCube = Cache::remember('pm_report_deployment_cube_v1', 90, function () {
-            return app(\App\Http\Controllers\DashboardPmController::class)->buildStageCube();
-        });
-
-        $pt2StageCube = Cache::remember('pm_report_deployment_pt2_cube_v1', 90, function () {
-            return app(\App\Http\Controllers\DashboardPmController::class)->buildPt2StageCube();
-        });
+        [$stageCube, $pt2StageCube] = $pmController->deploymentCubes($request->user());
 
         return view('admin.report_deployment', compact(
             'activeTab',
@@ -672,36 +669,51 @@ class DashboardController extends Controller
      */
     public function timeline($project)
     {
-        $project = Project::with([
-            'lop.stageHistories' => function ($query) {
-                $query->orderBy('entered_at');
-            },
-            'evidences',
-            'boqItems.designatorData',
-        ])->where('id_project', $project)->firstOrFail();
+        return $this->timelineView(Project::findOrFail($project));
+    }
 
-        $logs = ProjectActivityLog::with([
-            'user',
-            'targetUser',
-            'evidence.uploader',
-        ])
+    public function timelineForLop(Lop $lop)
+    {
+        $project = $lop->project()->firstOrFail()->setRelation('lop', $lop);
+
+        return $this->timelineView($project, embedded: true);
+    }
+
+    private function timelineView(Project $project, bool $embedded = false)
+    {
+        $project->loadMissing(['lop.stageHistories' => fn ($query) => $query->orderBy('entered_at')]);
+        $lop = $project->lop;
+        $scope = null;
+        if ($embedded) {
+            $lop->loadMissing('stage');
+            $isOnlyLop = ! $project->lops()->withoutGlobalScope(OperationalLocationScope::class)
+                ->whereKeyNot($lop->getKey())->exists();
+            $scope = fn ($records) => $records->where('project_id', $project->getKey())
+                ->where(fn ($rows) => $rows->where('lop_id', $lop->getKey())
+                    ->when($isOnlyLop, fn ($legacy) => $legacy->orWhereNull('lop_id')));
+        }
+
+        $logs = ProjectActivityLog::with(['user', 'targetUser', 'evidence' => fn ($files) => $files->with('uploader')->when($embedded, $scope)])
             ->where('project_id', $project->id_project)
+            ->when($embedded, fn ($query) => $scope($query)->whereRaw('LOWER(activity_type) NOT LIKE ?', ['%pt2%']))
             ->orderBy('created_at')
             ->get();
 
-        $kronologis = \App\Models\LopKronologi::with([
+        $kronologis = LopKronologi::with([
             'creator',
             'permitCategory',
-            'evidences.uploader',
+            'evidences' => fn ($files) => $files->with('uploader')->when($embedded, $scope),
         ])
             ->where('project_id', $project->id_project)
+            ->when($embedded, $scope)
             ->orderBy('event_date')
             ->orderBy('created_at')
             ->get();
 
-        $stageDurations = $this->buildStageDurations($project->lop);
+        $stageDurations = $this->buildStageDurations($lop);
+        $view = view('admin.projects.timeline', compact('project', 'logs', 'kronologis', 'stageDurations', 'embedded'));
 
-        return view('admin.projects.timeline', compact('project', 'logs', 'kronologis', 'stageDurations'));
+        return $embedded ? $view->fragment('timeline') : $view;
     }
 
     /**
@@ -1328,6 +1340,7 @@ class DashboardController extends Controller
         \Illuminate\Support\Facades\DB::table(
             "{$lopTable} as l"
         )
+        ->tap(fn ($query) => app(AdminTifAreaScope::class)->apply($query, $request->user(), 'l'))
 
         ->join(
             "{$projectTable} as p",
