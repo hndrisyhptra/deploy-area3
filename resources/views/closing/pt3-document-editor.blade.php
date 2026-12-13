@@ -4,6 +4,13 @@
 @php
     $fieldsLabel = \App\Models\Pt3ClosingDocument::FIELDS;
     $categories = \App\Models\Pt3ClosingDocument::ATTACHMENTS;
+    $mainAttachments = $kind === 'baut' ? ['ut', 'work'] : ['work'];
+    $technicalAttachments = ['otdr', 'mancore', 'abd', 'kml'];
+    $additionalAttachments = array_diff(array_keys($categories), $mainAttachments, $technicalAttachments, ['opm']);
+    $defaultSlots = array_replace(array_fill_keys(array_keys($categories), 1), [
+        'ut' => 2, 'work' => $kind === 'baut' ? 2 : 6, 'opm' => 4,
+    ]);
+    $hasAdditionalPhotos = array_intersect(array_column($photos, 'category'), $additionalAttachments) !== [];
     $title = strtoupper($kind);
     $downloadUrl = $document?->generated_at ? route('closing.pt3.word.download', [$item->getKey(), $kind]) : null;
     $card = 'rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-700 dark:bg-slate-900 sm:p-5';
@@ -18,7 +25,7 @@
 @endphp
 
 <section class="mx-auto max-w-screen-xl space-y-5 text-slate-900 dark:text-slate-100"
-      x-data="pt3ClosingDocument(@js($photos), @js(route('closing.pt3.word.evidence', $item->getKey())), @js(\App\Models\Pt3ClosingDocument::MAX_PHOTOS), @js($downloadUrl && request()->boolean('autodownload')))"
+      x-data="pt3ClosingDocument(@js($photos), @js($categories), @js($defaultSlots), @js(route('closing.pt3.word.evidence', $item->getKey())), @js(\App\Models\Pt3ClosingDocument::MAX_PHOTOS), @js($downloadUrl && request()->boolean('autodownload')))"
       @pageshow.window="submitting = false" @blur.window="cancelPhotoDrag()"
       @keydown.escape.window="cancelPhotoDrag(); if (!$refs.picker.open) closePicker()">
     <header class="{{ $card }}">
@@ -117,88 +124,38 @@
                 </div>
             </section>
 
-            <section class="{{ $card }}">
-                <div class="mb-4 flex flex-wrap items-center justify-between gap-2">
+            <section aria-labelledby="pt3-attachments" class="space-y-4">
+                <div class="flex flex-wrap items-start justify-between gap-2">
                     <div>
-                        <h2 class="text-base font-bold">Foto Lampiran</h2>
-                        <p class="text-sm text-slate-500 dark:text-slate-400">Seret pegangan untuk mengurutkan foto dalam tiap kategori.</p>
+                        <h2 id="pt3-attachments" class="text-base font-bold">Foto Lampiran</h2>
+                        <p class="mt-1 text-sm text-slate-500 dark:text-slate-400">Isi slot sesuai jenis lampiran. Gunakan pegangan pada foto untuk mengatur urutannya.</p>
                     </div>
-                    <button type="button" @click="addSlot()" :disabled="slots.length >= limit" class="{{ $secondary }}">+ Tambah Slot Foto</button>
+                    <span class="text-xs font-semibold text-slate-500 dark:text-slate-400" x-text="photoCount + ' / ' + limit + ' foto'"></span>
                 </div>
-                <p x-show="!slots.length" class="rounded-lg border border-dashed border-slate-300 p-4 text-sm text-slate-500 dark:border-slate-700 dark:text-slate-400">
-                    Belum ada foto. Tambahkan slot untuk memilih eviden atau mengunggah foto.
-                </p>
-                <p id="photo-sort-help" class="sr-only">Gunakan panah atas atau bawah untuk mengubah urutan foto dengan keyboard.</p>
+                <p id="photo-sort-help" class="sr-only">Gunakan tombol panah untuk memindahkan foto dalam grid lampiran.</p>
                 <p aria-live="polite" class="sr-only" x-text="sortAnnouncement"></p>
-                <ol x-ref="photoList" class="space-y-3">
-                    <template x-for="(slot, index) in slots" :key="slot.key">
-                        <li data-photo-slot class="relative rounded-lg border border-slate-200 p-3 dark:border-slate-700"
-                            @dragover="overEvidenceSlot($event)" @drop="dropEvidence(slot, $event)"
-                            :class="{
-                                'opacity-60': draggedKey === slot.key,
-                                'ring-2 ring-blue-500': activeSlot?.key === slot.key,
-                                'border-dashed ring-1 ring-inset ring-blue-300 dark:ring-blue-600': draggedEvidence,
-                            }">
-                            <span aria-hidden="true" x-show="dropIndex === index"
-                                  class="pointer-events-none absolute -top-2 left-0 right-0 h-1 rounded-lg bg-blue-600"></span>
-                            <span aria-hidden="true" x-show="dropIndex === slots.length && index === slots.length - 1"
-                                  class="pointer-events-none absolute -bottom-2 left-0 right-0 h-1 rounded-lg bg-blue-600"></span>
-                            <input type="hidden" :name="'photos[' + index + '][retained]'" :value="slot.retained">
-                            <input type="hidden" :name="'photos[' + index + '][evidence_id]'" :value="slot.evidenceId">
-                            <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
-                                <div class="flex items-center gap-2">
-                                    <button type="button" :data-photo-handle="slot.key" :disabled="slots.length < 2"
-                                            @pointerdown="startPhotoDrag(slot, $event)" @pointermove="trackPhotoDrag($event)"
-                                            @pointerup="finishPhotoDrag($event)" @pointercancel="cancelPhotoDrag($event)"
-                                            @lostpointercapture="cancelPhotoDrag($event)"
-                                            @keydown.up.prevent="moveSlot(index, index - 1)" @keydown.down.prevent="moveSlot(index, index + 1)"
-                                            :aria-label="'Atur urutan foto ' + (index + 1)" aria-describedby="photo-sort-help"
-                                            aria-keyshortcuts="ArrowUp ArrowDown" title="Seret untuk mengurutkan foto"
-                                            class="inline-flex h-10 w-10 touch-none cursor-grab select-none items-center justify-center rounded-lg border border-slate-200 text-slate-600 hover:bg-slate-100 focus-visible:outline focus-visible:outline-2 focus-visible:outline-blue-600 active:cursor-grabbing disabled:cursor-default disabled:opacity-40 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-slate-800">
-                                        <svg aria-hidden="true" class="h-5 w-5" viewBox="0 0 24 24" fill="currentColor">
-                                            <circle cx="9" cy="5" r="1.5"/><circle cx="15" cy="5" r="1.5"/>
-                                            <circle cx="9" cy="12" r="1.5"/><circle cx="15" cy="12" r="1.5"/>
-                                            <circle cx="9" cy="19" r="1.5"/><circle cx="15" cy="19" r="1.5"/>
-                                        </svg>
-                                    </button>
-                                    <span class="text-sm font-bold" x-text="'Foto ' + (index + 1)"></span>
-                                </div>
-                                <button type="button" @click="removeSlot(index)" class="{{ $secondary }}">Hapus</button>
-                            </div>
-                            <div class="grid gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.25fr)]">
-                                <div class="flex min-h-28 items-center justify-center overflow-hidden rounded-lg border border-dashed border-slate-300 bg-slate-50 dark:border-slate-600 dark:bg-slate-800">
-                                    <template x-if="slot.preview">
-                                        <img :src="slot.preview" alt="Pratinjau foto lampiran" loading="lazy" class="h-28 w-full object-contain">
-                                    </template>
-                                    <span x-show="!slot.preview" class="p-2 text-center text-xs text-slate-500 dark:text-slate-400"
-                                          x-text="slot.evidenceId ? 'Eviden #' + slot.evidenceId : (slot.name ? 'Foto tambahan' : 'Slot foto kosong')"></span>
-                                </div>
-                                <div class="space-y-2">
-                                    <label class="block text-xs font-semibold">Kategori
-                                        <select :name="'photos[' + index + '][category]'" x-model="slot.category" class="{{ $field }}">
-                                            @foreach($categories as $value => $category)
-                                                <option value="{{ $value }}">{{ $category }}</option>
-                                            @endforeach
-                                        </select>
-                                    </label>
-                                    <label class="block text-xs font-semibold">Keterangan
-                                        <input :name="'photos[' + index + '][caption]'" x-model="slot.caption" maxlength="240" class="{{ $field }}">
-                                    </label>
-                                </div>
-                            </div>
-                            <div class="mt-3 flex flex-wrap items-center gap-2">
-                                <button type="button" @click="openPicker(slot)" class="{{ $secondary }}">Pilih Eviden</button>
-                                <label class="{{ $secondary }} cursor-pointer focus-within:ring-2 focus-within:ring-blue-500">
-                                    <input type="file" :name="'photos[' + index + '][file]'" :data-upload="slot.key"
-                                           class="sr-only" accept=".jpg,.jpeg,.png,.webp" @change="chooseUpload(slot, $event.target)">
-                                    Unggah Foto
-                                </label>
-                                <span class="min-w-0 break-all text-xs text-slate-500 dark:text-slate-400" x-text="slot.name"></span>
-                            </div>
-                        </li>
-                    </template>
-                </ol>
-                <p class="mt-3 text-xs text-slate-500 dark:text-slate-400">JPG, PNG, atau WEBP. Maksimal {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per foto tambahan.</p>
+
+                @foreach($mainAttachments as $attachment)
+                    @include('closing.pt3-photo-grid', ['columns' => $attachment === 'work' && $kind === 'lact' ? 'grid-cols-2 sm:grid-cols-3' : 'grid-cols-2'])
+                @endforeach
+
+                @include('closing.pt3-photo-grid', ['attachment' => 'opm', 'columns' => 'grid-cols-2 xl:grid-cols-4'])
+
+                <div class="grid gap-3 sm:grid-cols-2">
+                    @foreach($technicalAttachments as $attachment)
+                        @include('closing.pt3-photo-grid', ['columns' => 'grid-cols-1'])
+                    @endforeach
+                </div>
+
+                <details class="rounded-lg border border-slate-200 bg-white dark:border-slate-700 dark:bg-slate-900" @if($hasAdditionalPhotos) open @endif>
+                    <summary class="cursor-pointer px-4 py-3 text-sm font-semibold text-slate-700 dark:text-slate-200">Lampiran lainnya</summary>
+                    <div class="grid gap-3 p-3 pt-0 sm:grid-cols-2">
+                        @foreach($additionalAttachments as $attachment)
+                            @include('closing.pt3-photo-grid', ['columns' => 'grid-cols-1'])
+                        @endforeach
+                    </div>
+                </details>
+                <p class="text-xs text-slate-500 dark:text-slate-400">JPG, PNG, atau WEBP. Maksimal {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per foto tambahan.</p>
             </section>
         </div>
 

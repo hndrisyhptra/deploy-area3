@@ -52,6 +52,14 @@
             'url' => route('closing.waspang.index'), 'active' => request()->routeIs('closing.*'),
         ];
     }
+    $resultFileKind = request()->routeIs('result-files.*') ? request()->route('kind') : null;
+    $menus[] = [
+        'label' => 'Result File', 'icon' => 'result-file',
+        'items' => [
+            ['Berkas BAUT', route('result-files.index', 'baut'), $resultFileKind === 'baut'],
+            ['Berkas LACT', route('result-files.index', 'lact'), $resultFileKind === 'lact'],
+        ],
+    ];
 @endphp
 
 @foreach($menus as $menu)

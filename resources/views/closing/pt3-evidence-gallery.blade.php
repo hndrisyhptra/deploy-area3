@@ -9,8 +9,8 @@
 
     @unless($inDialog)
         <div class="flex items-start justify-between gap-2 text-xs text-slate-600 dark:text-slate-300" aria-live="polite">
-            <p x-text="targetSlotNumber ? 'Pilih eviden untuk Foto ' + targetSlotNumber + '.' : (selectedPhoto ? 'Eviden dipilih. Klik Pilih Eviden pada slot tujuan.' : 'Seret foto ke slot lampiran atau pilih lewat tombol Pilih Eviden.')"></p>
-            <button type="button" x-show="targetSlotNumber || selectedPhoto" @click="closePicker()"
+            <p x-text="targetSlotLabel ? 'Pilih eviden untuk ' + targetSlotLabel + '.' : (selectedPhoto ? 'Eviden dipilih. Klik slot tujuan.' : 'Seret foto dari galeri ke slot lampiran. Klik slot untuk memilih lewat galeri.')"></p>
+            <button type="button" x-show="targetSlotLabel || selectedPhoto" @click="closePicker()"
                     class="shrink-0 font-semibold text-blue-700 hover:underline dark:text-blue-300">Batal pilih</button>
         </div>
     @endunless

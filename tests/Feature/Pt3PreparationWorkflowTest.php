@@ -293,6 +293,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->actingAs($admin)->get($edit)->assertForbidden();
         $this->actingAs($waspang)->get($edit)->assertOk()->assertSee('Generate BAUT PT3')->assertSee('Pilih Eviden')
             ->assertSee('Galeri Eviden Disetujui')->assertSee('BOQ LOP')->assertSee('M-CABLE')
+            ->assertSee('data-attachment="ut"', false)->assertSee('data-attachment="opm"', false)
+            ->assertSee('data-attachment="otdr"', false)->assertSee('data-attachment="mancore"', false)
             ->assertViewHas('boq', fn ($items) => $items->contains(fn ($item) => $item->designator === 'M-CABLE'
                 && (float) $item->quantity_plan === 10.0 && (float) $item->quantity_actual === 12.0));
         $this->get(route('closing.show', ['pt3', $lop->getKey()]))->assertOk()->assertSee('Generate LACT');
@@ -332,6 +334,10 @@ class Pt3PreparationWorkflowTest extends TestCase
         Storage::disk('local')->assertExists($upload['path']);
         $this->get(route('closing.pt3.word.photo', [...$args, $upload['id']]))->assertOk();
         $this->get($download)->assertNotFound();
+        $resultList = route('result-files.index', 'baut');
+        $resultArgs = ['baut', 'pt3', $record->getKey()];
+        $this->get($resultList)->assertOk()->assertSee('Result File')->assertSee('Berkas LACT')->assertDontSee('LOP Contoh Word');
+        $this->get(route('result-files.show', $resultArgs))->assertNotFound();
 
         $this->post($save, [
             'intent' => 'generate', 'revision' => 1, 'fields' => $fields,
@@ -343,11 +349,19 @@ class Pt3PreparationWorkflowTest extends TestCase
         $bautPath = $record->refresh()->generated_path;
         $this->assertWordContents($bautPath, ['BERITA ACARA UJI TERIMA', 'Tiang pertama', 'Hasil OTDR tambahan', 'M-CABLE', 'Rekon']);
         $this->get($download)->assertDownload('BAUT-word-pt3.docx');
+        $this->get($resultList)->assertOk()->assertSee('LOP Contoh Word')->assertSee('Unduh Word');
+        $this->get(route('result-files.show', $resultArgs))->assertOk()->assertSee('LOP Contoh Word')->assertSee('Pratinjau dokumen Word');
+        $this->get(route('result-files.file', $resultArgs))->assertOk()
+            ->assertHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
         $this->postJson($save, ['intent' => 'draft', 'revision' => 1, 'fields' => $fields])
             ->assertUnprocessable()->assertJsonValidationErrors('revision');
         $this->assertSame($bautPath, $record->fresh()->generated_path);
         $this->actingAs($otherBranch)->get($download)->assertNotFound();
+        $this->get($resultList)->assertOk()->assertDontSee('LOP Contoh Word');
+        $this->get(route('result-files.show', $resultArgs))->assertNotFound();
+        $this->get(route('result-files.file', $resultArgs))->assertNotFound();
         $this->actingAs($admin)->get($download)->assertDownload('BAUT-word-pt3.docx');
+        $this->get(route('result-files.file', [...$resultArgs, 'download' => 1]))->assertDownload('BAUT-word-pt3.docx');
         $this->get(route('closing.admin.index', ['tab' => 'history']))->assertOk()->assertSee('Dokumen Word PT3');
 
         $this->actingAs($waspang)->post(route('closing.pt3.word.save', [$lop->getKey(), 'lact']), [
@@ -357,7 +371,55 @@ class Pt3PreparationWorkflowTest extends TestCase
         $lactPath = Pt3ClosingDocument::where('kind', 'lact')->sole()->generated_path;
         $this->assertWordContents($lactPath, ['LAPORAN COMMISSIONING TEST', 'Aktual CT', 'Lampiran CT']);
         $this->get(route('closing.pt3.word.download', [$lop->getKey(), 'lact']))->assertDownload('LACT-word-pt3.docx');
+        $this->get(route('result-files.index', ['kind' => 'lact', 'search' => 'WORD-PT3']))->assertOk()->assertSee('LOP Contoh Word');
         $this->assertDatabaseHas('lop_closings', ['id' => $case, 'lact_at' => null, 'rekon_at' => null]);
+    }
+
+    public function test_result_files_use_branch_scope_and_keep_pt2_and_untsel_separate(): void
+    {
+        DB::unprepared(<<<'SQL'
+            CREATE TABLE baut_generates (id_baut_generate INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
+                status TEXT, generated_file_path TEXT, generated_at TEXT);
+            CREATE TABLE lact_generates (id_lact_generate INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
+                status TEXT, generated_file_path TEXT, generated_at TEXT);
+        SQL);
+        $admin = $this->account('admin_tif');
+        $otherArea = $this->account('admin_tif');
+        $otherArea->update(['area_id' => 4]);
+        $waspang = $this->account('waspang_tif', 'KUPANG');
+        $waspang->update(['area_id' => 3, 'region' => 'BALNUS']);
+        $mitra = $this->account('waspang');
+        $records = [];
+        foreach ([
+            ['Kupang Reguler', 'KUPANG', 'PT 2', 'final'],
+            ['Mataram Reguler', 'MATARAM', 'PT 2', 'final'],
+            ['Kupang Untsel', 'KUPANG', 'PT 2 UNTSEL', 'final'],
+            ['Kupang Draft', 'KUPANG', 'PT 2', 'draft'],
+        ] as [$name, $branch, $program, $status]) {
+            $project = DB::table('pt2_projects')->insertGetId(['program' => $program, 'branch' => $branch]);
+            $lop = DB::table('pt2_lops')->insertGetId(['pt2_project_id' => $project, 'lop_name' => $name, 'id_ihld' => str_replace(' ', '-', $name)]);
+            foreach (['baut', 'lact'] as $kind) {
+                $path = "{$kind}/example-{$lop}.docx";
+                Storage::disk('public')->put($path, 'Contoh dokumen');
+                $records[$kind][$name] = DB::table($kind.'_generates')->insertGetId([
+                    'pt2_lop_id' => $lop, 'status' => $status, 'generated_file_path' => $path, 'generated_at' => now(),
+                ]);
+            }
+        }
+
+        $regular = route('result-files.index', ['kind' => 'baut', 'category' => 'pt2']);
+        $untsel = route('result-files.index', ['kind' => 'lact', 'category' => 'pt2_untsel']);
+        $outside = route('result-files.file', ['baut', 'pt2', $records['baut']['Mataram Reguler']]);
+        $file = route('result-files.file', ['lact', 'pt2_untsel', $records['lact']['Kupang Untsel'], 'download' => 1]);
+        $this->actingAs($waspang)->get($regular)->assertOk()->assertSee('Kupang Reguler')
+            ->assertDontSee('Mataram Reguler')->assertDontSee('Kupang Untsel')->assertDontSee('Kupang Draft');
+        $this->get($untsel)->assertOk()->assertSee('Kupang Untsel')->assertDontSee('Kupang Reguler');
+        $this->get($outside)->assertNotFound();
+        $this->get($file)->assertDownload('LACT-kupang-untsel.docx');
+        $this->get(route('result-files.file', ['lact', 'pt2', $records['lact']['Kupang Untsel']]))->assertNotFound();
+        $this->actingAs($admin)->get($regular)->assertOk()->assertSee('Kupang Reguler')->assertSee('Mataram Reguler');
+        $this->actingAs($otherArea)->get($file)->assertNotFound();
+        $this->actingAs($mitra)->get($regular)->assertForbidden();
     }
 
     private function assertWordContents(string $path, array $contents): void

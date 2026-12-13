@@ -21,6 +21,7 @@ use App\Http\Controllers\Pt2AssignmentController;
 use App\Http\Controllers\Pt3PreparationController;
 use App\Http\Controllers\LopClosingController;
 use App\Http\Controllers\Pt3ClosingDocumentController;
+use App\Http\Controllers\ResultFileController;
 use App\Http\Middleware\CheckPt3EvidenceReview;
 use App\Http\Controllers\SdiController;
 use App\Http\Controllers\ProgramController;
@@ -858,6 +859,14 @@ Route::middleware('auth')->prefix('closing')->name('closing.')->group(function (
             ->whereIn('step', array_keys(\App\Models\LopClosing::STEPS))->name('download');
     });
 });
+
+Route::middleware(['auth', 'role:admin_tif,waspang_tif'])->prefix('result-files')->name('result-files.')
+    ->where(['kind' => 'baut|lact', 'category' => 'pt3|pt2|pt2_untsel', 'document' => '[0-9]+'])
+    ->group(function () {
+        Route::get('/{kind}', [ResultFileController::class, 'index'])->name('index');
+        Route::get('/{kind}/{category}/{document}', [ResultFileController::class, 'show'])->name('show');
+        Route::get('/{kind}/{category}/{document}/file', [ResultFileController::class, 'file'])->name('file');
+    });
 
 /*
 |--------------------------------------------------------------------------

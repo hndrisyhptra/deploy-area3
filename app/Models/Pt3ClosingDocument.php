@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Collection;
 
 class Pt3ClosingDocument extends Model
@@ -57,6 +58,11 @@ class Pt3ClosingDocument extends Model
             'generated_at' => 'datetime',
             'revision' => 'integer',
         ];
+    }
+
+    public function lop(): BelongsTo
+    {
+        return $this->belongsTo(Lop::class, 'lop_id');
     }
 
     public static function actions(int $lopId, bool $canEdit, Collection $documents): array

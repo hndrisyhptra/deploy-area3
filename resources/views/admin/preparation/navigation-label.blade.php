@@ -35,6 +35,9 @@
                 <path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2m14-10 2 2 4-4"/>
                 <circle cx="9" cy="7" r="4"/>
                 @break
+            @case('result-file')
+                <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8Zm0 0v6h6m-8 3v6m-3-3 3 3 3-3"/>
+                @break
         @endswitch
     </svg>
 </span>

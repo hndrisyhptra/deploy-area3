@@ -1,13 +1,22 @@
-export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownload) {
-    let sequence = photos.length;
+export default function pt3ClosingDocument(photos, categories, defaults, evidenceUrl, limit, autodownload) {
+    let sequence = 0;
     let activeRequest;
     let desktop;
     let loadOnResize;
     let drag;
     let dragFrame;
+    const newSlot = (category, photo = {}) => ({
+        key: sequence++, category, caption: '', retained: '', evidenceId: '', preview: '', name: '', uploadUrl: '',
+        ...photo,
+    });
+    const slotsByCategory = Object.fromEntries(Object.keys(categories).map(category => {
+        const slots = photos.filter(photo => photo.category === category).map(photo => newSlot(category, photo));
+        while (slots.length < defaults[category]) slots.push(newSlot(category));
+        return [category, slots];
+    }));
 
     return {
-        slots: photos.map((photo, index) => ({ ...photo, key: index })),
+        slotsByCategory,
         limit,
         activeSlot: null,
         selectedPhoto: null,
@@ -21,7 +30,7 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
         loadError: false,
         submitting: false,
         draggedKey: null,
-        dropIndex: -1,
+        dropKey: null,
         sortAnnouncement: '',
 
         init() {
@@ -43,6 +52,9 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             desktop?.removeEventListener('change', loadOnResize);
             activeRequest?.abort();
             this.cancelPhotoDrag();
+            for (const slot of Object.values(this.slotsByCategory).flat()) {
+                this.releaseUploadPreview(slot);
+            }
         },
 
         get groupedEvidence() {
@@ -55,36 +67,66 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             return [...groups.values()];
         },
 
-        get targetSlotNumber() {
-            return this.activeSlot ? this.slots.findIndex(slot => slot.key === this.activeSlot.key) + 1 : 0;
+        get targetSlotLabel() {
+            if (!this.activeSlot) return '';
+
+            const { category, key } = this.activeSlot;
+            const index = this.slotsByCategory[category].findIndex(slot => slot.key === key);
+            return index < 0 ? '' : `${categories[category]} · ${category === 'opm' ? 'Titik' : 'Foto'} ${index + 1}`;
         },
 
-        addSlot() {
-            if (this.slots.length < this.limit) {
-                this.slots.push({ key: sequence++, category: 'work', caption: '', retained: '', evidenceId: '', preview: '', name: '' });
-            }
+        get photoCount() {
+            return Object.values(this.slotsByCategory).flat().filter(slot => this.hasPhoto(slot)).length;
         },
 
-        removeSlot(index) {
-            if (this.slots[index].key === this.activeSlot?.key) this.activeSlot = null;
-            this.slots.splice(index, 1);
+        hasPhoto(slot) {
+            return Boolean(slot.evidenceId || slot.retained || slot.uploadUrl);
         },
 
-        moveSlot(from, to) {
-            if (from === to || to < 0 || to >= this.slots.length) return;
+        addSlot(category) {
+            const slots = this.slotsByCategory[category];
+            if (slots.length < this.limit && this.photoCount < this.limit) slots.push(newSlot(category));
+        },
 
-            const [slot] = this.slots.splice(from, 1);
-            this.slots.splice(to, 0, slot);
+        clearSlot(slot) {
+            this.clearFileInput(slot);
+            slot.evidenceId = '';
+            slot.retained = '';
+            slot.preview = '';
+            slot.caption = '';
+            slot.name = '';
+            if (slot.key === this.activeSlot?.key) this.closePicker();
+        },
+
+        moveToAdjacentPhoto(slot, direction) {
+            const occupied = this.slotsByCategory[slot.category].filter(photo => this.hasPhoto(photo));
+            const index = occupied.findIndex(photo => photo.key === slot.key);
+            const target = occupied[index + direction];
+            if (index >= 0 && target) this.moveSlot(slot.category, slot.key, target.key);
+        },
+
+        moveSlot(category, fromKey, toKey) {
+            const slots = this.slotsByCategory[category];
+            const from = slots.findIndex(slot => slot.key === fromKey);
+            const to = slots.findIndex(slot => slot.key === toKey);
+            if (from === to || from < 0 || to < 0) return;
+
+            const [slot] = slots.splice(from, 1);
+            slots.splice(to, 0, slot);
             this.sortAnnouncement = `Foto ${from + 1} dipindahkan ke posisi ${to + 1}.`;
-            this.$nextTick(() => this.$refs.photoList.querySelector(`[data-photo-handle="${slot.key}"]`)?.focus({ preventScroll: true }));
+            this.$nextTick(() => this.$root.querySelector(`[data-photo-handle="${slot.key}"]`)?.focus({ preventScroll: true }));
         },
 
         startPhotoDrag(slot, event) {
-            if (drag || !event.isPrimary || event.button !== 0 || this.slots.length < 2) return;
+            if (drag || !event.isPrimary || event.button !== 0) return;
 
             const handle = event.currentTarget;
+            const grid = handle.closest('[data-photo-grid]');
             handle.setPointerCapture(event.pointerId);
-            drag = { key: slot.key, handle, id: event.pointerId, startY: event.clientY, x: event.clientX, y: event.clientY };
+            drag = {
+                key: slot.key, category: slot.category, grid, handle, id: event.pointerId,
+                startX: event.clientX, startY: event.clientY, x: event.clientX, y: event.clientY,
+            };
         },
 
         trackPhotoDrag(event) {
@@ -92,7 +134,7 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
 
             drag.x = event.clientX;
             drag.y = event.clientY;
-            if (this.draggedKey === null && Math.abs(drag.y - drag.startY) < 5) return;
+            if (this.draggedKey === null && Math.hypot(drag.x - drag.startX, drag.y - drag.startY) < 5) return;
 
             this.draggedKey = drag.key;
             if (!dragFrame) dragFrame = requestAnimationFrame(() => this.updatePhotoDrag());
@@ -102,8 +144,9 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             dragFrame = null;
             if (!drag) return;
 
-            this.dropIndex = this.photoInsertionIndex();
-            if (this.dropIndex < 0) return;
+            this.dropKey = this.photoDropTarget();
+            const bounds = drag.grid.getBoundingClientRect();
+            if (drag.x < bounds.left || drag.x > bounds.right) return;
 
             const edge = 64;
             const bottomDistance = window.innerHeight - drag.y;
@@ -116,18 +159,12 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             }
         },
 
-        photoInsertionIndex() {
-            const list = this.$refs.photoList;
-            const { left, right } = list.getBoundingClientRect();
-            if (drag.x < left || drag.x > right) return -1;
+        photoDropTarget() {
+            const tile = document.elementFromPoint(drag.x, drag.y)?.closest('[data-filled-photo]');
+            if (!tile || !drag.grid.contains(tile)) return null;
 
-            const cards = Array.from(list.children).filter(card => card.hasAttribute('data-photo-slot'));
-            const index = cards.findIndex(card => {
-                const { top, height } = card.getBoundingClientRect();
-                return drag.y < top + height / 2;
-            });
-
-            return index === -1 ? cards.length : index;
+            const key = Number(tile.dataset.filledPhoto);
+            return key === drag.key ? null : key;
         },
 
         finishPhotoDrag(event) {
@@ -136,9 +173,8 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             if (this.draggedKey !== null) {
                 drag.x = event.clientX;
                 drag.y = event.clientY;
-                const insertion = this.photoInsertionIndex();
-                const from = this.slots.findIndex(slot => slot.key === drag.key);
-                if (insertion >= 0 && from >= 0) this.moveSlot(from, insertion > from ? insertion - 1 : insertion);
+                const target = this.photoDropTarget();
+                if (target !== null) this.moveSlot(drag.category, drag.key, target);
             }
             this.cancelPhotoDrag();
         },
@@ -151,7 +187,7 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
             if (dragFrame) cancelAnimationFrame(dragFrame);
             dragFrame = null;
             this.draggedKey = null;
-            this.dropIndex = -1;
+            this.dropKey = null;
             if (handle.hasPointerCapture(id)) handle.releasePointerCapture(id);
         },
 
@@ -236,7 +272,8 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
         },
 
         assignEvidence(slot, photo) {
-            this.$root.querySelector('[data-upload="' + slot.key + '"]').value = '';
+            if (!this.canFillSlot(slot)) return;
+            this.clearFileInput(slot);
             slot.retained = '';
             slot.evidenceId = photo.id;
             slot.preview = photo.url;
@@ -248,11 +285,34 @@ export default function pt3ClosingDocument(photos, evidenceUrl, limit, autodownl
         chooseUpload(slot, input) {
             const file = input.files[0];
             if (!file) return;
+            if (!this.canFillSlot(slot)) {
+                input.value = '';
+                return;
+            }
+            this.releaseUploadPreview(slot);
+            slot.uploadUrl = URL.createObjectURL(file);
             slot.evidenceId = '';
             slot.retained = '';
-            slot.preview = '';
+            slot.preview = slot.uploadUrl;
             slot.name = file.name;
             if (this.activeSlot?.key === slot.key) this.closePicker();
+        },
+
+        canFillSlot(slot) {
+            if (this.hasPhoto(slot) || this.photoCount < this.limit) return true;
+
+            this.sortAnnouncement = `Maksimal ${this.limit} foto. Kosongkan salah satu slot untuk memilih foto lain.`;
+            return false;
+        },
+
+        clearFileInput(slot) {
+            this.$root.querySelector(`[data-upload="${slot.key}"]`).value = '';
+            this.releaseUploadPreview(slot);
+        },
+
+        releaseUploadPreview(slot) {
+            if (slot.uploadUrl) URL.revokeObjectURL(slot.uploadUrl);
+            slot.uploadUrl = '';
         },
     };
 }
