@@ -10,7 +10,7 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY vite.config.js tailwind.config.js postcss.config.js ./
 COPY resources ./resources
-RUN npm --ignore-scripts run build
+RUN npm run build
 
 ########################################
 # 2) Install dependency Composer (tanpa dev)
@@ -60,7 +60,6 @@ COPY --from=vendor /usr/bin/composer /usr/local/bin/composer
 RUN COMPOSER_ALLOW_SUPERUSER=1 composer dump-autoload --no-dev --optimize --classmap-authoritative --no-scripts \
     && mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views \
                storage/app/public storage/logs bootstrap/cache \
-    && php scripts/stamp-build.php \
     && ln -sfn ../storage/app/public public/storage \
     && mkdir -p /var/www/.config && chown www-data:www-data /var/www/.config \
     && chown -R www-data:www-data storage bootstrap/cache \

@@ -169,7 +169,7 @@
         <div class="mt-12 text-sm text-gray-400">
             © {{ date('Y') }} {{ config('app.name') }}
             @if ($version)
-                <span class="ml-1 whitespace-nowrap text-gray-500">&middot; Build {{ $version }}</span>
+                <span class="ml-1 whitespace-nowrap text-gray-500">&middot; {{ $version }}</span>
             @endif
         </div>
 

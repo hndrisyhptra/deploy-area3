@@ -1,10 +1,10 @@
 {
     "$schema": "https://www.schemastore.org/package.json",
     "private": true,
+    "version": "1.0.1",
     "type": "module",
     "scripts": {
         "build": "vite build",
-        "postbuild": "php scripts/stamp-build.php",
         "dev": "vite"
     },
     "devDependencies": {

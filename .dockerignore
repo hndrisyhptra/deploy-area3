@@ -14,7 +14,6 @@ storage/framework/sessions/*
 storage/framework/views/*
 storage/app/*
 bootstrap/cache/*.php
-bootstrap/cache/impact-build.version*
 _to_delete
 docs
 **/*.sql

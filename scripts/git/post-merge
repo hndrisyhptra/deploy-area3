@@ -1,6 +1,0 @@
-#!/bin/sh
-set -eu
-
-if [ -f scripts/stamp-build.php ]; then
-    php scripts/stamp-build.php
-fi
