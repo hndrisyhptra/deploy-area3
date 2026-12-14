@@ -2006,6 +2006,94 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertCount(1, array_filter($queries, fn ($query) => str_contains($query['query'], 'from "lops"')));
     }
 
+    public function test_master_ihld_deletion_is_scoped_to_the_selected_lop_and_category(): void
+    {
+        $admin = $this->account('admin_tif');
+        $outsider = $this->account('admin_tif');
+        $outsider->update(['area_id' => 4]);
+        $preparation = $this->importIhld($admin, "DELETE-PT3,LOP Hapus,KUPANG\n");
+        $lop = $preparation->lop;
+        $sibling = DB::table('lops')->insertGetId([
+            'id_ihld' => 'KEEP-PT3', 'project_id' => $lop->project_id, 'status_progress' => 'inisiasi',
+        ], 'id_lop');
+        DB::table('boq_items')->insert([
+            ['lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'quantity_plan' => 2],
+            ['lop_id' => $sibling, 'project_id' => $lop->project_id, 'quantity_plan' => 3],
+        ]);
+        $route = route('admin.data-ihld.destroy', ['pt3', $lop->getKey()]);
+
+        $this->actingAs($this->account('officer'))->delete($route)->assertForbidden();
+        $this->actingAs($outsider)->delete($route)->assertNotFound();
+        $this->actingAs($admin)->get(route('admin.data-ihld'))->assertOk()
+            ->assertSee('title="Hapus LOP"', false)->assertSee('Ya, hapus');
+        $this->actingAs($admin)->delete($route)->assertSessionHas('master_delete_success');
+        $this->assertDatabaseMissing('lops', ['id_lop' => $lop->getKey()]);
+        $this->assertDatabaseMissing('pt3_preparations', ['lop_id' => $lop->getKey()]);
+        $this->assertDatabaseMissing('lop_ihld_metadata', ['lop_id' => $lop->getKey()]);
+        $this->assertDatabaseMissing('boq_items', ['lop_id' => $lop->getKey()]);
+        $this->assertDatabaseHas('boq_items', ['lop_id' => $sibling]);
+        $this->assertDatabaseHas('projects', ['id_project' => $lop->project_id]);
+    }
+
+    public function test_master_ihld_deletion_checks_pt2_program_and_preserves_assigned_lops(): void
+    {
+        $superadmin = $this->account('superadmin');
+        DB::table('pt2_projects')->insert(['id_pt2_project' => 1, 'program' => \App\Models\Pt2Project::PROGRAM_UNTSEL]);
+        DB::table('pt2_lops')->insert(['id_pt2_lop' => 1, 'pt2_project_id' => 1, 'status_progress' => 'inisiasi', 'id_ihld' => 'DELETE-UNTSEL']);
+        DB::table('pt2_boq_items')->insert(['pt2_lop_id' => 1, 'pt2_project_id' => 1, 'quantity_plan' => 8]);
+
+        $route = route('admin.data-ihld.destroy', ['pt2_untsel', 1]);
+        $this->actingAs($superadmin)->delete(route('admin.data-ihld.destroy', ['pt2', 1]))->assertNotFound();
+        DB::table('pt2_assignments')->insert(['id_pt2_assignment' => 1, 'pt2_lop_id' => 1, 'pt2_project_id' => 1]);
+        $this->delete($route)->assertSessionHas('master_delete_error');
+        $this->assertDatabaseHas('pt2_boq_items', ['pt2_lop_id' => 1]);
+
+        DB::table('pt2_assignments')->where('id_pt2_assignment', 1)->delete();
+        $this->delete($route)->assertSessionHas('master_delete_success');
+        $this->assertDatabaseMissing('pt2_lops', ['id_pt2_lop' => 1]);
+        $this->assertDatabaseMissing('pt2_boq_items', ['pt2_lop_id' => 1]);
+        $this->assertDatabaseHas('pt2_projects', ['id_pt2_project' => 1]);
+    }
+
+    public function test_master_boq_deletion_protects_evidence_and_reopens_preparation_when_plan_is_empty(): void
+    {
+        $admin = $this->account('admin_tif');
+        $outsider = $this->account('admin_tif');
+        $outsider->update(['area_id' => 4]);
+        $preparation = $this->importIhld($admin, "DELETE-BOQ,LOP Uji BOQ,KUPANG\n");
+        $lop = $preparation->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $item = DB::table('boq_items')->where('lop_id', $lop->getKey())->first();
+        $started = $preparation->fresh()->go_deploy_started_at;
+        $sibling = DB::table('lops')->insertGetId([
+            'id_ihld' => 'KEEP-BOQ', 'project_id' => $lop->project_id, 'status_progress' => 'inisiasi',
+        ], 'id_lop');
+        $siblingItem = DB::table('boq_items')->insertGetId([
+            'lop_id' => $sibling, 'project_id' => $lop->project_id, 'quantity_plan' => 3,
+        ], 'id_boq');
+        $route = route('admin.data-boq.destroy', $lop->getKey());
+
+        $this->actingAs($outsider)->delete($route)->assertNotFound();
+        $this->actingAs($admin)->delete(route('admin.data-boq.destroy', [$lop->getKey(), $siblingItem]))
+            ->assertNotFound();
+        $this->delete(route('admin.data-ihld.destroy', ['pt3', $lop->getKey()]))->assertSessionHas('master_delete_error');
+        DB::table('boq_items')->where('id_boq', $item->id_boq)->update(['quantity_actual' => 1]);
+        $this->delete($route)->assertSessionHas('master_delete_error');
+        $this->assertDatabaseHas('boq_items', ['id_boq' => $item->id_boq]);
+
+        DB::table('boq_items')->where('id_boq', $item->id_boq)->update(['quantity_actual' => null]);
+        $this->delete($route)->assertSessionHas('master_delete_success');
+        $this->assertDatabaseMissing('boq_items', ['id_boq' => $item->id_boq]);
+        $this->assertDatabaseHas('boq_items', ['id_boq' => $siblingItem]);
+        $this->assertSame('inisiasi', $lop->fresh()->status_progress);
+        $this->assertSame('draft', $preparation->fresh()->review_status);
+        $this->assertEquals($started, $preparation->fresh()->go_deploy_started_at);
+        $this->assertDatabaseHas('lop_stage_histories', ['lop_id' => $lop->getKey(), 'stage_code' => 'go_deploy']);
+
+        $this->uploadBoq($admin, $lop->id_ihld, 12);
+        $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+    }
+
     private function importIhld(User $account, string $rows): Pt3Preparation
     {
         $path = 'imports/'.uniqid().'.csv';

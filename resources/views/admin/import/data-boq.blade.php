@@ -1,6 +1,10 @@
 @extends('layouts.admin')
 
 @section('content')
+@php
+    $canDelete = in_array(auth()->user()->role, \App\Services\MasterDataDeletion::ROLES, true);
+    $reopenLopId = (int) session('reopen_lop', 0);
+@endphp
 <style>
     .master-data-tooltip { position: relative; }
     .master-data-tooltip::after {
@@ -37,6 +41,7 @@
     class="min-h-screen bg-slate-50 dark:bg-slate-950 -m-4 md:-m-6 p-4 md:p-6"
 >
     <div class="max-w-7xl mx-auto space-y-6">
+        @include('admin.import.partials.delete-feedback')
 
         {{-- HEADER --}}
         <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
@@ -314,6 +319,19 @@
                                             <circle cx="12" cy="12" r="3"/>
                                         </svg>
                                     </button>
+                                    @if($canDelete)
+                                        <button type="button"
+                                                @click="$dispatch('master-data-delete', @js([
+                                                    'url' => route('admin.data-boq.destroy', ['lop' => $lop->id_lop]),
+                                                    'title' => 'Hapus BOQ Plan?',
+                                                    'label' => $modalPayload['idIhld'] . ' · ' . $lop->lop_name,
+                                                    'description' => 'Seluruh item BOQ Plan pada LOP ini akan dihapus. Data IHLD tetap tersimpan.',
+                                                ]))"
+                                                class="master-data-tooltip inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                                                data-tooltip="Hapus BOQ Plan" title="Hapus BOQ Plan" aria-label="Hapus BOQ Plan {{ $lop->lop_name }}">
+                                            @include('admin.import.partials.trash-icon')
+                                        </button>
+                                    @endif
                                 </td>
                             </tr>
                         @empty
@@ -340,12 +358,15 @@
     <div x-show="show"
          x-cloak
          x-transition.opacity
-         @keydown.escape.window="close()"
+         @keydown.escape.window="if (!document.querySelector('[data-master-delete-dialog][open]')) close()"
          class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
 
-        <div @click.outside="close()"
+        <div @click.outside="if (!$event.target.closest('[data-master-delete-dialog]')) close()"
              class="bg-white dark:bg-slate-900 w-full max-w-6xl max-h-[90vh] overflow-hidden rounded-lg border border-slate-200 dark:border-slate-800 shadow-2xl">
 
+            @if($reopenLopId)
+                <div class="px-6 pt-4">@include('admin.import.partials.delete-feedback')</div>
+            @endif
             <div class="border-b border-slate-200 bg-white px-6 py-5 text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-white">
                 <div class="flex items-start justify-between gap-4">
                     <div class="min-w-0">
@@ -458,21 +479,21 @@
                                         <td class="px-4 py-3 text-right text-slate-700 dark:text-slate-300 whitespace-nowrap" x-text="formatRupiah(item.unit_price)"></td>
                                         <td class="px-4 py-3 text-right font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="formatRupiah(item.total_price)"></td>
                                         <td class="px-4 py-3 text-center whitespace-nowrap">
-                                            <form method="POST" :action="boqDeleteUrl(item.id_boq)">
-                                                @csrf
-                                                @method('DELETE')
-                                                <input type="hidden" name="reopen_lop" :value="selected.lopId">
-                                                <button type="submit"
-                                                        @click="if (!confirm('Yakin hapus item designator \'' + item.designator + '\' dari LOP ini?')) $event.preventDefault()"
-                                                        class="master-data-tooltip inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition hover:bg-red-100 focus:outline-none focus:ring-2 focus:ring-red-500 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+                                            @if($canDelete)
+                                                <button type="button"
+                                                        @click="$dispatch('master-data-delete', {
+                                                            url: boqDeleteUrl(selected.lopId, item.id_boq),
+                                                            title: 'Hapus item BOQ Plan?',
+                                                            label: item.designator + ' · ' + selected.lopName,
+                                                            description: 'Item designator yang dipilih akan dihapus dari BOQ Plan.',
+                                                        })"
+                                                        class="master-data-tooltip inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                                                         data-tooltip="Hapus designator"
                                                         title="Hapus designator"
                                                         :aria-label="'Hapus designator ' + item.designator">
-                                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                                                        <path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v5"/><path d="M14 11v5"/>
-                                                    </svg>
+                                                    @include('admin.import.partials.trash-icon')
                                                 </button>
-                                            </form>
+                                            @endif
                                         </td>
                                     </tr>
                                 </template>
@@ -569,9 +590,12 @@
     </div>
 </div>
 
+@if($canDelete)
+    @include('admin.import.partials.delete-confirmation')
+@endif
+
 @php
-    $boqDeleteUrlTemplate = route('projects.boq.destroy', ['id' => '__ID__']);
-    $reopenLopId = (int) session('reopen_lop', 0);
+    $boqDeleteUrlTemplate = route('admin.data-boq.destroy', ['lop' => '__LOP__', 'item' => '__ID__']);
 @endphp
 
 <script>
@@ -664,8 +688,8 @@
                 document.body.classList.remove('overflow-hidden');
             },
 
-            boqDeleteUrl(idBoq) {
-                return BOQ_DELETE_URL_TEMPLATE.replace('__ID__', idBoq);
+            boqDeleteUrl(lopId, idBoq) {
+                return BOQ_DELETE_URL_TEMPLATE.replace('__LOP__', lopId).replace('__ID__', idBoq);
             },
 
             formatRupiah(value) {

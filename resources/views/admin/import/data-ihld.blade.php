@@ -2,6 +2,7 @@
 
 @section('content')
 @php
+    $canDelete = in_array(auth()->user()->role, \App\Services\MasterDataDeletion::ROLES, true);
     $card = 'rounded-lg border border-slate-200 bg-white shadow-sm dark:border-slate-800 dark:bg-slate-900';
     $field = 'w-full rounded-lg border-slate-300 bg-white px-3 text-sm text-slate-900 dark:border-slate-700 dark:bg-slate-950 dark:text-white';
     $button = 'inline-flex items-center justify-center gap-2 rounded-lg bg-blue-700 px-5 py-2.5 text-sm font-bold text-white hover:bg-blue-800';
@@ -17,6 +18,7 @@
 
 <div class="min-h-screen bg-slate-50 p-4 text-slate-900 dark:bg-slate-950 dark:text-slate-100 md:p-6 -m-4 md:-m-6">
     <div class="mx-auto max-w-7xl space-y-6">
+        @include('admin.import.partials.delete-feedback')
         <section class="{{ $card }} p-6">
             <div class="flex flex-wrap items-center justify-between gap-5">
                 <h1 class="text-2xl font-black md:text-3xl">Data ID IHLD</h1>
@@ -161,14 +163,27 @@
                                 <td class="px-4 py-3">{{ $lop->status_order ?: '—' }}</td>
                                 <td class="px-4 py-3">{{ \App\Services\IhldData::statusLabel($lop->status_progress, $statusOptions) }}</td>
                                 <td class="whitespace-nowrap px-4 py-3">{{ $lop->has_boq ? 'Siap' : 'Belum siap' }}</td>
-                                <td class="px-4 py-3 text-center">
+                                <td class="whitespace-nowrap px-4 py-3 text-center">
                                     <a href="{{ route('admin.data-ihld.show', ['category' => $category, 'lop' => $lop->lop_id] + $filters) }}"
-                                       class="inline-flex rounded-lg border border-slate-200 p-2 text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-300 dark:hover:bg-slate-800"
+                                       class="inline-flex rounded-lg border border-slate-200 p-2 align-middle text-blue-700 hover:bg-blue-50 dark:border-slate-700 dark:text-blue-300 dark:hover:bg-slate-800"
                                        title="Lihat detail" aria-label="Lihat detail ID IHLD {{ $lop->id_ihld }}">
                                         <svg class="h-4 w-4" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                                             <path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/>
                                         </svg>
                                     </a>
+                                    @if($canDelete)
+                                        <button type="button"
+                                                @click="$dispatch('master-data-delete', @js([
+                                                    'url' => route('admin.data-ihld.destroy', ['category' => $category, 'lop' => $lop->lop_id]),
+                                                    'title' => 'Hapus LOP dari Data IHLD?',
+                                                    'label' => $lop->id_ihld . ' · ' . $lop->lop_name,
+                                                    'description' => 'ID IHLD dan BOQ Plan milik LOP ini akan dihapus.',
+                                                ]))"
+                                                class="inline-flex rounded-lg border border-red-200 p-2 align-middle text-red-700 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
+                                                title="Hapus LOP" aria-label="Hapus LOP {{ $lop->id_ihld }}">
+                                            @include('admin.import.partials.trash-icon')
+                                        </button>
+                                    @endif
                                 </td>
                             </tr>
                         @empty
@@ -183,4 +198,7 @@
         </section>
     </div>
 </div>
+@if($canDelete)
+    @include('admin.import.partials.delete-confirmation')
+@endif
 @endsection

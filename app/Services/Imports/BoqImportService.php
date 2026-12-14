@@ -292,12 +292,10 @@ class BoqImportService
                 &$readyLopIds,
                 &$chunkErrors
             ) {
-                if ($matchedLopIds->isNotEmpty()) {
-                    $lopModel = $isPt2 ? new Pt2Lop : new Lop;
-                    $key = $lopModel->getKeyName();
-                    DB::table($lopModel->getTable())->whereIntegerInRaw($key, $matchedLopIds)
-                        ->orderBy($key)->lockForUpdate()->pluck($key);
-                }
+                $lopModel = $isPt2 ? new Pt2Lop : new Lop;
+                $key = $lopModel->getKeyName();
+                $lockedLops = $matchedLopIds->isEmpty() ? collect() : DB::table($lopModel->getTable())
+                    ->whereIntegerInRaw($key, $matchedLopIds)->orderBy($key)->lockForUpdate()->pluck($key)->flip();
                 $pendingItems = [];
                 for ($row = $startRow; $row <= $endRow; $row++) {
                     $baseDesignator = strtoupper(trim((string) $sheet->getCell('A' . $row)->getValue()));
@@ -327,6 +325,10 @@ class BoqImportService
                         }
 
                         $lop = $mapping['lop'];
+                        if (! $lockedLops->has($lop->getKey())) {
+                            $skippedCount++;
+                            continue;
+                        }
 
                         if ($baseDesignator === '') {
                             $invalidCount++;

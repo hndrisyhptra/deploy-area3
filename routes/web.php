@@ -11,6 +11,7 @@ use App\Http\Controllers\UserManagementController;
 use App\Http\Controllers\RoleManagementController;
 use App\Http\Controllers\ImportController;
 use App\Http\Controllers\IhldDataController;
+use App\Http\Controllers\MasterDataDeletionController;
 use App\Http\Controllers\PackageController;
 use App\Http\Controllers\DesignatorPriceController;
 use App\Http\Controllers\AssignWaspangController;
@@ -33,6 +34,7 @@ use App\Http\Controllers\PermitCategoryController;
 use App\Http\Controllers\LopSCurveController;
 use App\Http\Controllers\ApprovalCenterController;
 use App\Http\Controllers\MonitoringAssignController;
+use App\Services\MasterDataDeletion;
 
 /*
 |--------------------------------------------------------------------------
@@ -789,6 +791,13 @@ Route::prefix('admin/import')
 
     Route::get('/admin/data-boq/export', [ImportController::class, 'exportBoq'])
         ->name('admin.data-boq.export');
+});
+
+Route::middleware(['auth', 'role:'.implode(',', MasterDataDeletion::ROLES)])->group(function () {
+    Route::delete('/admin/data-ihld/{category}/{lop}', [MasterDataDeletionController::class, 'destroyIhld'])
+        ->whereIn('category', ['pt3', 'pt2', 'pt2_untsel'])->whereNumber('lop')->name('admin.data-ihld.destroy');
+    Route::delete('/admin/import/admin/data-boq/{lop}/{item?}', [MasterDataDeletionController::class, 'destroyBoq'])
+        ->whereNumber(['lop', 'item'])->name('admin.data-boq.destroy');
 });
 
 Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->group(function () {
