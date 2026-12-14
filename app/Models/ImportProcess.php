@@ -50,6 +50,14 @@ class ImportProcess extends Model
 
     public const TYPE_BOQ = 'boq';
 
+    public const PROJECT_CATEGORIES = [
+        'internal' => 'PT3',
+        'pt2' => 'PT2',
+        'pt2_untsel' => 'PT2 UNTSEL',
+    ];
+
+    public const PT2_CATEGORIES = ['pt2', 'pt2_untsel'];
+
 
     /*
     |--------------------------------------------------------------------------

@@ -7,7 +7,18 @@
     $button = 'inline-flex items-center justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700';
 @endphp
 <div class="mx-auto max-w-screen-2xl space-y-5 text-slate-900 dark:text-slate-100">
-    <h1 class="text-2xl font-black">Project PT 3</h1>
+    <div class="flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-2xl font-black">Project PT 3</h1>
+        <div class="flex flex-wrap gap-2">
+            <a href="{{ route('admin.import.pid', ['project_type' => 'internal']) }}" class="{{ $button }}">
+                Bulk Import Project
+            </a>
+            <a href="{{ route('admin.import.boq') }}"
+               class="inline-flex items-center justify-center rounded-lg border border-slate-300 bg-white px-4 py-2.5 text-sm font-semibold hover:bg-slate-50 dark:border-slate-700 dark:bg-slate-900 dark:hover:bg-slate-800">
+                Bulk Import BOQ
+            </a>
+        </div>
+    </div>
 
     @if(session('success') || session('error') || $errors->any())
         <p role="status" class="rounded-lg border border-slate-200 bg-white p-4 text-sm dark:border-slate-700 dark:bg-slate-900">

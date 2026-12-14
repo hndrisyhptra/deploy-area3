@@ -114,7 +114,7 @@
                     </h1>
 
                     <p class="text-sm text-slate-500 mt-2 max-w-3xl">
-                        Import BOQ untuk PT3 dan PT2 menggunakan pemetaan LOP dan validasi package.
+                        Pilih package dan ganti judul kolom pada template dengan ID IHLD atau nama LOP.
                     </p>
                 </div>
 
@@ -160,7 +160,7 @@
                     </p>
 
                     <p class="text-xs text-black-600 mt-1">
-                        Mapping PID tidak digunakan untuk PT 2.
+                        Gunakan ID IHLD atau nama LOP sesuai kategori project.
                     </p>
                 </div>
 
@@ -212,7 +212,7 @@
                                 </p>
 
                                 <p class="text-[9px] text-amber-600 mt-0.5">
-                                    {{ strtoupper($lastHistory->project_type ?? '-') }}
+                                    {{ $categories[$lastHistory->project_type ?? ''] ?? '-' }}
                                     •
                                     {{ $lastHistory->created_at?->timezone('Asia/Jakarta')->format('d M Y H:i') ?? '-' }} WIB
                                 </p>
@@ -654,46 +654,21 @@
 
 
                         {{-- PROJECT TYPE --}}
-                        <div>
-
-                            <label class="block text-xs font-black text-slate-500 uppercase mb-2">
+                        <fieldset>
+                            <legend class="block text-xs font-black text-slate-500 uppercase mb-2">
                                 Kategori Project
                                 <span class="text-red-500">*</span>
-                            </label>
-
-                            <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
-
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-slate-200 bg-slate-50 dark:bg-slate-950 cursor-pointer">
-                                    <input
-                                        type="radio"
-                                        name="project_type"
-                                        value="internal"
-                                        @checked(auth()->user()->role === 'admin_tif' || old('project_type', 'internal') !== 'pt2')
-                                        onchange="toggleBoqCategory()"
-                                    >
-                                    <span class="text-sm font-bold">
-                                        Program PT 3
-                                    </span>
-                                </label>
-
-                                @if(auth()->user()->role !== 'admin_tif')
-                                <label class="flex items-center gap-2 p-3 rounded-lg border border-black-200 bg-slate-50 cursor-pointer">
-                                    <input
-                                        type="radio"
-                                        name="project_type"
-                                        value="pt2"
-                                        @checked(old('project_type') === 'pt2')
-                                        onchange="toggleBoqCategory()"
-                                    >
-                                    <span class="text-sm font-bold text-black-700">
-                                        Program PT 2
-                                    </span>
-                                </label>
-                                @endif
-
+                            </legend>
+                            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                                @foreach($categories as $category => $label)
+                                    <label class="flex cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3 dark:border-slate-700 dark:bg-slate-950">
+                                        <input type="radio" name="project_type" value="{{ $category }}" required
+                                               @checked($selectedCategory === $category) onchange="toggleBoqCategory()">
+                                        <span class="text-sm font-bold text-slate-700 dark:text-slate-200">{{ $label }}</span>
+                                    </label>
+                                @endforeach
                             </div>
-
-                        </div>
+                        </fieldset>
 
 
                         <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -765,12 +740,11 @@
                             class="hidden rounded-lg bg-emerald-50 border border-emerald-200 p-4"
                         >
                             <p class="text-xs font-black text-emerald-700 uppercase">
-                                Aturan PT 2
+                                Aturan PT2 dan PT2 UNTSEL
                             </p>
 
                             <div class="text-xs text-emerald-700 mt-2 space-y-1 leading-relaxed">
-                                <p>• BOQ ditempel pada level PT2 LOP.</p>
-                                <p>• Satu PID dapat memiliki banyak LOP, sehingga mapping PID tidak digunakan.</p>
+                                <p>• BOQ disimpan per LOP sesuai kategori yang dipilih.</p>
                                 <p>• Existing BOQ tidak ditimpa saat re-import.</p>
                             </div>
                         </div>
@@ -920,7 +894,7 @@
 
 
                             <a
-                                href="{{ route('admin.import.boq', ['import_uuid' => $log->uuid]) }}"
+                                href="{{ route('admin.import.boq', ['import_uuid' => $log->uuid, 'project_type' => $log->project_type]) }}"
                                 class="block rounded-lg bg-slate-50 dark:bg-slate-950 border border-slate-100 dark:border-slate-800 p-3 hover:border-blue-200 transition"
                             >
 
@@ -943,7 +917,7 @@
                                                     {{ $historyUploaderName }}
                                                 </span>
                                                 •
-                                                {{ strtoupper($log->project_type ?? '-') }}
+                                                {{ $categories[$log->project_type ?? ''] ?? '-' }}
                                                 •
                                                 {{ $log->created_at?->timezone('Asia/Jakarta')->format('d M H:i') ?? '-' }} WIB
                                             </p>
@@ -1098,7 +1072,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     window.toggleBoqCategory = function () {
         const selected = document.querySelector('input[name="project_type"]:checked');
-        document.getElementById('pt2Info')?.classList.toggle('hidden', selected?.value !== 'pt2');
+        document.getElementById('pt2Info')?.classList.toggle('hidden', !['pt2', 'pt2_untsel'].includes(selected?.value));
     };
 
 

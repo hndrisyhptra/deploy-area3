@@ -30,7 +30,7 @@ class Pt3PreparationWorkflowTest extends TestCase
                 role TEXT, role_id INTEGER, status TEXT, last_activity_at TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE roles (id_roles INTEGER PRIMARY KEY, code TEXT UNIQUE, name TEXT,
                 description TEXT, created_at TEXT, updated_at TEXT);
-            CREATE TABLE customers (id_customer INTEGER PRIMARY KEY, customer_name TEXT, is_active BOOL DEFAULT 1);
+            CREATE TABLE customers (id_customer INTEGER PRIMARY KEY, customer_code TEXT, customer_name TEXT, is_active BOOL DEFAULT 1);
             CREATE TABLE projects (id_project INTEGER PRIMARY KEY, customer_id INTEGER, project_name TEXT,
                 pid TEXT, pid_sap TEXT, program TEXT, branch TEXT, sto TEXT, mitra_name TEXT, execution_type TEXT,
                 kml_file TEXT, kml_lat REAL, kml_lng REAL, created_at TEXT, updated_at TEXT);
@@ -42,7 +42,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE pt2_lops (id_pt2_lop INTEGER PRIMARY KEY, pt2_project_id INTEGER,
                 id_ihld TEXT COLLATE NOCASE, lop_name TEXT, pid_sap TEXT, branch TEXT, sto TEXT, tematik TEXT,
                 batch TEXT, mitra_name TEXT, no_sp TEXT, tgl_sp TEXT, tgl_toc TEXT, status_progress TEXT,
-                sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, golive_at TEXT,
+                package_id INTEGER, sdi_approval_status TEXT, is_golive BOOL DEFAULT 0, golive_at TEXT,
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
                 designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER, designator_id INTEGER, quantity_actual REAL);
@@ -50,7 +50,9 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price REAL);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
-            CREATE TABLE pt2_boq_items (id_pt2_boq INTEGER PRIMARY KEY, pt2_lop_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER);
+            CREATE TABLE pt2_boq_items (id_pt2_boq INTEGER PRIMARY KEY, pt2_project_id INTEGER, pt2_lop_id INTEGER,
+                designator_id INTEGER, designator TEXT, item_name TEXT, unit TEXT, quantity_plan REAL, quantity_actual REAL,
+                unit_price REAL, total_price REAL, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_evidences (id_pt2_evidence INTEGER PRIMARY KEY, pt2_lop_id INTEGER, pt2_project_id INTEGER,
                 stage TEXT, evidence_type TEXT, file_path TEXT, status TEXT, uploaded_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE surveys_pt2 (pt2_lop_id INTEGER);
@@ -98,7 +100,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             ['code' => 'waspang', 'name' => 'Mitra'],
             ['code' => 'superadmin', 'name' => 'Superadmin'],
         ]);
-        DB::table('customers')->insert(['id_customer' => 1]);
+        DB::table('customers')->insert(['id_customer' => 1, 'customer_code' => 'TIF']);
         DB::table('packages')->insert(['id_package' => 1, 'package_name' => 'Package PT3', 'package_code' => 'PKG-1', 'customer_id' => 1]);
         DB::table('designators')->insert(['id_designator' => 1, 'customer_id' => 1, 'designator' => 'M-CABLE']);
         Storage::fake('local');
@@ -1676,21 +1678,154 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertDontSee('Matriks Progress Project PT 2')->assertDontSee('Matriks Progress Project PT 2 UNTSEL');
     }
 
-    public function test_admin_tif_can_use_shared_import_page_only_for_pt3(): void
+    public function test_admin_tif_can_upload_ihld_in_all_three_project_categories(): void
     {
         $admin = $this->account('admin_tif');
-        $upload = UploadedFile::fake()->createWithContent('ihld.csv', "id_ihld,nama_lop,branch\nIHLD-1,LOP,KUPANG\n");
+        foreach (['admin_tif', 'superadmin'] as $role) {
+            $this->actingAs($role === 'admin_tif' ? $admin : $this->account($role));
+            foreach (['admin.import.pid', 'admin.import.boq'] as $routeName) {
+                $this->get(route($routeName))->assertOk()
+                    ->assertSee('name="project_type" value="internal"', false)
+                    ->assertSee('name="project_type" value="pt2"', false)
+                    ->assertSee('name="project_type" value="pt2_untsel"', false);
+            }
+        }
 
-        $this->actingAs($admin)->get(route('admin.import.pid'))->assertOk()
-            ->assertSee('name="project_type" value="internal"', false)
-            ->assertDontSee('name="project_type" value="pt2"', false);
-        $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => 'internal'])->assertRedirect();
-        $import = ImportProcess::firstOrFail();
-        $this->assertSame('internal', $import->project_type);
-        $this->assertSame('ihld', data_get($import->summary, 'options.identity'));
-        Queue::assertPushed(\App\Jobs\ProcessPidImportJob::class, fn ($job) => $job->importId === $import->getKey());
-        $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => 'pt2'])->assertSessionHasErrors('project_type');
-        $this->assertDatabaseCount('import_processes', 1);
+        $this->actingAs($admin);
+        foreach (['internal', 'pt2', 'pt2_untsel'] as $category) {
+            $ihld = 'IHLD-'.strtoupper($category);
+            $upload = UploadedFile::fake()->createWithContent('ihld.csv', "id_ihld,nama_lop,branch\n{$ihld},LOP,KUPANG\n");
+            $this->post(route('admin.import.pid.upload'), ['file' => $upload, 'project_type' => $category])
+                ->assertRedirect()->assertSessionHasNoErrors();
+            $import = ImportProcess::where('project_type', $category)->sole();
+            $this->assertSame('ihld', data_get($import->summary, 'options.identity'));
+            Queue::assertPushed(\App\Jobs\ProcessPidImportJob::class, fn ($job) => $job->importId === $import->getKey());
+            app(PidImportService::class)->process($import);
+            $this->assertSame(ImportProcess::STATUS_COMPLETED, $import->fresh()->status);
+            if ($category === 'internal') {
+                $this->assertDatabaseHas('lops', ['id_ihld' => $ihld]);
+            } else {
+                $lop = Pt2Lop::where('id_ihld', $ihld)->sole();
+                $this->assertSame($category === 'pt2' ? 'PT 2' : 'PT 2 UNTSEL', $lop->project->program);
+            }
+        }
+
+        $untselImport = ImportProcess::where('project_type', 'pt2_untsel')->sole();
+        $this->actingAs($this->account('admin_tif'))->getJson(route('admin.import.pid.status', $untselImport->uuid))
+            ->assertNotFound();
+    }
+
+    public function test_admin_tif_can_import_pt3_project_then_boq_from_the_project_page(): void
+    {
+        $admin = $this->account('admin_tif');
+        $projectImportUrl = route('admin.import.pid', ['project_type' => 'internal']);
+        $this->actingAs($admin)->get(route('program.pt3'))->assertOk()
+            ->assertSee('href="'.$projectImportUrl.'"', false)
+            ->assertSee('href="'.route('admin.import.boq').'"', false)
+            ->assertSeeText('Bulk Import Project')
+            ->assertSeeText('Bulk Import BOQ');
+        $this->get($projectImportUrl)->assertOk()
+            ->assertSeeInOrder(['Bulk Import Project</h1>', 'Unduh Template PT3', 'Kategori Project'], false)
+            ->assertSee('name="project_type" value="internal"', false);
+        $this->get(route('admin.import.boq'))->assertOk()
+            ->assertSeeInOrder(['Bulk Import BOQ', 'Download Template', 'Kategori Project'])
+            ->assertSee('name="project_type" value="internal"', false);
+        $template = $this->get(route('admin.import.boq.template'))->assertDownload('template_import_boq.xlsx');
+        Storage::disk('local')->put('boq-template.xlsx', $template->streamedContent());
+        $downloaded = IOFactory::load(Storage::disk('local')->path('boq-template.xlsx'));
+        $this->assertSame('ID_IHLD_001', $downloaded->getActiveSheet()->getCell('B1')->getValue());
+        $downloaded->disconnectWorksheets();
+
+        $ihld = UploadedFile::fake()->createWithContent('ihld.csv', "id_ihld,nama_lop,branch\nADMIN-TIF-PT3,LOP Admin TIF,KUPANG\n");
+        $this->post(route('admin.import.pid.upload'), ['file' => $ihld, 'project_type' => 'internal'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+        $projectImport = ImportProcess::where('import_type', ImportProcess::TYPE_PID)->sole();
+        app(PidImportService::class)->process($projectImport);
+        $lop = Lop::where('id_ihld', 'ADMIN-TIF-PT3')->sole();
+
+        $externalProject = DB::table('projects')->insertGetId([
+            'customer_id' => 1, 'project_name' => 'Konstruksi lain', 'program' => 'KONSTRUKSI EKSTERNAL', 'branch' => 'KUPANG',
+        ]);
+        $external = Lop::create([
+            'project_id' => $externalProject, 'id_ihld' => 'EXTERNAL-BOQ',
+            'lop_name' => 'Konstruksi lain', 'branch' => 'KUPANG', 'status_progress' => 'inisiasi',
+        ]);
+
+        $file = $this->boqUploadFile([
+            ['DESIGNATOR', $lop->id_ihld, $external->id_ihld],
+            ['M-CABLE', 10, 20],
+        ]);
+        $fields = ['file' => $file, 'mapping_by' => 'id_ihld', 'package_id' => 1];
+
+        $this->post(route('admin.import.boq.upload'), $fields + ['project_type' => 'external'])
+            ->assertSessionHasErrors('project_type');
+        $this->post(route('admin.import.boq.upload'), $fields + ['project_type' => 'internal'])
+            ->assertRedirect()->assertSessionHasNoErrors();
+
+        $boqImport = ImportProcess::where('import_type', ImportProcess::TYPE_BOQ)->sole();
+        Queue::assertPushed(\App\Jobs\ProcessBoqImportJob::class, fn ($job) => $job->importId === $boqImport->getKey());
+        app(\App\Services\Imports\BoqImportService::class)->process($boqImport);
+        $this->getJson(route('admin.import.boq.status', $boqImport->uuid))
+            ->assertOk()->assertJsonPath('data.status', 'completed')->assertJsonPath('data.created_count', 1);
+        $this->assertDatabaseHas('boq_items', ['lop_id' => $lop->getKey(), 'quantity_plan' => 10]);
+        $this->assertDatabaseMissing('boq_items', ['lop_id' => $external->getKey()]);
+        $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+    }
+
+    public function test_admin_tif_boq_matches_pt2_and_untsel_by_category_and_area(): void
+    {
+        $admin = $this->account('admin_tif');
+        $superadmin = $this->account('superadmin');
+        DB::table('ihld_locations')->insert(['area_id' => 4, 'region' => 'JABAR', 'branch' => 'BANDUNG']);
+        $kupang = ['Open', 'PT2-AERIAL', 'LOP BOQ Sama', 'KUPANG', 'TIF', 'JPP', '1',
+            'REGIONAL III', 'WITEL', 'WITEL LAMA', 'KPN', 1000, 8, 'AREA 3', 'BALNUS', 'KUPANG'];
+        $bandung = array_replace($kupang, [10 => 'BDG', 13 => 'AREA 4', 14 => 'JABAR', 15 => 'BANDUNG']);
+
+        foreach (ImportProcess::PT2_CATEGORIES as $category) {
+            $this->importWorkbook($superadmin, $category, [
+                array_replace($kupang, [3 => "KUPANG-{$category}"]),
+                array_replace($bandung, [3 => "BANDUNG-{$category}"]),
+            ]);
+        }
+
+        foreach (['pt2' => 2.5, 'pt2_untsel' => 7.5] as $category => $volume) {
+            $lop = Pt2Lop::where('id_ihld', "KUPANG-{$category}")->sole();
+            $outsideLopId = Pt2Lop::where('id_ihld', "BANDUNG-{$category}")->sole()->getKey();
+            $this->actingAs($admin)->post(route('admin.import.boq.upload'), [
+                'file' => $this->boqUploadFile([
+                    ['DESIGNATOR', 'LOP BOQ Sama', 'LOP Tidak Ada'],
+                    ['M-CABLE', $volume, 1],
+                ]),
+                'mapping_by' => 'lop_name',
+                'package_id' => 1,
+                'project_type' => $category,
+            ])->assertRedirect()->assertSessionHasNoErrors();
+
+            $boqImport = ImportProcess::where('import_type', ImportProcess::TYPE_BOQ)->where('project_type', $category)->sole();
+            app(\App\Services\Imports\BoqImportService::class)->process($boqImport);
+            $this->getJson(route('admin.import.boq.status', $boqImport->uuid))->assertOk()
+                ->assertJsonPath('data.project_type', $category)
+                ->assertJsonPath('data.created_count', 1);
+            $this->assertDatabaseHas('pt2_boq_items', ['pt2_lop_id' => $lop->getKey(), 'quantity_plan' => $volume]);
+            $this->assertDatabaseMissing('pt2_boq_items', ['pt2_lop_id' => $outsideLopId]);
+            $this->get(route('admin.import.boq.errors.download', $boqImport->uuid))->assertOk();
+        }
+
+        $this->assertDatabaseCount('pt2_boq_items', 2);
+        $this->actingAs($this->account('admin_tif'))->getJson(route('admin.import.boq.status', $boqImport->uuid))
+            ->assertNotFound();
+        $this->get(route('admin.import.boq.errors.download', $boqImport->uuid))->assertNotFound();
+    }
+
+    private function boqUploadFile(array $rows): UploadedFile
+    {
+        $path = Storage::disk('local')->path('boq-upload-'.uniqid().'.xlsx');
+        $workbook = new Spreadsheet;
+        $workbook->getActiveSheet()->fromArray($rows);
+        (new Xlsx($workbook))->save($path);
+        $workbook->disconnectWorksheets();
+
+        return UploadedFile::fake()->createWithContent('boq-upload.xlsx', file_get_contents($path));
     }
 
     public function test_admin_tif_can_see_all_branches_in_its_area_and_cannot_access_another_area(): void
@@ -1832,6 +1967,7 @@ class Pt3PreparationWorkflowTest extends TestCase
     public function test_boq_form_hides_exbis_and_upload_rejects_it(): void
     {
         $this->actingAs($this->account('superadmin'))->get(route('admin.import.boq'))->assertOk()
+            ->assertSeeInOrder(['Bulk Import BOQ', 'Download Template', 'Kategori Project'])
             ->assertSee('PKG-1 - Package PT3')
             ->assertDontSee('value="external"', false)
             ->assertDontSee('Background Queue');

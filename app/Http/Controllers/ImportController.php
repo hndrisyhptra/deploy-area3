@@ -43,14 +43,10 @@ class ImportController extends Controller
     private function importCategories(Request $request): array
     {
         $role = $request->user()->role;
-        $categories = [];
-        if (in_array($role, ['admin_tif', 'superadmin'], true)
-            && app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
-            $categories['internal'] = 'PT3';
-        }
-        if ($role !== 'admin_tif') {
-            $categories['pt2'] = 'PT2';
-            $categories['pt2_untsel'] = 'PT2 UNTSEL';
+        $categories = ImportProcess::PROJECT_CATEGORIES;
+        if (! in_array($role, ['admin_tif', 'superadmin'], true)
+            || ! app(\App\Services\DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+            unset($categories['internal']);
         }
 
         return $categories;
@@ -60,7 +56,8 @@ class ImportController extends Controller
     {
         return ImportProcess::where('import_type', ImportProcess::TYPE_PID)
             ->whereIn('project_type', array_keys($categories))
-            ->where(fn ($query) => $query->whereIn('project_type', ['pt2', 'pt2_untsel'])
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('uploaded_by', $request->user()->getKey()))
+            ->where(fn ($query) => $query->whereIn('project_type', ImportProcess::PT2_CATEGORIES)
                 ->orWhere(fn ($ihld) => $ihld->where('project_type', 'internal')
                     ->where('summary->options->identity', 'ihld')
                     ->where('uploaded_by', $request->user()->getKey())));
@@ -69,7 +66,6 @@ class ImportController extends Controller
     public function pidIndex(Request $request)
     {
         $categories = $this->importCategories($request);
-        abort_if($categories === [], 503, 'Migration Preparation PT3 belum tersedia.');
         $requestedCategory = $request->old('project_type', $request->query('project_type'));
         $selectedCategory = is_string($requestedCategory) && isset($categories[$requestedCategory])
             ? $requestedCategory
@@ -712,9 +708,21 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
     }
 }
 
-    public function boqIndex()
+    private function scopedBoqImports(): \Illuminate\Database\Eloquent\Builder
     {
-        $internalOnly = auth()->user()->role === 'admin_tif';
+        return ImportProcess::where('import_type', ImportProcess::TYPE_BOQ)
+            ->when(auth()->user()->role === 'admin_tif', fn ($query) => $query
+                ->whereIn('project_type', array_keys(ImportProcess::PROJECT_CATEGORIES))
+                ->where('uploaded_by', auth()->id()));
+    }
+
+    public function boqIndex(Request $request)
+    {
+        $categories = ImportProcess::PROJECT_CATEGORIES;
+        $requestedCategory = $request->old('project_type', $request->query('project_type'));
+        $selectedCategory = is_string($requestedCategory) && isset($categories[$requestedCategory])
+            ? $requestedCategory
+            : array_key_first($categories);
         $packages = PackageModel::query()
             ->where('customer_id', 1)
             ->orderBy('package_name')
@@ -725,12 +733,9 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                 'package_name',
             ]);
 
-        // 5 upload BOQ terakhir dari semua user.
-        $importProcesses = ImportProcess::query()
+        $importProcesses = $this->scopedBoqImports()
             ->with('uploader')
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->whereIn('project_type', ['internal', 'pt2'])
-            ->when($internalOnly, fn ($query) => $query->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
+            ->whereIn('project_type', array_keys($categories))
             ->latest('id_import')
             ->limit(5)
             ->get();
@@ -743,6 +748,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                 'packages',
                 'importProcesses',
                 'lastProcess',
+                'categories',
+                'selectedCategory',
             )
         );
     }
@@ -750,11 +757,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
     public function importBoq(Request $request)
     {
-        if ($request->user()->role === 'admin_tif') {
-            abort_unless($request->input('project_type') === 'internal', 403);
-            if ($request->user()->ihldAreaCode() === null) {
-                throw ValidationException::withMessages(['file' => 'Tetapkan Area Admin TIF sebelum mengimpor BOQ.']);
-            }
+        if ($request->user()->role === 'admin_tif' && $request->user()->ihldAreaCode() === null) {
+            throw ValidationException::withMessages(['file' => 'Tetapkan Area Admin TIF sebelum mengimpor BOQ.']);
         }
 
         $validated = $request->validate([
@@ -773,7 +777,7 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
             'project_type' => [
                 'required',
-                'in:internal,pt2',
+                \Illuminate\Validation\Rule::in(array_keys(ImportProcess::PROJECT_CATEGORIES)),
             ],
 
             'package_id' => [
@@ -859,6 +863,7 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                     'admin.import.boq',
                     [
                         'import_uuid' => $import->uuid,
+                        'project_type' => $projectType,
                     ]
                 )
                 ->with(
@@ -898,21 +903,9 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
     public function importBoqStatus(string $uuid)
     {
-        /*
-        |--------------------------------------------------------------------------
-        | AUTHORIZATION
-        |--------------------------------------------------------------------------
-        | History BOQ bersifat global untuk user yang punya akses modul Admin Import.
-        | Karena itu endpoint tidak dibatasi uploaded_by.
-        | Route ini HARUS berada pada middleware/permission Admin Import yang sama.
-        |--------------------------------------------------------------------------
-        */
-        $import = ImportProcess::query()
+        $import = $this->scopedBoqImports()
             ->with('uploader')
             ->where('uuid', $uuid)
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->when(auth()->user()->role === 'admin_tif', fn ($query) => $query
-                ->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->firstOrFail();
 
         $errors = [];
@@ -1033,11 +1026,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
     public function downloadBoqImportErrors(string $uuid)
     {
-        $import = ImportProcess::query()
+        $import = $this->scopedBoqImports()
             ->where('uuid', $uuid)
-            ->where('import_type', ImportProcess::TYPE_BOQ)
-            ->when(auth()->user()->role === 'admin_tif', fn ($query) => $query
-                ->where('project_type', 'internal')->where('uploaded_by', auth()->id()))
             ->firstOrFail();
 
         if ((int) $import->invalid_rows <= 0) {
@@ -1933,7 +1923,7 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
     public function downloadPidTemplate(Request $request)
     {
         $category = $request->query('project_type', 'pt2');
-        abort_unless(in_array($category, ['pt2', 'pt2_untsel'], true)
+        abort_unless(in_array($category, ImportProcess::PT2_CATEGORIES, true)
             && isset($this->importCategories($request)[$category]), 403);
 
         $filename = $category === 'pt2_untsel' ? 'template-id-ihld-pt2-untsel.xlsx' : 'template-id-ihld-pt2.xlsx';
@@ -1949,9 +1939,9 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
         $sheet->setTitle('PAKET 5');
 
         $sheet->setCellValue('A1', 'DESIGNATOR');
-        $sheet->setCellValue('B1', 'PID_SAP_001');
-        $sheet->setCellValue('C1', 'PID_SAP_002');
-        $sheet->setCellValue('D1', 'PID_SAP_003');
+        $sheet->setCellValue('B1', 'ID_IHLD_001');
+        $sheet->setCellValue('C1', 'ID_IHLD_002');
+        $sheet->setCellValue('D1', 'ID_IHLD_003');
 
         $designators = Designator::query()
             ->forCustomer($this->defaultCustomerId())

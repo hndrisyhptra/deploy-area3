@@ -79,7 +79,7 @@ Layanan utama mencakup [Preparation PT3](app/Services/Pt3PreparationWorkflow.php
 | Role | Tanggung jawab utama |
 | --- | --- |
 | Superadmin | Pengelolaan akun, role, master data, impor dan monitoring sesuai route. |
-| Admin TIF `admin_tif` | Persiapan dan impor PT3, akses baca Project tiga kategori sesuai cakupan, serta persetujuan Req Uji Terima. |
+| Admin TIF `admin_tif` | Preparation PT3, impor Project dan BOQ untuk PT3, PT2, dan PT2 UNTSEL sesuai cakupan wilayah, serta persetujuan Req Uji Terima. |
 | Waspang TIF `waspang_tif` | Verifikasi Go Deploy, penugasan Mitra, review eviden PT3, serta proses Closing sesuai cakupan akun. |
 | Mitra `waspang` / Teknisi `teknisi` | Mitra mengerjakan LOP yang ditugaskan pada tiga kategori. Teknisi menjalankan alur lapangan PT2/UNTSEL sesuai assignment. |
 | SDI `sdi` | Verifikasi final dan Capture UIM/IHLD untuk GoLive. |

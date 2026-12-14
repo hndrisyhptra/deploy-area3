@@ -42,14 +42,14 @@ class PidImportService
             throw new RuntimeException('Import process bukan tipe PID.');
         }
 
-        $isPt2 = in_array($import->project_type, ['pt2', 'pt2_untsel'], true);
+        $isPt2 = in_array($import->project_type, ImportProcess::PT2_CATEGORIES, true);
         $byIhld = $import->project_type === 'pt2_untsel'
             || (($isPt2 || $import->project_type === 'internal') && data_get($import->summary, 'options.identity') === 'ihld');
         $uploader = $import->uploader;
         $adminTif = $uploader?->role === 'admin_tif';
         $adminArea = $adminTif ? $uploader->ihldAreaCode() : null;
-        if ($adminTif && ($adminArea === null || ! $byIhld || $import->project_type !== 'internal')) {
-            return $this->failValidation($import, 'Impor Admin TIF memerlukan Area dan kategori PT3.');
+        if ($adminTif && ($adminArea === null || ! $byIhld)) {
+            return $this->failValidation($import, 'Impor Admin TIF memerlukan Area dan ID IHLD.');
         }
         $scoped = $uploader?->location_scope !== null;
         $locationScope = app(AdminTifAreaScope::class);

@@ -12,6 +12,7 @@ use App\Models\Package as PackageModel;
 use App\Models\Project;
 use App\Models\Pt2BoqItem;
 use App\Models\Pt2Lop;
+use App\Models\Pt2Project;
 use App\Models\User;
 use App\Services\AdminTifAreaScope;
 use App\Services\Pt3PreparationWorkflow;
@@ -44,19 +45,20 @@ class BoqImportService
             throw new RuntimeException('Metadata import BOQ tidak lengkap.');
         }
 
-        if ($import->project_type === 'pt2' && $mappingBy === 'pid') {
-            throw new RuntimeException('Mapping BOQ PT2 berdasarkan PID tidak diizinkan.');
+        $isPt2 = in_array($import->project_type, ImportProcess::PT2_CATEGORIES, true);
+        if ($isPt2 && $mappingBy === 'pid') {
+            throw new RuntimeException('Gunakan ID IHLD atau Nama LOP untuk mapping BOQ PT2 dan PT2 UNTSEL.');
         }
         $uploader = $import->uploader;
         if ($uploader?->role === 'admin_tif'
-            && ($uploader->ihldAreaCode() === null || $import->project_type !== 'internal' || $mappingBy === 'pid')) {
-            throw new RuntimeException('Impor BOQ Admin TIF memerlukan Area dan pencocokan IHLD atau Nama LOP PT3.');
+            && ($uploader->ihldAreaCode() === null || ! isset(ImportProcess::PROJECT_CATEGORIES[$import->project_type]) || $mappingBy === 'pid')) {
+            throw new RuntimeException('Impor BOQ Admin TIF memerlukan Area dan pencocokan ID IHLD atau Nama LOP.');
         }
 
         $this->designatorCache = [];
         $this->priceCache = [];
         // resolveLop() sudah membatasi project reguler ke customer milik import.
-        $designatorCustomerId = $import->project_type === 'pt2' ? 1 : (int) $import->customer_id;
+        $designatorCustomerId = $isPt2 ? 1 : (int) $import->customer_id;
         $disk = $import->disk ?: 'local';
 
         if (!Storage::disk($disk)->exists($import->stored_file_path)) {
@@ -124,7 +126,6 @@ class BoqImportService
         $packageConflict = 0;
         $totalHeaders = 0;
         $resolvedHeaders = [];
-        $isPt2 = $import->project_type === 'pt2';
         $boqLopKey = $isPt2 ? 'pt2_lop_id' : 'lop_id';
 
         for ($col = 2; $col <= $highestColumnIndex; $col++) {
@@ -347,7 +348,7 @@ class BoqImportService
                             continue;
                         }
 
-                        if ($import->project_type !== 'pt2' && floor($qty) != $qty) {
+                        if (! $isPt2 && floor($qty) != $qty) {
                             $invalidCount++;
                             $skippedCount++;
                             $chunkErrors[] = $this->makeErrorRow(
@@ -494,11 +495,15 @@ class BoqImportService
 
     private function resolveLop(string $projectType, int $customerId, string $mappingBy, string $headerValue, ?User $uploader): array
     {
-        if ($projectType === 'pt2') {
+        if (in_array($projectType, ImportProcess::PT2_CATEGORIES, true)) {
+            $untsel = $projectType === 'pt2_untsel';
+            $category = ImportProcess::PROJECT_CATEGORIES[$projectType];
             $query = Pt2Lop::query()
                 ->select('pt2_lops.*')
                 ->join('pt2_projects as pt2p', 'pt2p.id_pt2_project', '=', 'pt2_lops.pt2_project_id')
-                ->where('pt2p.customer_id', $customerId);
+                ->where('pt2p.customer_id', $customerId)
+                ->whereIn('pt2p.id_pt2_project', Pt2Project::forUntsel($untsel)->select('id_pt2_project'));
+            app(AdminTifAreaScope::class)->apply($query, $uploader, 'pt2_lops', true, 'pt2p');
 
             if ($mappingBy === 'id_ihld') {
                 $query->where('pt2_lops.id_ihld', $headerValue);
@@ -511,11 +516,11 @@ class BoqImportService
             $matches = $query->limit(2)->get();
 
             if ($matches->isEmpty()) {
-                return ['lop' => null, 'code' => 'LOP_NOT_FOUND', 'error' => "LOP PT2 '{$headerValue}' tidak ditemukan."];
+                return ['lop' => null, 'code' => 'LOP_NOT_FOUND', 'error' => "LOP {$category} '{$headerValue}' tidak ditemukan."];
             }
 
             if ($matches->count() > 1) {
-                return ['lop' => null, 'code' => 'LOP_AMBIGUOUS', 'error' => "LOP PT2 '{$headerValue}' ditemukan lebih dari satu. Gunakan ID IHLD."];
+                return ['lop' => null, 'code' => 'LOP_AMBIGUOUS', 'error' => "LOP {$category} '{$headerValue}' ditemukan lebih dari satu. Gunakan ID IHLD."];
             }
 
             return ['lop' => $matches->first(), 'code' => null, 'error' => null];
@@ -561,7 +566,8 @@ class BoqImportService
         $query = Lop::query()
             ->select('lops.*')
             ->join('projects as p', 'p.id_project', '=', 'lops.project_id')
-            ->where('p.customer_id', $customerId);
+            ->where('p.customer_id', $customerId)
+            ->when($uploader?->role === 'admin_tif', fn ($query) => $query->whereIn('p.program', Project::PT3_INTERNAL_PROGRAMS));
         app(AdminTifAreaScope::class)->apply($query, $uploader);
 
         if ($mappingBy === 'id_ihld') {
