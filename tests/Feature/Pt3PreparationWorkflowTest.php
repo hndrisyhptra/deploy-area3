@@ -46,7 +46,7 @@ class Pt3PreparationWorkflowTest extends TestCase
                 created_at TEXT, updated_at TEXT);
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
                 designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER, designator_id INTEGER, quantity_actual REAL);
-            CREATE TABLE designators (id_designator INTEGER PRIMARY KEY, customer_id INTEGER, designator TEXT, pair_code TEXT, item_name TEXT, unit TEXT);
+            CREATE TABLE designators (id_designator INTEGER PRIMARY KEY, customer_id INTEGER, designator TEXT, pair_code TEXT, item_name TEXT, unit TEXT, type TEXT);
             CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price REAL);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
@@ -2053,6 +2053,38 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseMissing('pt2_lops', ['id_pt2_lop' => 1]);
         $this->assertDatabaseMissing('pt2_boq_items', ['pt2_lop_id' => 1]);
         $this->assertDatabaseHas('pt2_projects', ['id_pt2_project' => 1]);
+    }
+
+    public function test_data_boq_opens_and_limits_totals_to_the_selected_branch(): void
+    {
+        DB::statement('ALTER TABLE lops ADD COLUMN pid_sap TEXT');
+        (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
+        (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
+        (require database_path('migrations/2026_12_12_120000_add_location_scope_to_users.php'))->up();
+        $admin = $this->account('admin_tif');
+        $this->importIhld($admin, "BOQ-KUPANG,BOQ Dalam Wilayah,KUPANG\nBOQ-FLORES,BOQ Luar Wilayah,FLORES\n");
+        $this->uploadBoq($admin, 'BOQ-KUPANG', 10);
+        $this->uploadBoq($admin, 'BOQ-FLORES', 20);
+
+        foreach ([$admin, $this->account('superadmin')] as $account) {
+            $account->update(['area_id' => 1, 'location_scope' => ['region_ids' => [3], 'branch_ids' => [15]]]);
+            $this->actingAs($account)->get(route('admin.data-boq'))
+                ->assertOk()
+                ->assertSee('BOQ Dalam Wilayah')
+                ->assertDontSee('BOQ Luar Wilayah')
+                ->assertViewHas('totalLopBoq', 1)
+                ->assertViewHas('belumAssign', 1);
+
+            $path = $this->get(route('admin.data-boq.export'))
+                ->assertDownload()->baseResponse->getFile()->getPathname();
+            try {
+                $sheet = IOFactory::load($path)->getActiveSheet();
+                $this->assertSame('BOQ-KUPANG', (string) $sheet->getCell('E2')->getValue());
+                $this->assertSame(2, $sheet->getHighestDataRow());
+            } finally {
+                unlink($path);
+            }
+        }
     }
 
     public function test_master_boq_deletion_protects_evidence_and_reopens_preparation_when_plan_is_empty(): void

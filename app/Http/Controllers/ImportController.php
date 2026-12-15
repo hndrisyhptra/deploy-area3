@@ -1114,7 +1114,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
     public function dataBoq(Request $request)
     {
-        $internalOnly = $request->user()->role === 'admin_tif';
+        $user = $request->user();
+        $internalOnly = $user->role === 'admin_tif';
         $search = trim((string) $request->input('search', ''));
         $package = $request->input('package');
 
@@ -1253,8 +1254,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
             )
             ->when($internalOnly, fn ($query) => $query
                 ->whereExists(fn ($parent) => $parent->selectRaw('1')->from("{$projectTable} as bp")
-                    ->whereColumn('bp.id_project', 'bl.project_id')->where('bp.customer_id', 1))
-                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'bl')))
+                    ->whereColumn('bp.id_project', 'bl.project_id')->where('bp.customer_id', 1)))
+            ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $user, 'bl'))
             ->select('bi.lop_id')
 
             ->selectRaw("
@@ -1298,8 +1299,7 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
         | Tidak eager-load boqItems seluruhnya.
         |
         */
-        $lops = Lop::query()
-            ->from("{$lopTable} as l")
+        $lops = DB::table("{$lopTable} as l")
 
             ->joinSub(
                 clone $boqTotalsSub,
@@ -1658,8 +1658,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
         $assignmentStats = DB::table("{$lopTable} as l")
             ->when($internalOnly, fn ($query) => $query
                 ->whereExists(fn ($parent) => $parent->selectRaw('1')->from("{$projectTable} as ap")
-                    ->whereColumn('ap.id_project', 'l.project_id')->where('ap.customer_id', 1))
-                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'l')))
+                    ->whereColumn('ap.id_project', 'l.project_id')->where('ap.customer_id', 1)))
+            ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $user, 'l'))
 
             ->leftJoin(
                 'pro_assign as pa',
@@ -1811,8 +1811,8 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
             ->join("{$lopTable} as l", 'l.id_lop', '=', 'bi.lop_id')
             ->join("{$designatorTable} as d", 'd.id_designator', '=', 'bi.designator_id')
             ->leftJoin("{$projectTable} as p", 'p.id_project', '=', 'l.project_id')
-            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1)
-                ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'l')))
+            ->when($request->user()->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1))
+            ->tap(fn ($items) => app(AdminTifAreaScope::class)->apply($items, $request->user(), 'l'))
             ->leftJoin("{$packageTable} as pkg", 'pkg.id_package', '=', 'l.package_id')
             ->leftJoinSub(clone $currentPriceSub, 'cp', function ($join) {
                 $join->on('cp.designator_id', '=', 'bi.designator_id');
