@@ -134,7 +134,7 @@ function gateCopy(state) {
             title: 'Notifikasi masih diblokir',
             body: {
                 ios: 'Buka <b>Pengaturan</b> iPhone → <b>Notifikasi</b> → <b>IMPACT</b> → aktifkan <b>Izinkan Notifikasi</b>, lalu kembali ke IMPACT.',
-                android: 'Ketuk ikon gembok/ⓘ di samping alamat (atau tekan lama ikon IMPACT → <b>Info aplikasi</b>) → <b>Notifikasi</b> → <b>Izinkan</b>, lalu kembali ke IMPACT.',
+                android: 'Chrome masih memblokir notifikasi untuk impact.solusee.id (izin di Setelan Android saja belum cukup). Buka aplikasi <b>Chrome</b> → <b>⋮</b> → <b>Setelan</b> → <b>Setelan situs</b> → <b>Notifikasi</b> → pilih <b>impact.solusee.id</b> → <b>Izinkan</b>. Atau buka impact.solusee.id di Chrome → ketuk ikon di kiri alamat → <b>Izin</b> → <b>Reset izin</b>. Pastikan notifikasi Chrome dan IMPACT juga aktif di Setelan Android → Aplikasi. Lalu kembali ke IMPACT dan ketuk tombol di bawah.',
                 desktop: 'Klik ikon gembok di samping alamat → <b>Notifikasi</b> → <b>Izinkan</b>, lalu muat ulang halaman.',
             }[platform] + ' IMPACT tidak dapat dipakai sebelum notifikasi diizinkan.',
             action: 'Saya sudah mengizinkan',
@@ -189,7 +189,7 @@ function renderGate() {
     gate.dataset.state = state;
     document.documentElement.classList.add('overflow-hidden');
     gate.innerHTML = `
-        <div class="w-full max-w-sm rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700">
+        <div class="max-h-[calc(100dvh-2rem)] w-full max-w-sm overflow-y-auto rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700">
             <div class="flex items-center gap-3">
                 <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-300" aria-hidden="true">
                     <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 0 0-4-5.7V5a2 2 0 1 0-4 0v.3C7.7 6.2 6 8.4 6 11v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 1 1-6 0v-1m6 0H9"/></svg>
@@ -198,6 +198,7 @@ function renderGate() {
             </div>
             <p class="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">${copy.body}</p>
             <p data-gate-message class="mt-3 hidden text-sm text-red-600 dark:text-red-400" role="status"></p>
+            <p class="mt-3 text-[11px] text-slate-400 dark:text-slate-500">Status: izin ${'Notification' in window ? Notification.permission : 'tidak didukung'} · ${isStandalone() ? 'aplikasi terpasang' : 'browser'} · ${detectPlatform()}</p>
             ${copy.action ? `<button type="button" data-gate-action class="mt-4 w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">${copy.action}</button>` : ''}
             <button type="button" data-gate-logout class="mt-2 w-full rounded-lg px-4 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800">Keluar</button>
         </div>`;
@@ -214,6 +215,12 @@ function renderGate() {
     action.addEventListener('click', async () => {
         if (state === 'denied') {
             if (Notification.permission === 'granted') return renderGate();
+            // Bila izin sudah di-reset ke "Tanya", browser menampilkan pertanyaan lagi.
+            const permission = await Notification.requestPermission().catch(() => Notification.permission);
+            if (permission === 'granted') {
+                registerDevice().catch((error) => console.warn('Pendaftaran token push tertunda:', error.message));
+                return renderGate();
+            }
             // Sebagian browser baru membaca izin baru setelah halaman dimuat ulang.
             say('Memeriksa ulang izin notifikasi…');
             setTimeout(() => window.location.reload(), 800);

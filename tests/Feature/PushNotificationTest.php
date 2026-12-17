@@ -265,4 +265,23 @@ class PushNotificationTest extends TestCase
         config(['push.enabled' => false]);
         $this->assertFalse($pushConfig(7)['required'], 'Mode dry-run tidak mengunci layar.');
     }
+
+    public function test_admin_can_send_test_push_to_a_user_from_user_management(): void
+    {
+        config(['push.enabled' => true]);
+        Queue::fake();
+
+        $this->actingAs(User::find(9))->post('/admin/users/7/push-test')
+            ->assertRedirect()->assertSessionHas('error', fn ($text) => str_contains($text, 'belum mengaktifkan notifikasi'));
+        $this->assertSame('admin_test', PushMessage::where('user_id', 7)->value('event_type'));
+
+        $this->device();
+        $this->actingAs(User::find(9))->post('/admin/users/7/push-test')
+            ->assertSessionHas('success', fn ($text) => str_contains($text, '1 perangkat'));
+        $this->assertSame(2, PushMessage::where('user_id', 7)->count());
+        Queue::assertPushed(SendPushMessage::class, 2);
+
+        // Selain superadmin/officer tidak boleh memakai tombol ini.
+        $this->actingAs(User::find(7))->post('/admin/users/7/push-test')->assertForbidden();
+    }
 }
