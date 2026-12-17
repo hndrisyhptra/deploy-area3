@@ -23,7 +23,7 @@ export function registerServiceWorker() {
     if (!document.querySelector('link[rel="manifest"]')) return;
 
     window.addEventListener('load', () => {
-        navigator.serviceWorker.register('/sw.js', { scope: '/' }).catch((error) => {
+        navigator.serviceWorker.register('/sw.js', { scope: '/', updateViaCache: 'none' }).catch((error) => {
             console.warn('Service worker IMPACT gagal didaftarkan:', error);
         });
     });

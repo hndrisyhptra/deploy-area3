@@ -93,6 +93,9 @@
                     </div>
                 </div>
 
+                {{-- NOTIFIKASI PUSH (eskalasi SLA & tugas) --}}
+                <x-push-toggle />
+
                 {{-- GANTI PASSWORD --}}
                 <div>
                     <p class="text-xs font-black text-gray-400 dark:text-gray-500 uppercase tracking-wider mb-2">

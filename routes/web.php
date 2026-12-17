@@ -82,6 +82,20 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/pwa/session', \App\Http\Controllers\PwaSessionController::class)
         ->name('pwa.session');
 
+    // Push notification (FCM Web Push): perangkat, uji kirim, dan penanda dibuka.
+    Route::post('/pwa/push/devices', [\App\Http\Controllers\PushDeviceController::class, 'store'])
+        ->middleware('throttle:30,1')->name('pwa.push.devices.store');
+    Route::delete('/pwa/push/devices', [\App\Http\Controllers\PushDeviceController::class, 'destroy'])
+        ->name('pwa.push.devices.destroy');
+    Route::post('/pwa/push/test', [\App\Http\Controllers\PushDeviceController::class, 'test'])
+        ->middleware('throttle:6,1')->name('pwa.push.test');
+    Route::get('/pwa/push/{message}/open', [\App\Http\Controllers\PushDeviceController::class, 'open'])
+        ->whereNumber('message')->name('pwa.push.open');
+
+    // Log pengiriman push (pemantauan reminder SLA & eskalasi L1–L4).
+    Route::get('/admin/push-log', [\App\Http\Controllers\PushLogController::class, 'index'])
+        ->middleware('role:superadmin,super_tif,admin_tif')->name('admin.push-log');
+
     // Profile akun sendiri -- tidak berisiko privilege escalation, dibiarkan
     // terbuka untuk semua role yang sudah login.
     Route::get('/profile', [ProfileController::class, 'edit'])

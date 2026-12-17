@@ -23,6 +23,7 @@
 
         @if(in_array(auth()->user()->role, ['admin_tif', 'waspang_tif'], true))
             @include('admin.preparation.navigation')
+            @include('admin.components.push-log-sidebar-link', ['closeMobileSidebar' => true])
         @else
         <a href="{{ route('dashboard') }}"
             class="relative flex items-center gap-3 px-3 py-2.5 rounded-lg text-sm font-semibold transition
@@ -769,6 +770,7 @@
         </a>
         @endif
 
+        @include('admin.components.push-log-sidebar-link', ['closeMobileSidebar' => true])
         @include('admin.components.api-docs-sidebar-link', ['closeMobileSidebar' => true])
 
         @endif

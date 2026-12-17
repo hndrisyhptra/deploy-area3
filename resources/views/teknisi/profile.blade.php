@@ -58,6 +58,7 @@
 
         {{-- GANTI PASSWORD --}}
         <x-pwa-install class="mt-4" />
+        <x-push-toggle class="mt-3" />
 
         <div x-data="{ showPasswordForm: {{ ((isset($errors) && $errors->updatePassword->any()) || session('status') === 'password-updated') ? 'true' : 'false' }} }"
              class="bg-white border border-slate-200 rounded-3xl mt-4 overflow-hidden shadow-sm">

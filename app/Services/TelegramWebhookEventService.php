@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Jobs\PushTelegramWebhookEventJob;
 use App\Models\TelegramWebhookEvent;
 use App\Models\User;
+use App\Services\Push\TaskPushNotifications;
 
 /**
  * Menyimpan event notifikasi ke tabel telegram_webhook_events. Selain
@@ -37,6 +38,9 @@ class TelegramWebhookEventService
         ]);
 
         PushTelegramWebhookEventJob::dispatch($event->id_tele_webhook)->onQueue('webhooks')->afterCommit();
+
+        // Push notification ke HP/desktop penerima (dicatat di log push).
+        app(TaskPushNotifications::class)->fromWebhookEvent($event);
 
         return $event;
     }
