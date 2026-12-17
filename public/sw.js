@@ -207,20 +207,42 @@ self.addEventListener('push', (event) => {
     const data = payload.data || payload.notification || payload;
     const title = data.title || 'IMPACT';
 
-    event.waitUntil(self.registration.showNotification(title, {
-        body: data.body || '',
-        icon: '/images/pwa/icon-192.png',
-        badge: '/images/pwa/icon-192.png',
-        tag: data.tag || undefined,
-        renotify: !!data.tag,
-        // Eskalasi tingkat tertinggi tetap tampil sampai ditindak.
-        requireInteraction: data.level === 'L4' || data.urgent === '1',
-        data: { url: data.url || '/dashboard', id: data.id || null },
-    }));
+    event.waitUntil((async () => {
+        await self.registration.showNotification(title, {
+            body: data.body || '',
+            icon: '/images/pwa/icon-192.png',
+            badge: '/images/pwa/icon-192.png',
+            tag: data.tag || undefined,
+            // Bunyi + getar (Android). Di iPhone bunyi mengikuti Pengaturan → Notifikasi → IMPACT → Suara.
+            renotify: !!data.tag,
+            silent: false,
+            vibrate: data.urgent === '1' || data.level === 'L4' ? [300, 120, 300, 120, 600] : [200, 100, 200],
+            timestamp: Date.now(),
+            // Eskalasi tingkat tertinggi dan TERLAMBAT tetap tampil sampai ditindak.
+            requireInteraction: data.level === 'L4' || data.urgent === '1',
+            data: { url: data.url || '/dashboard', id: data.id || null },
+        });
+        await updateAppBadge();
+        // Aplikasi sedang terbuka: tampilkan juga pemberitahuan di layar + bunyi.
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        windows.forEach((client) => client.postMessage({ type: 'impact:push', title, body: data.body || '', url: data.url || '', urgent: data.urgent === '1' || data.level === 'L4' }));
+    })());
 });
+
+/** Angka di ikon IMPACT (Layar Utama) = jumlah notifikasi yang belum dibuka. */
+async function updateAppBadge() {
+    try {
+        if (!self.navigator.setAppBadge) return;
+        const open = await self.registration.getNotifications();
+        await (open.length ? self.navigator.setAppBadge(open.length) : self.navigator.clearAppBadge());
+    } catch {
+        // Badging API tidak tersedia: abaikan.
+    }
+}
 
 self.addEventListener('notificationclick', (event) => {
     event.notification.close();
+    event.waitUntil(updateAppBadge());
     const target = new URL((event.notification.data && event.notification.data.url) || '/dashboard', self.location.origin);
     const url = target.origin === self.location.origin ? target.href : self.location.origin + '/dashboard';
 

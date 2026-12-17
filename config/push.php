@@ -19,6 +19,14 @@ return [
 
     'enabled' => (bool) env('PUSH_ENABLED', false),
 
+    // Role yang WAJIB mengizinkan notifikasi: selama izin belum diberikan,
+    // layar dikunci dengan permintaan izin (di iPhone: install ke Layar Utama
+    // dulu). Hanya berlaku saat push aktif. Kosongkan untuk mematikan.
+    'required_roles' => array_values(array_filter(array_map('trim', explode(',', (string) env(
+        'PUSH_REQUIRED_ROLES',
+        'waspang,teknisi,waspang_tif,tif,super_tif,admin_tif,sdi',
+    ))))),
+
     'firebase' => [
         'project_id' => env('FIREBASE_PROJECT_ID'),
         // Nilai web (publik, aman tampil di browser).
