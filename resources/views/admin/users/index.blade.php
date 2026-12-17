@@ -174,6 +174,11 @@
                                     <span class="w-1.5 h-1.5 rounded-full bg-red-500"></span> Inactive
                                 </span>
                             @endif
+                            @php($pushDevice = $pushDevices[$user->id_user] ?? null)
+                            <div class="mt-1.5 text-xs whitespace-nowrap {{ $pushDevice ? 'text-blue-600 dark:text-blue-400' : 'text-gray-400 dark:text-gray-500' }}"
+                                 @if($pushDevice && $pushDevice->last_seen_at) title="Terakhir terhubung {{ \Illuminate\Support\Carbon::parse($pushDevice->last_seen_at)->format('d M Y H:i') }}" @endif>
+                                {{ $pushDevice ? 'Notif aktif · '.$pushDevice->total.' perangkat' : 'Notif belum aktif' }}
+                            </div>
                         </td>
 
                         <td class="px-4 py-3">
@@ -203,6 +208,20 @@
                                         <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M11 5H6a2 2 0 00-2 2v11a2 2 0 002 2h11a2 2 0 002-2v-5m-1.414-9.414a2 2 0 112.828 2.828L11.828 15H9v-2.828l8.586-8.586z" />
                                     </svg>
                                 </button>
+                                @endif
+
+                                {{-- Uji kirim push notification ke perangkat user --}}
+                                @if($user->status === 'active')
+                                    <form method="POST" action="{{ route('admin.users.push-test', $user->id_user) }}" class="inline">
+                                        @csrf
+                                        <button type="submit" aria-label="Uji kirim notifikasi ke {{ $user->name }}"
+                                                class="w-8 h-8 rounded-lg border border-blue-200 bg-blue-50 text-blue-600 hover:bg-blue-100 transition inline-flex items-center justify-center um-tooltip dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300"
+                                                data-tooltip="Uji Kirim Notifikasi">
+                                            <svg class="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
+                                                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M15 17h5l-1.4-1.4A2 2 0 0118 14.2V11a6 6 0 00-4-5.7V5a2 2 0 10-4 0v.3C7.7 6.2 6 8.4 6 11v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 11-6 0v-1m6 0H9" />
+                                            </svg>
+                                        </button>
+                                    </form>
                                 @endif
 
                                 {{-- Log Activity: hanya superadmin (officer tidak menampilkan

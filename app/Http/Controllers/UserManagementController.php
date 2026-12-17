@@ -5,11 +5,15 @@ namespace App\Http\Controllers;
 use App\Models\Area;
 use App\Models\Branch;
 use App\Models\IhldLocation;
+use App\Models\PushDevice;
+use App\Models\PushMessage;
 use App\Models\Role;
 use App\Models\User;
+use App\Services\Push\PushNotifier;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
@@ -81,7 +85,40 @@ class UserManagementController extends Controller
                 ->keyBy('id_area')
             : collect();
 
-        return view('admin.users.index', compact('users', 'search', 'roles', 'isSuperAdmin', 'locations'));
+        // Perangkat push aktif per user di halaman ini (satu query agregat).
+        $pushDevices = Schema::hasTable('push_devices')
+            ? PushDevice::active()->whereIn('user_id', $users->pluck('id_user'))
+                ->selectRaw('user_id, COUNT(*) AS total, MAX(last_seen_at) AS last_seen_at')
+                ->groupBy('user_id')->get()->keyBy('user_id')
+            : collect();
+
+        return view('admin.users.index', compact('users', 'search', 'roles', 'isSuperAdmin', 'locations', 'pushDevices'));
+    }
+
+    /** Uji kirim push notification ke semua perangkat aktif milik user. */
+    public function sendTestPush($id, PushNotifier $notifier)
+    {
+        $this->ensureUserManagementAccess();
+
+        $user = User::where('id_user', $id)->firstOrFail();
+        if ($user->status !== 'active') {
+            return back()->with('error', "{$user->name} nonaktif, uji notifikasi tidak dikirim.");
+        }
+
+        $devices = PushDevice::active()->where('user_id', $user->getKey())->count();
+        $notifier->notify([$user], [
+            'category' => PushMessage::CATEGORY_TEST,
+            'event_type' => 'admin_test',
+            'title' => 'Tes notifikasi IMPACT',
+            'body' => 'Uji kirim dari '.auth()->user()->name.'. Jika pesan ini muncul dan berbunyi, notifikasi di perangkat Anda sudah benar.',
+            'url' => url('/dashboard'),
+        ]);
+
+        return match (true) {
+            ! config('push.enabled') => back()->with('error', 'Push belum diaktifkan di server (PUSH_ENABLED=false). Pesan uji hanya dicatat di Log Push.'),
+            $devices === 0 => back()->with('error', "{$user->name} belum mengaktifkan notifikasi di perangkat mana pun. Minta user login dari HP lalu izinkan notifikasi."),
+            default => back()->with('success', "Notifikasi uji dikirim ke {$devices} perangkat milik {$user->name}. Hasilnya bisa dipantau di Log Push Notifikasi."),
+        };
     }
 
     public function store(Request $request)

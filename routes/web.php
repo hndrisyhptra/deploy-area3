@@ -672,6 +672,10 @@ Route::middleware(['auth', 'role:superadmin,officer'])->group(function () {
 
     Route::post('/admin/users/{user}/activate', [App\Http\Controllers\UserManagementController::class, 'activate'])->name('admin.users.activate');
 
+    // Uji kirim push notification ke perangkat user (hasil tercatat di Log Push).
+    Route::post('/admin/users/{id}/push-test', [UserManagementController::class, 'sendTestPush'])
+        ->whereNumber('id')->middleware('throttle:10,1')->name('admin.users.push-test');
+
     Route::post('/users/import', [UserManagementController::class, 'importCsv'])
         ->name('admin.users.import');
 });
