@@ -16,6 +16,9 @@
                 'messagingSenderId' => config('push.firebase.messaging_sender_id'),
                 'appId' => config('push.firebase.app_id'),
                 'vapidKey' => config('push.firebase.vapid_public_key'),
+                // Izin notifikasi wajib untuk role penerima tugas/eskalasi.
+                'required' => config('push.enabled') && in_array(auth()->user()->role, (array) config('push.required_roles', []), true),
+                'logoutUrl' => route('logout'),
             ];
         @endphp
         <script>window.__impactPush = @json($impactPushConfig);</script>

@@ -37,12 +37,13 @@
                     <span class="block text-xs text-slate-500 dark:text-slate-400" x-text="status"></span>
                 </span>
             </div>
+            <p x-show="soundHint" x-text="soundHint" class="mt-2 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-800 dark:bg-amber-500/10 dark:text-amber-200"></p>
             <div class="mt-3 flex flex-wrap gap-2" x-show="supported && !needsInstall && permission !== 'denied'">
                 <button type="button" x-show="!active || permission !== 'granted'" @click="enable()" :disabled="busy"
                         class="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-blue-700 disabled:opacity-60">Aktifkan</button>
                 <button type="button" x-show="active && permission === 'granted'" @click="test()" :disabled="busy"
                         class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-200 dark:hover:bg-slate-800">Kirim uji</button>
-                <button type="button" x-show="active" @click="disable()" :disabled="busy"
+                <button type="button" x-show="active && !required" @click="disable()" :disabled="busy"
                         class="rounded-lg border border-slate-200 px-3 py-1.5 text-xs font-semibold text-slate-500 hover:bg-slate-50 disabled:opacity-60 dark:border-slate-700 dark:text-slate-400 dark:hover:bg-slate-800">Matikan</button>
             </div>
             <p x-show="message" x-text="message" class="mt-2 text-xs" :class="error ? 'text-red-600' : 'text-emerald-600'" role="status"></p>

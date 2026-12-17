@@ -6,6 +6,9 @@
 //   pesan tetap muncul walau aplikasi ditutup.
 // - Token perangkat didaftarkan ke server (/pwa/push/devices) dan dicabut
 //   saat logout agar HP bersama tidak menerima notifikasi akun lain.
+// - Untuk role wajib (config push.required_roles) layar dikunci sampai izin
+//   notifikasi diberikan. Pengecekan memakai Notification.permission yang
+//   tersedia offline, jadi kerja lapangan tanpa sinyal tidak terhalang.
 
 import { detectPlatform, isStandalone } from './pwa';
 
@@ -111,9 +114,206 @@ function installLogoutHook() {
     }, true);
 }
 
+const GATE_ID = 'impact-push-gate';
+
+function gateState() {
+    if (detectPlatform() === 'ios' && !isStandalone()) return 'install';
+    if (!supportsPush()) return 'unsupported';
+    return Notification.permission === 'granted' ? null : Notification.permission;
+}
+
+function gateCopy(state) {
+    const platform = detectPlatform();
+    const copy = {
+        default: {
+            title: 'Izinkan notifikasi IMPACT',
+            body: 'Notifikasi wajib aktif agar Anda menerima tugas baru, eviden yang ditolak, dan pengingat SLA (H-3 sampai TERLAMBAT). Ketuk tombol di bawah, lalu pilih <b>Izinkan</b>.',
+            action: 'Izinkan notifikasi',
+        },
+        denied: {
+            title: 'Notifikasi masih diblokir',
+            body: {
+                ios: 'Buka <b>Pengaturan</b> iPhone → <b>Notifikasi</b> → <b>IMPACT</b> → aktifkan <b>Izinkan Notifikasi</b>, lalu kembali ke IMPACT.',
+                android: 'Ketuk ikon gembok/ⓘ di samping alamat (atau tekan lama ikon IMPACT → <b>Info aplikasi</b>) → <b>Notifikasi</b> → <b>Izinkan</b>, lalu kembali ke IMPACT.',
+                desktop: 'Klik ikon gembok di samping alamat → <b>Notifikasi</b> → <b>Izinkan</b>, lalu muat ulang halaman.',
+            }[platform] + ' IMPACT tidak dapat dipakai sebelum notifikasi diizinkan.',
+            action: 'Saya sudah mengizinkan',
+        },
+        install: {
+            title: 'Pasang IMPACT ke Layar Utama',
+            body: 'Di iPhone, notifikasi hanya berfungsi bila IMPACT dibuka dari ikon Layar Utama. Di Safari ketuk <b>Bagikan</b> (kotak dengan panah ke atas) → <b>Tambah ke Layar Utama</b>, lalu buka IMPACT dari ikon tersebut dan login.',
+        },
+        unsupported: {
+            title: 'Browser belum mendukung notifikasi',
+            body: platform === 'ios'
+                ? 'Perbarui iPhone ke iOS 16.4 atau lebih baru, lalu buka IMPACT dari ikon Layar Utama.'
+                : 'Buka IMPACT dengan Google Chrome (Android/laptop). Browser bawaan aplikasi chat tidak mendukung notifikasi.',
+        },
+    };
+    return copy[state];
+}
+
+async function logout() {
+    const cfg = config();
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = cfg.logoutUrl || '/logout';
+    const input = document.createElement('input');
+    input.type = 'hidden';
+    input.name = '_token';
+    input.value = await csrfToken().catch(() => document.querySelector('meta[name="csrf-token"]')?.content || '');
+    form.appendChild(input);
+    document.body.appendChild(form);
+    form.requestSubmit();
+}
+
+function renderGate() {
+    const state = gateState();
+    let gate = document.getElementById(GATE_ID);
+    if (!state) {
+        gate?.remove();
+        document.documentElement.classList.remove('overflow-hidden');
+        return;
+    }
+    const copy = gateCopy(state);
+    if (!gate) {
+        gate = document.createElement('div');
+        gate.id = GATE_ID;
+        gate.setAttribute('role', 'dialog');
+        gate.setAttribute('aria-modal', 'true');
+        gate.setAttribute('aria-labelledby', `${GATE_ID}-title`);
+        gate.className = 'fixed inset-0 z-[2147483000] flex items-end justify-center bg-slate-900/70 p-4 backdrop-blur-sm sm:items-center';
+        document.body.appendChild(gate);
+    }
+    if (gate.dataset.state === state) return;
+    gate.dataset.state = state;
+    document.documentElement.classList.add('overflow-hidden');
+    gate.innerHTML = `
+        <div class="w-full max-w-sm rounded-lg bg-white p-5 shadow-xl dark:bg-slate-900 dark:ring-1 dark:ring-slate-700">
+            <div class="flex items-center gap-3">
+                <span class="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600 dark:bg-blue-500/10 dark:text-blue-300" aria-hidden="true">
+                    <svg class="h-5 w-5" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" d="M15 17h5l-1.4-1.4A2 2 0 0 1 18 14.2V11a6 6 0 0 0-4-5.7V5a2 2 0 1 0-4 0v.3C7.7 6.2 6 8.4 6 11v3.2c0 .5-.2 1-.6 1.4L4 17h5m6 0v1a3 3 0 1 1-6 0v-1m6 0H9"/></svg>
+                </span>
+                <h2 id="${GATE_ID}-title" class="text-base font-semibold text-slate-900 dark:text-slate-100">${copy.title}</h2>
+            </div>
+            <p class="mt-3 text-sm leading-relaxed text-slate-600 dark:text-slate-300">${copy.body}</p>
+            <p data-gate-message class="mt-3 hidden text-sm text-red-600 dark:text-red-400" role="status"></p>
+            ${copy.action ? `<button type="button" data-gate-action class="mt-4 w-full rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700 disabled:opacity-60">${copy.action}</button>` : ''}
+            <button type="button" data-gate-logout class="mt-2 w-full rounded-lg px-4 py-2 text-sm font-medium text-slate-500 hover:bg-slate-50 dark:text-slate-400 dark:hover:bg-slate-800">Keluar</button>
+        </div>`;
+
+    const message = gate.querySelector('[data-gate-message]');
+    const say = (text) => {
+        message.textContent = text;
+        message.classList.toggle('hidden', !text);
+    };
+    gate.querySelector('[data-gate-logout]').addEventListener('click', () => logout());
+    const action = gate.querySelector('[data-gate-action]');
+    if (!action) return;
+    action.focus();
+    action.addEventListener('click', async () => {
+        if (state === 'denied') {
+            if (Notification.permission === 'granted') return renderGate();
+            // Sebagian browser baru membaca izin baru setelah halaman dimuat ulang.
+            say('Memeriksa ulang izin notifikasi…');
+            setTimeout(() => window.location.reload(), 800);
+            return;
+        }
+        action.disabled = true;
+        try {
+            const permission = await Notification.requestPermission();
+            if (permission === 'granted') {
+                // Token didaftarkan bila online; bila offline dicoba lagi otomatis.
+                registerDevice().catch((error) => console.warn('Pendaftaran token push tertunda:', error.message));
+            } else {
+                say('Izin belum diberikan. Ketuk lagi lalu pilih Izinkan.');
+            }
+        } finally {
+            action.disabled = false;
+            renderGate();
+        }
+    });
+}
+
+function installGate() {
+    if (!config()?.required) return;
+    const start = () => {
+        renderGate();
+        const recheck = () => renderGate();
+        document.addEventListener('visibilitychange', () => document.visibilityState === 'visible' && recheck());
+        window.addEventListener('focus', recheck);
+        navigator.permissions?.query({ name: 'notifications' }).then((status) => {
+            status.onchange = recheck;
+        }).catch(() => {});
+    };
+    document.readyState === 'loading' ? document.addEventListener('DOMContentLoaded', start, { once: true }) : start();
+}
+
+// Bunyi singkat saat notifikasi masuk ketika aplikasi sedang terbuka. Browser
+// baru mengizinkan audio setelah pengguna menyentuh layar sekali.
+let audioContext = null;
+function unlockAudio() {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx || audioContext) return;
+    audioContext = new Ctx();
+    audioContext.resume?.().catch(() => {});
+}
+
+function chime(urgent) {
+    if (!audioContext || audioContext.state !== 'running') return;
+    const notes = urgent ? [880, 660, 880, 660] : [880, 1175];
+    notes.forEach((frequency, index) => {
+        const start = audioContext.currentTime + index * 0.18;
+        const oscillator = audioContext.createOscillator();
+        const gain = audioContext.createGain();
+        oscillator.frequency.value = frequency;
+        gain.gain.setValueAtTime(0.0001, start);
+        gain.gain.exponentialRampToValueAtTime(0.25, start + 0.02);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.16);
+        oscillator.connect(gain).connect(audioContext.destination);
+        oscillator.start(start);
+        oscillator.stop(start + 0.17);
+    });
+    navigator.vibrate?.(urgent ? [300, 120, 300] : [200]);
+}
+
+function showToast({ title, body, url, urgent }) {
+    const toast = document.createElement('a');
+    toast.href = url || '#';
+    toast.setAttribute('role', 'alert');
+    toast.className = `fixed inset-x-3 top-3 z-[2147482000] mx-auto block max-w-md rounded-lg border p-3 shadow-lg ${urgent
+        ? 'border-red-200 bg-red-50 text-red-900 dark:border-red-500/40 dark:bg-red-950 dark:text-red-100'
+        : 'border-slate-200 bg-white text-slate-900 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-100'}`;
+    const heading = document.createElement('span');
+    heading.className = 'block text-sm font-semibold';
+    heading.textContent = title;
+    const text = document.createElement('span');
+    text.className = 'mt-0.5 block text-xs opacity-80';
+    text.textContent = body;
+    toast.append(heading, text);
+    document.body.appendChild(toast);
+    setTimeout(() => toast.remove(), urgent ? 15000 : 8000);
+}
+
+function installForegroundAlerts() {
+    if (!('serviceWorker' in navigator)) return;
+    ['pointerdown', 'keydown', 'touchstart'].forEach((type) => window.addEventListener(type, unlockAudio, { once: true, passive: true }));
+    navigator.serviceWorker.addEventListener('message', (event) => {
+        if (event.data?.type !== 'impact:push') return;
+        showToast(event.data);
+        chime(event.data.urgent);
+    });
+    // Aplikasi dibuka: angka di ikon dihapus.
+    const clearBadge = () => document.visibilityState === 'visible' && navigator.clearAppBadge?.().catch(() => {});
+    clearBadge();
+    document.addEventListener('visibilitychange', clearBadge);
+}
+
 export function initPush() {
     if (!config()) return;
     installLogoutHook();
+    installGate();
+    installForegroundAlerts();
     backgroundResync();
 }
 
@@ -122,6 +322,7 @@ export function pushToggle(variant = 'row') {
     return {
         variant,
         configured: !!config(),
+        required: !!config()?.required,
         supported: supportsPush(),
         needsInstall: detectPlatform() === 'ios' && !isStandalone(),
         permission: 'Notification' in window ? Notification.permission : 'unsupported',
@@ -135,6 +336,13 @@ export function pushToggle(variant = 'row') {
             if (!this.configured) return false;
             if (this.variant !== 'banner') return true;
             return !this.dismissed && !this.active && this.permission !== 'denied' && (this.supported || this.needsInstall);
+        },
+
+        get soundHint() {
+            if (!this.active || this.permission !== 'granted') return '';
+            if (detectPlatform() === 'ios') return 'Agar berbunyi: Pengaturan iPhone → Notifikasi → IMPACT → aktifkan Suara dan Banner, gaya banner Persisten. Matikan mode senyap/Fokus.';
+            if (detectPlatform() === 'android') return 'Agar berbunyi: tekan lama notifikasi IMPACT → Pengaturan → pilih Default/Beri tahu (bukan Senyap).';
+            return '';
         },
 
         get status() {

@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Services\Push\FcmClient;
 use App\Services\Push\PushNotifier;
 use App\Services\TelegramWebhookEventService;
+use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -241,5 +242,27 @@ class PushNotificationTest extends TestCase
         $this->actingAs($mitra)->get('/admin/push-log')->assertForbidden();
         $this->actingAs(User::find(9))->get('/admin/push-log')->assertOk()
             ->assertSee('Log Push Notification')->assertSee('Dry-run')->assertSee('Tes notifikasi IMPACT');
+    }
+
+    public function test_page_config_marks_notification_permission_required_for_field_and_escalation_roles(): void
+    {
+        config([
+            'push.firebase' => ['api_key' => 'web-key', 'project_id' => 'impact-uji', 'messaging_sender_id' => '1', 'app_id' => '1:1:web:1', 'vapid_public_key' => 'BKey'],
+            'push.required_roles' => ['waspang', 'sdi'],
+        ]);
+        $pushConfig = function (int $userId): array {
+            $this->actingAs(User::find($userId));
+            preg_match('/window\.__impactPush = (\{.*?\});/', Blade::render('<x-pwa-head />'), $match);
+
+            return json_decode($match[1], true);
+        };
+
+        config(['push.enabled' => true]);
+        $this->assertTrue($pushConfig(7)['required'], 'Mitra wajib mengizinkan notifikasi.');
+        $this->assertFalse($pushConfig(9)['required'], 'Superadmin tidak dikunci.');
+        $this->assertSame(url('/logout'), $pushConfig(7)['logoutUrl']);
+
+        config(['push.enabled' => false]);
+        $this->assertFalse($pushConfig(7)['required'], 'Mode dry-run tidak mengunci layar.');
     }
 }
