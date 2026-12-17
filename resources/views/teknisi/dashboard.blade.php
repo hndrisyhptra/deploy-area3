@@ -64,6 +64,9 @@
         </div>
     </div>
 
+    {{-- AJAKAN INSTALL PWA (hilang setelah terpasang / ditutup 7 hari) --}}
+    <x-pwa-install variant="banner" class="px-4 mt-6" />
+
     {{-- AKSI CEPAT NAVIGASI --}}
     <div class="px-4 mt-6">
         <h2 class="text-xs font-black text-slate-400 uppercase tracking-wider mb-3">Aksi Cepat</h2>

@@ -78,6 +78,10 @@ Route::middleware(['auth'])->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])
         ->name('dashboard');
 
+    // PWA: cek sesi + token CSRF terbaru untuk antrean eviden offline di HP.
+    Route::get('/pwa/session', \App\Http\Controllers\PwaSessionController::class)
+        ->name('pwa.session');
+
     // Profile akun sendiri -- tidak berisiko privilege escalation, dibiarkan
     // terbuka untuk semua role yang sudah login.
     Route::get('/profile', [ProfileController::class, 'edit'])
@@ -417,7 +421,7 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
 
     // Route untuk Replace Eviden (Update)
     Route::post('/waspang/evidence/{id}/replace', [\App\Http\Controllers\WaspangController::class, 'replace'])
-        ->name('waspang.evidence.replace');
+        ->name('waspang.evidence.replace')->middleware(['evidence.queue', 'live.camera']);
 
     /*
     |--------------------------------------------------------------------------
@@ -426,10 +430,10 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
     */
 
     Route::post('/waspang/projects/{id}/evidence/upload', [WaspangController::class, 'uploadEvidence'])
-    ->name('waspang.evidence.upload');
+    ->name('waspang.evidence.upload')->middleware(['evidence.queue', 'live.camera']);
 
     Route::post('/waspang/projects/{project}/finishing/pelabelan', [WaspangController::class, 'storeLabelingSelection'])
-        ->name('waspang.projects.labeling.store');
+        ->name('waspang.projects.labeling.store')->middleware(['evidence.queue', 'live.camera']);
 
     Route::delete('/waspang/evidence/{id}/delete', [WaspangController::class, 'deleteEvidence'])
     ->name('waspang.evidence.delete');
@@ -444,10 +448,10 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
         ->name('waspang.notifications.delete');
 
     Route::post('/waspang/projects/{project}/issues', [WaspangController::class, 'storeIssue'])
-            ->name('waspang.projects.issues.store');
+            ->name('waspang.projects.issues.store')->middleware(['evidence.queue', 'live.camera']);
 
     Route::post('/waspang/projects/{project}/issues/resume', [WaspangController::class, 'resumeIssue'])
-            ->name('waspang.projects.issues.resume');
+            ->name('waspang.projects.issues.resume')->middleware(['evidence.queue', 'live.camera']);
 
     // Stage 4: toggle "Tidak Ada" (N/A) per item pengukuran (gate nyata
     // lop_measurement_checks -- lihat Project::progressSummary()).
@@ -502,7 +506,7 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
 
     // Material Delivery
     Route::post('/waspang/projects/{project}/material-delivery/finish', [WaspangController::class, 'finishMaterialDelivery'])
-        ->name('waspang.material-delivery.finish');
+        ->name('waspang.material-delivery.finish')->middleware(['evidence.queue', 'live.camera']);
 
     // Tombol final "Lanjut ke Persiapan Instalasi / Step 2 Instalasi" --
     // muncul setelah semua 5 sub-step Persiapan beres.
@@ -511,7 +515,7 @@ Route::middleware(['auth', 'role:waspang'])->group(function () {
 
     // Kronologi universal (semua step)
     Route::post('/waspang/projects/{project}/kronologi', [WaspangController::class, 'storeKronologi'])
-        ->name('waspang.kronologi.store');
+        ->name('waspang.kronologi.store')->middleware(['evidence.queue', 'live.camera']);
 });
 
 /*
@@ -975,25 +979,25 @@ Route::middleware(['auth', 'role:teknisi,waspang', \App\Http\Middleware\CheckPt2
     Route::get('/survey/{lop_id}', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step1'])->name('step1');
     Route::post('/survey/{lop_id}', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep1'])->name('storeStep1');
     Route::get('/survey/{lop_id}/eviden', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step1Eviden'])->name('step1Eviden');
-    Route::post('/survey/{lop_id}/eviden', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep1Eviden'])->name('storeStep1Eviden');
+    Route::post('/survey/{lop_id}/eviden', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep1Eviden'])->name('storeStep1Eviden')->middleware(['evidence.queue', 'live.camera']);
 
     // ==========================================
     // MANAJEMEN EVIDEN (HAPUS & REPLACE)
     // ==========================================
     Route::delete('/eviden/{id}', [\App\Http\Controllers\TeknisiPt2Controller::class, 'deleteEvidence'])->name('deleteEvidence');
-    Route::post('/eviden/{id}/replace', [\App\Http\Controllers\TeknisiPt2Controller::class, 'replaceEvidence'])->name('replaceEvidence'); // <-- TAMBAHAN BARU
+    Route::post('/eviden/{id}/replace', [\App\Http\Controllers\TeknisiPt2Controller::class, 'replaceEvidence'])->name('replaceEvidence')->middleware(['evidence.queue', 'live.camera']);
 
     // Step 2: Eviden Progress Instalasi
     Route::get('/survey/{lop_id}/step2', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step2Eviden'])->name('step2Eviden');
-    Route::post('/survey/{lop_id}/step2', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep2Eviden'])->name('storeStep2Eviden');
+    Route::post('/survey/{lop_id}/step2', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep2Eviden'])->name('storeStep2Eviden')->middleware(['evidence.queue', 'live.camera']);
 
     // Step 3: Eviden Finishing (Redaman ODP)
     Route::get('/survey/{lop_id}/step3', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step3Eviden'])->name('step3Eviden');
-    Route::post('/survey/{lop_id}/step3', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep3Eviden'])->name('storeStep3Eviden');
+    Route::post('/survey/{lop_id}/step3', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep3Eviden'])->name('storeStep3Eviden')->middleware(['evidence.queue', 'live.camera']);
 
     // Step 4: Dismantle Material
     Route::get('/survey/{lop_id}/step4', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step4Eviden'])->name('step4Eviden');
-    Route::post('/survey/{lop_id}/step4', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep4Eviden'])->name('storeStep4Eviden');
+    Route::post('/survey/{lop_id}/step4', [\App\Http\Controllers\TeknisiPt2Controller::class, 'storeStep4Eviden'])->name('storeStep4Eviden')->middleware(['evidence.queue', 'live.camera']);
 
     // Step 5: Mancore & Submit Approval
     Route::get('/survey/{lop_id}/step5', [\App\Http\Controllers\TeknisiPt2Controller::class, 'step5'])->name('step5');

@@ -982,7 +982,9 @@ class Pt3PreparationWorkflowTest extends TestCase
         DB::table('designators')->where('designator', 'M-CABLE')->update(['progress_category' => 'TIANG']);
         DB::table('boq_items')->where('id_boq', $installationUpload['boq_item_id'])->update(['quantity_plan' => 3]);
         $this->get($installation)->assertOk()->assertSee('Tiang 1')->assertSee('Tiang 2')->assertSee('Tiang 3')
-            ->assertSee('Unggah foto Tiang 2 Eviden Pemasangan')->assertSee('Wajib EXIF kamera')->assertSee('exif-js');
+            ->assertSee('Unggah foto Tiang 2 Eviden Pemasangan')->assertSee('Wajib EXIF kamera')->assertSee('exif-js')
+            ->assertSee('<meta name="impact-live-camera" content="required">', false)
+            ->assertSee('<link rel="manifest" href="/manifest.webmanifest">', false);
         $this->post($upload, $installationUpload + [
             'photos' => [$this->installationPhoto()],
         ], $jsonHeaders)->assertUnprocessable()->assertJsonValidationErrors('installation_unit');

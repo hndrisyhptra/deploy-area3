@@ -136,6 +136,8 @@
                     <input
                         type="checkbox"
                         name="remember"
+                        value="1"
+                        @checked(old('remember', true))
                         class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
 
                     <span class="ml-2 text-sm text-gray-600">
@@ -165,6 +167,9 @@
             </button>
 
         </form>
+
+        {{-- PWA: tawarkan pemasangan di HP (tersembunyi di desktop tanpa dukungan install) --}}
+        <x-pwa-install class="mt-6" />
 
         <div class="mt-12 text-sm text-gray-400">
             © {{ date('Y') }} {{ config('app.name') }}

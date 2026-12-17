@@ -11,6 +11,10 @@ Artisan::command('inspire', function () {
 Schedule::command('imports:cleanup --days=30')
     ->dailyAt('02:00');
 
+// Tanda terima idempotensi antrean eviden HP (lebih dari 90 hari).
+Schedule::command('model:prune', ['--model' => [\App\Models\EvidenceUploadReceipt::class]])
+    ->dailyAt('02:15');
+
 // Reminder PT3 berdasarkan due date milestone Kurva-S.
 Schedule::command('webhook:publish-stale-project-reminders --grace-days=0')
     ->dailyAt('08:00');

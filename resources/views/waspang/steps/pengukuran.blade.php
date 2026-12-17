@@ -623,6 +623,8 @@ if(btnClear) {
 }
 
 window.compressImage = function(file, maxWidth = 1280, quality = 0.75) {
+    // Foto Kamera Live sudah berukuran wajar & membawa EXIF; jangan dikompres ulang (canvas menghapus EXIF).
+    if (window.ImpactLiveCamera?.isLiveCapture(file)) return Promise.resolve(file);
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = (event) => {

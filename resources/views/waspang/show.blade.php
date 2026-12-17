@@ -497,6 +497,8 @@ document.addEventListener('DOMContentLoaded', function () {
 // JPEG quality 0.75) sebelum diupload, supaya ukuran file tetap kecil
 // walau tanpa validasi kamera-asli.
 function compressImage(file, maxWidth = 1280, quality = 0.75) {
+    // Foto Kamera Live sudah berukuran wajar & membawa EXIF; jangan dikompres ulang (canvas menghapus EXIF).
+    if (window.ImpactLiveCamera?.isLiveCapture(file)) return Promise.resolve(file);
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = (event) => {

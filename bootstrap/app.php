@@ -15,6 +15,7 @@ return Application::configure(basePath: dirname(__DIR__))
     $middleware->web(append: [
         \App\Http\Middleware\PreventBackHistory::class,
         \App\Http\Middleware\TrackLastActivity::class,
+        \App\Http\Middleware\EnforceOfficeIdleTimeout::class,
     ]);
 
     // Dipakai oleh routes/api.php untuk mengamankan endpoint webhook
@@ -26,6 +27,10 @@ return Application::configure(basePath: dirname(__DIR__))
     $middleware->alias([
         'verify.webhook.token' => \App\Http\Middleware\VerifyWebhookApiToken::class,
         'role' => \App\Http\Middleware\CheckRole::class,
+        // Foto eviden lapangan wajib dari Kamera Live IMPACT (config/evidence.php).
+        'live.camera' => \App\Http\Middleware\EnsureLiveCameraEvidence::class,
+        // Unggahan antrean HP: kirim ulang dengan X-Idempotency-Key tidak membuat eviden ganda.
+        'evidence.queue' => \App\Http\Middleware\IdempotentEvidenceUpload::class,
     ]);
     })
     ->withExceptions(function (Exceptions $exceptions): void {

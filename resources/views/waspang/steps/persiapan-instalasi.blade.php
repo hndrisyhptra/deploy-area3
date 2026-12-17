@@ -237,6 +237,8 @@ let uploadAcceptsPdf = false;
 // Tidak ada validasi metadata (EXIF) -- setiap foto (bukan PDF) otomatis
 // dikompres (resize max width 1280px, JPEG quality 0.75) sebelum diupload.
 function compressImage(file, maxWidth = 1280, quality = 0.75) {
+    // Foto Kamera Live sudah berukuran wajar & membawa EXIF; jangan dikompres ulang (canvas menghapus EXIF).
+    if (window.ImpactLiveCamera?.isLiveCapture(file)) return Promise.resolve(file);
     return new Promise((resolve) => {
         const reader = new FileReader();
         reader.onload = (event) => {

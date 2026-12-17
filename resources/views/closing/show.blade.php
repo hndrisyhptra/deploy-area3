@@ -87,7 +87,7 @@
                 Upload {{ \App\Models\LopClosing::STEPS[$next][1] }}
                 <span class="block text-xs font-normal text-slate-500 dark:text-slate-400">{{ $next === 'appointment' ? 'Wajib' : 'Opsional' }} · Maks {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB</span>
             </label>
-            <input id="closing-document" name="document" type="file" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp" @required($next === 'appointment')
+            <input id="closing-document" name="document" type="file" data-live-camera="off" accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp" @required($next === 'appointment')
                    class="block w-full rounded-lg border border-slate-200 px-3 py-2 text-sm dark:border-slate-700">
             <button type="submit" class="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-blue-700">{{ $submitLabel }}</button>
         </form>

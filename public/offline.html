@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#1565D8">
+    <title>IMPACT - Tidak ada koneksi</title>
+    <link rel="icon" type="image/png" href="/images/pwa/icon-192.png">
+    <style>
+        :root { color-scheme: light dark; }
+        * { box-sizing: border-box; }
+        body {
+            margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+            padding: 24px; background: #f8fafc; color: #0f172a;
+            font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+        }
+        .card { width: 100%; max-width: 360px; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 8px; background: #fff; text-align: center; }
+        img { width: 72px; height: 72px; }
+        h1 { margin: 16px 0 8px; font-size: 18px; }
+        p { margin: 0; font-size: 14px; line-height: 1.5; color: #475569; }
+        button { margin-top: 20px; width: 100%; padding: 12px; border: 0; border-radius: 8px; background: #1565d8; color: #fff; font-size: 14px; font-weight: 600; }
+        @media (prefers-color-scheme: dark) {
+            body { background: #020617; color: #f1f5f9; }
+            .card { background: #0f172a; border-color: #1e293b; }
+            p { color: #94a3b8; }
+        }
+    </style>
+</head>
+<body>
+    <main class="card">
+        <img src="/images/pwa/icon-192.png" alt="">
+        <h1>Tidak ada koneksi internet</h1>
+        <p>Halaman IMPACT belum bisa dimuat. Periksa sinyal atau data seluler, lalu coba lagi.</p>
+        <button type="button" onclick="location.reload()">Coba lagi</button>
+    </main>
+</body>
+</html>

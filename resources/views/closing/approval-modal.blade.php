@@ -143,7 +143,7 @@
                     <span x-text="request?.action?.documentLabel"></span>
                     <span class="ml-1 text-xs font-medium text-slate-500 dark:text-slate-400" x-text="request?.action?.fileRequired ? 'Wajib' : 'Opsional'"></span>
                 </h3>
-                <input id="closing-approval-document" name="document" type="file" :required="request?.action?.fileRequired ?? false"
+                <input id="closing-approval-document" name="document" type="file" data-live-camera="off" :required="request?.action?.fileRequired ?? false"
                        accept=".pdf,.doc,.docx,.xls,.xlsx,.jpg,.jpeg,.png,.webp" aria-describedby="closing-upload-hint"
                        class="peer sr-only" @change="selectFile($event.target)" :disabled="!request?.action || saving">
                 <label for="closing-approval-document"
