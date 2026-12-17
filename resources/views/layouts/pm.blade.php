@@ -10,6 +10,8 @@
     
     <title>{{ config('app.name') }} - PM Module</title>
 
+    {{-- PWA + push notification (eskalasi SLA L2–L4 untuk akun kantor). --}}
+    <x-pwa-head />
     @vite(['resources/css/app.css', 'resources/js/app.js'])
 </head>
 

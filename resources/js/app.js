@@ -5,11 +5,14 @@ import collapse from '@alpinejs/collapse';
 import closingCaseModal from './closing-case-modal';
 import pt3ClosingDocument from './pt3-closing-document';
 import { pwaInstall, registerServiceWorker } from './pwa';
+import { initPush, pushToggle } from './push';
 
 registerServiceWorker();
+initPush();
 
 Alpine.plugin(collapse);
 Alpine.data('pwaInstall', pwaInstall);
+Alpine.data('pushToggle', pushToggle);
 Alpine.data('closingCaseModal', closingCaseModal);
 Alpine.data('pt3ClosingDocument', pt3ClosingDocument);
 

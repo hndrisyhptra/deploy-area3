@@ -6,6 +6,21 @@
 <meta name="application-name" content="IMPACT">
 <meta name="apple-mobile-web-app-title" content="IMPACT">
 <link rel="apple-touch-icon" href="{{ asset('images/pwa/apple-touch-icon.png') }}">
+@auth
+    @if(config('push.firebase.api_key') && config('push.firebase.vapid_public_key') && config('push.firebase.project_id'))
+        {{-- Konfigurasi web Firebase (nilai publik) untuk push notification. --}}
+        @php
+            $impactPushConfig = [
+                'apiKey' => config('push.firebase.api_key'),
+                'projectId' => config('push.firebase.project_id'),
+                'messagingSenderId' => config('push.firebase.messaging_sender_id'),
+                'appId' => config('push.firebase.app_id'),
+                'vapidKey' => config('push.firebase.vapid_public_key'),
+            ];
+        @endphp
+        <script>window.__impactPush = @json($impactPushConfig);</script>
+    @endif
+@endauth
 <script>
     window.__impactPwa = window.__impactPwa || { prompt: null, installed: false };
     window.addEventListener('beforeinstallprompt', function (event) {

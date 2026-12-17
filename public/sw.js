@@ -12,7 +12,7 @@
  */
 importScripts('/pwa/evidence-store.js');
 
-const SHELL = 'impact-shell-v2';
+const SHELL = 'impact-shell-v3';
 const PAGES = 'impact-pages-v1';
 const ASSETS = 'impact-assets-v1';
 const KEEP = [SHELL, PAGES, ASSETS];
@@ -191,4 +191,48 @@ self.addEventListener('message', (event) => {
     } else if (data.type === 'impact:sync') {
         event.waitUntil(syncQueue().catch(() => {}));
     }
+});
+
+// ---------------------------------------------------------------------------
+// Push notification (FCM data message → ditampilkan di sini)
+// ---------------------------------------------------------------------------
+
+self.addEventListener('push', (event) => {
+    let payload = {};
+    try {
+        payload = event.data ? event.data.json() : {};
+    } catch {
+        payload = { data: { body: event.data ? event.data.text() : '' } };
+    }
+    const data = payload.data || payload.notification || payload;
+    const title = data.title || 'IMPACT';
+
+    event.waitUntil(self.registration.showNotification(title, {
+        body: data.body || '',
+        icon: '/images/pwa/icon-192.png',
+        badge: '/images/pwa/icon-192.png',
+        tag: data.tag || undefined,
+        renotify: !!data.tag,
+        // Eskalasi tingkat tertinggi tetap tampil sampai ditindak.
+        requireInteraction: data.level === 'L4' || data.urgent === '1',
+        data: { url: data.url || '/dashboard', id: data.id || null },
+    }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+    event.notification.close();
+    const target = new URL((event.notification.data && event.notification.data.url) || '/dashboard', self.location.origin);
+    const url = target.origin === self.location.origin ? target.href : self.location.origin + '/dashboard';
+
+    event.waitUntil((async () => {
+        const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+        for (const client of windows) {
+            if (new URL(client.url).origin === self.location.origin && 'focus' in client) {
+                await client.focus();
+                if ('navigate' in client) return client.navigate(url);
+                return undefined;
+            }
+        }
+        return self.clients.openWindow(url);
+    })());
 });

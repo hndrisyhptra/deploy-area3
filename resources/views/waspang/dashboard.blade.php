@@ -61,6 +61,7 @@
 
     {{-- AJAKAN INSTALL PWA (hilang setelah terpasang / ditutup 7 hari) --}}
     <x-pwa-install variant="banner" class="px-4 mt-6" />
+    <x-push-toggle variant="banner" class="px-4 mt-3" />
 
     {{-- AKSI CEPAT NAVIGASI --}}
     <div class="px-4 mt-6">
