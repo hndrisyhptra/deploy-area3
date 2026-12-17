@@ -8,6 +8,12 @@
     
     <title>{{ config('app.name') }} - Pekerjaan PT2</title>
     <x-app-favicon />
+    <x-pwa-head />
+    {{-- Eviden foto wajib diambil langsung dari kamera aplikasi (resources/js/live-camera.js). --}}
+    <meta name="impact-live-camera" content="required">
+    {{-- Antrean eviden offline: foto & unggahan disimpan di HP dulu, dikirim saat online. --}}
+    <meta name="impact-user" content="{{ auth()->id() }}">
+    <script src="/pwa/evidence-store.js?v={{ @filemtime(public_path('pwa/evidence-store.js')) }}"></script>
     
     <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -21,7 +27,7 @@
         }
     </style>
 
-    @vite(['resources/css/app.css', 'resources/js/app.js'])
+    @vite(['resources/css/app.css', 'resources/js/app.js', 'resources/js/evidence-queue.js', 'resources/js/live-camera.js'])
 </head>
 <body class="bg-[#f7f6f2] text-gray-900 min-h-full antialiased selection:bg-blue-500 selection:text-white">
 

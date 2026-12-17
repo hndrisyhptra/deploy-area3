@@ -53,7 +53,7 @@
 
             <div>
                 <label class="text-xs font-black text-slate-600">Eviden Foto/File BA KP (Opsional)</label>
-                <input type="file" name="files[]" multiple accept="image/*,application/pdf"
+                <input type="file" name="files[]" multiple accept="image/*,application/pdf" data-live-camera="off"
                        class="mt-1.5 w-full text-xs" onchange="compressMixedFileInput(this)">
                 <p class="mt-1 text-[9.5px] text-slate-500">Foto dan PDF · Maks. {{ \App\Services\EvidenceUploadLimits::effectiveFileMiB() }} MB per berkas</p>
                 @error('files.*')

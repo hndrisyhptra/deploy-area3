@@ -48,4 +48,11 @@
     <FilesMatch "\.(?:css|js|woff2|svg|png|jpe?g|webp)$">
         Header append Vary Accept-Encoding
     </FilesMatch>
+
+    # Service worker & manifest PWA selalu dicek ulang (browser dan CDN)
+    # supaya pembaruan langsung diterima perangkat yang sudah memasang.
+    <FilesMatch "^(?:sw\.js|evidence-store\.js|manifest\.webmanifest|offline\.html)$">
+        Header set Cache-Control "no-cache, max-age=0"
+        Header unset Expires
+    </FilesMatch>
 </IfModule>

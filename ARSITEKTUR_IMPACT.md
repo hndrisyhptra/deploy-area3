@@ -16,6 +16,7 @@ IMPACT mengelola siklus pekerjaan PT3, PT2, dan PT2 UNTSEL mulai dari data IHLD 
 | Antrean | Impor IHLD dan BOQ memakai queue `imports`. Push webhook memakai `webhooks` dan ekspor GIS/CAD memakai `gis-cad`. |
 | Berkas | Referensi file dicatat di database. Eviden lapangan web memakai disk `public` pada alur yang sudah ada. Berkas pengajuan Closing dan dokumen PT3 memakai disk privat `local` dengan pemeriksaan akses pada route unduh. |
 | Integrasi | API webhook Telegram mendukung pull dan acknowledgement. Push JSON ke penerima eksternal tersedia jika diaktifkan dan worker berjalan. |
+| Mobile (PWA) | Layout Mitra/Teknisi dan login memuat `manifest.webmanifest` serta service worker `public/sw.js` (hanya fallback halaman offline, tanpa cache halaman berlogin). Komponen `<x-pwa-install>` menampilkan tombol Install. Foto eviden lapangan diambil lewat Kamera Live (`resources/js/live-camera.js`) dengan watermark dan EXIF metadata capture. Middleware `live.camera` menolak foto non-Kamera Live pada route upload lapangan, diatur `EVIDENCE_LIVE_CAMERA_REQUIRED`. Antrean offline (`public/pwa/evidence-store.js`, `resources/js/evidence-queue.js`) menyimpan foto dan unggahan di IndexedDB HP sebelum dikirim, lalu mengirim ulang saat online (halaman atau Background Sync) dengan `X-Idempotency-Key`. Middleware `evidence.queue` mencatat hasil di `evidence_upload_receipts` sehingga kirim ulang tidak membuat eviden ganda; `GET /pwa/session` memberi token CSRF terbaru. Halaman `/waspang/*` dan `/teknisi/*` yang pernah dibuka disimpan di cache service worker agar bisa dibuka offline, dan dihapus saat logout atau ganti akun. |
 
 ```mermaid
 flowchart LR
@@ -95,7 +96,7 @@ Admin, Super TIF, Officer, dan SDI Surveyor tetap memiliki akses pada fungsi exi
 
 ### Rancangan integrasi native mobile
 
-API native untuk login, daftar penugasan, detail, dan unggah eviden Mitra masih tahap rancangan. Route JSON web menggunakan sesi dan mengikuti kontrak internal halaman. Jika integrasi native disepakati, versi `/api/v1` dapat memakai layanan domain yang sama, autentikasi per perangkat, identitas kategori dan LOP, kontrak OpenAPI, dan kunci idempotensi untuk pengulangan upload. Backend menyediakan checklist, aksi yang diizinkan, dan hasil review agar aplikasi mobile bisa menampilkan kondisi server.
+Web Mitra/Teknisi kini dapat dipasang sebagai PWA dan memakai Kamera Live untuk eviden foto. Metadata capture (waktu, GPS, perangkat, `capture_id`) tersimpan di EXIF berkas, belum di kolom database. Eviden dapat diambil tanpa internet dan tetap tersimpan di HP sampai server menerimanya, termasuk setelah app crash. API native untuk login, daftar penugasan, detail, dan unggah eviden Mitra masih tahap rancangan. Route JSON web menggunakan sesi dan mengikuti kontrak internal halaman. Jika integrasi native disepakati, versi `/api/v1` dapat memakai layanan domain yang sama, autentikasi per perangkat, identitas kategori dan LOP, kontrak OpenAPI, dan kunci idempotensi untuk pengulangan upload. Backend menyediakan checklist, aksi yang diizinkan, dan hasil review agar aplikasi mobile bisa menampilkan kondisi server.
 
 ## 6. Operasional pengembangan
 

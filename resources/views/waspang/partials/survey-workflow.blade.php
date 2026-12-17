@@ -106,7 +106,7 @@
                             <i class="fa-solid fa-camera text-amber-500 text-lg"></i>
                             <p class="text-xs font-black text-amber-700 mt-1">Ambil / Pilih Foto Bukti Persetujuan</p>
                         </div>
-                        <input type="file" name="photos[]" id="surveyRedesignApprovalPhotoInput" accept="image/*" multiple class="hidden">
+                        <input type="file" name="photos[]" id="surveyRedesignApprovalPhotoInput" data-live-camera="off" accept="image/*" multiple class="hidden">
                     </label>
                     <div id="surveyRedesignApprovalPreview" class="grid grid-cols-4 gap-1.5"></div>
                     @error('photos')

@@ -31,6 +31,10 @@
         <env name="SESSION_DRIVER" value="array"/>
         <env name="PULSE_ENABLED" value="false"/>
         <env name="TELESCOPE_ENABLED" value="false"/>
+        <!-- Test domain memakai foto palsu; LiveCameraEvidenceMiddlewareTest mengaktifkannya sendiri. -->
+        <env name="EVIDENCE_LIVE_CAMERA_REQUIRED" value="false"/>
+        <!-- Test SLA memakai travelTo(); batas idle kantor diuji di EnforceOfficeIdleTimeoutTest. -->
+        <env name="SESSION_OFFICE_IDLE_MINUTES" value="0"/>
         <env name="NIGHTWATCH_ENABLED" value="false"/>
     </php>
 </phpunit>

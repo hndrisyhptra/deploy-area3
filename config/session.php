@@ -32,7 +32,17 @@ return [
     |
     */
 
-    'lifetime' => (int) env('SESSION_LIFETIME', 120),
+    'lifetime' => (int) env('SESSION_LIFETIME', 1440),
+
+    /*
+    | IMPACT: Mitra/Teknisi bekerja dari HP di lapangan yang sering tanpa
+    | sinyal, sehingga sesi berlaku penuh selama `lifetime` (24 jam).
+    | Akun kantor tetap keluar otomatis setelah `office_idle_minutes` tanpa
+    | aktivitas (App\Http\Middleware\EnforceOfficeIdleTimeout).
+    */
+    'field_roles' => ['waspang', 'teknisi'],
+
+    'office_idle_minutes' => (int) env('SESSION_OFFICE_IDLE_MINUTES', 120),
 
     'expire_on_close' => env('SESSION_EXPIRE_ON_CLOSE', false),
 
