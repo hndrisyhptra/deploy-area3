@@ -8,25 +8,29 @@ use App\Models\Customer;
 use App\Models\DesignatorPackagePrice;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
-use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 
 class DesignatorPriceController extends Controller
 {
+    private const CSV_HEADER = ['designator', 'price', 'type'];
+
     public function index(Request $request)
     {
         $search = $request->search;
         $customerId = $request->customer_id;
 
-        $query = DesignatorPackagePrice::with(['designator.customer', 'package'])
+        $query = DesignatorPackagePrice::with(['designator.customer', 'package.customer'])
             ->when($search, function ($q) use ($search) {
-                $q->whereHas('designator', function ($subQ) use ($search) {
-                    $subQ->where('designator', 'like', "%{$search}%")
-                         ->orWhere('item_name', 'like', "%{$search}%")
-                         ->orWhere('type', 'like', "%{$search}%");
-                })
-                ->orWhereHas('package', function ($subQ) use ($search) {
-                    $subQ->where('package_code', 'like', "%{$search}%")
-                         ->orWhere('package_name', 'like', "%{$search}%");
+                $q->where(function ($matches) use ($search) {
+                    $matches->whereHas('designator', function ($designator) use ($search) {
+                        $designator->where('designator', 'like', "%{$search}%")
+                            ->orWhere('item_name', 'like', "%{$search}%")
+                            ->orWhere('type', 'like', "%{$search}%");
+                    })->orWhereHas('package', function ($package) use ($search) {
+                        $package->where('package_code', 'like', "%{$search}%")
+                            ->orWhere('package_name', 'like', "%{$search}%");
+                    });
                 });
             })
             ->when($customerId, function ($q) use ($customerId) {
@@ -34,9 +38,10 @@ class DesignatorPriceController extends Controller
                 $q->whereHas('package', function ($subQ) use ($customerId) {
                     $subQ->where('customer_id', $customerId);
                 });
-            });
+            })
+            ->when($request->filled('package_id'), fn ($q) => $q->where('package_id', $request->integer('package_id')));
 
-        $prices = $query->latest()->paginate(10)->withQueryString();
+        $prices = $query->latest('updated_at')->orderByDesc('id_price')->paginate(10)->withQueryString();
 
         // Data master untuk modal tambah/edit manual
         $customers = Customer::active()->get();
@@ -56,7 +61,7 @@ class DesignatorPriceController extends Controller
         $request->validate([
             'designator_id' => 'required|exists:designators,id_designator',
             'package_id'    => 'required|exists:packages,id_package',
-            'price'         => 'required|numeric|min:0',
+            'price'         => 'required|digits_between:1,18',
         ]);
 
         DesignatorPackagePrice::updateOrCreate(
@@ -79,7 +84,7 @@ class DesignatorPriceController extends Controller
         $request->validate([
             'designator_id' => 'required|exists:designators,id_designator',
             'package_id'    => 'required|exists:packages,id_package',
-            'price'         => 'required|numeric|min:0',
+            'price'         => 'required|digits_between:1,18',
         ]);
 
         $price->update([
@@ -99,179 +104,138 @@ class DesignatorPriceController extends Controller
         return back()->with('success', 'Harga designator berhasil dihapus');
     }
 
+    public function downloadTemplate()
+    {
+        return response()->streamDownload(function () {
+            $output = fopen('php://output', 'w');
+            fputcsv($output, self::CSV_HEADER, ',', '"', '');
+            fclose($output);
+        }, 'template-khs.csv', ['Content-Type' => 'text/csv; charset=UTF-8']);
+    }
+
     public function import(Request $request)
     {
-        $request->validate([
-            'file'        => 'required|mimes:csv,txt',
+        $validated = $request->validate([
+            'file' => 'required|file|mimes:csv,txt',
             'customer_id' => 'required|exists:customers,id_customer',
-            'package_id'  => 'required|exists:packages,id_package', // <-- Tambahan validasi package_id
-        ]);
+            'package_id' => [
+                'required',
+                Rule::exists('packages', 'id_package')->where('customer_id', $request->integer('customer_id')),
+            ],
+        ], ['package_id.exists' => 'Pilih paket KHS milik customer yang dipilih.']);
 
-        $customerId = $request->customer_id;
-        $packageId  = $request->package_id; // <-- Ambil langsung dari request dropdown
-        
-        $filePath = $request->file('file')->getRealPath();
-        $file = fopen($filePath, 'r');
-
-        $firstLine = fgets($file);
-        $delimiter = (strpos($firstLine, ';') !== false) ? ';' : ',';
-        rewind($file);
-
-        $header = fgetcsv($file, 10000, $delimiter);
-        if (!$header) {
-            fclose($file);
-            return back()->with('error', 'Format file CSV tidak valid atau kosong.');
+        $file = fopen($request->file('file')->getRealPath(), 'r');
+        if ($file === false) {
+            return back()->withErrors(['file' => 'File CSV tidak dapat dibaca.']);
         }
-        $header = array_map('trim', $header);
 
-        $imported = 0;
-        $updated = 0;
-        $skipped = 0;
-        $rowNumber = 1;
-
-        $validationErrors = [];
-
-        DB::beginTransaction();
         try {
-            while (($row = fgetcsv($file, 10000, $delimiter)) !== false) {
-                $rowNumber++;
+            $headerOffset = fread($file, 3) === "\xEF\xBB\xBF" ? 3 : 0;
+            fseek($file, $headerOffset);
+            $firstLine = fgets($file) ?: '';
+            $headerRow = 1;
+            if (preg_match('/^sep=([,;])$/iD', trim($firstLine), $separator)) {
+                $delimiter = $separator[1];
+                $headerRow++;
+            } else {
+                $delimiter = str_contains($firstLine, ';') ? ';' : ',';
+                fseek($file, $headerOffset);
+            }
+            $header = fgetcsv($file, null, $delimiter, '"', '') ?: [];
+            $header = array_map(static fn ($column) => strtolower(trim($column ?? '')), $header);
 
-                if (count($row) === 1 && ($row[0] === null || trim($row[0]) === '')) {
-                    continue;
-                }
+            if (count($header) !== count(array_unique($header)) || array_diff(['designator', 'price'], $header)) {
+                return back()->withErrors(['file' => 'Header CSV wajib memiliki kolom designator dan price. Kolom type bersifat opsional.']);
+            }
 
-                if (count($row) !== count($header)) {
-                    $skipped++;
-                    continue;
-                }
+            [$imported, $updated, $unchanged] = DB::transaction(function () use ($file, $header, $headerRow, $delimiter, $validated) {
+                $imported = 0;
+                $updated = 0;
+                $unchanged = 0;
+                $rowNumber = $headerRow;
 
-                $data = array_combine($header, $row);
+                while (($row = fgetcsv($file, null, $delimiter, '"', '')) !== false) {
+                    $rowNumber++;
+                    if ($row === [null] || (count($row) === 1 && trim($row[0]) === '')) {
+                        continue;
+                    }
 
-                $designatorCode = strtoupper($this->cleanValue($data['designator'] ?? null) ?? '');
-                $priceValue     = $this->cleanNumber($data['price'] ?? null);
-                $type           = strtolower($this->cleanValue($data['type'] ?? '') ?? '');
+                    if (count($row) !== count($header)) {
+                        throw ValidationException::withMessages(['file' => "Baris {$rowNumber}: jumlah kolom berbeda dari header."]);
+                    }
 
-                $missingCols = [];
-                if (empty($designatorCode)) $missingCols[] = 'designator';
-                if ($priceValue === null) $missingCols[] = 'price (angka tidak valid)';
+                    $data = array_combine($header, $row);
+                    $code = trim($data['designator']);
+                    $priceValue = $this->wholeRupiah($data['price']);
+                    $type = strtolower(trim($data['type'] ?? ''));
 
-                if (!empty($missingCols)) {
-                    $validationErrors[] = "Baris {$rowNumber} -> kolom " . implode(', ', $missingCols) . " kosong/salah";
-                    continue;
-                }
+                    if ($code === '' || $priceValue === null) {
+                        throw ValidationException::withMessages(['file' => "Baris {$rowNumber}: isi kode designator dan harga dalam rupiah bulat, misalnya 12500."]);
+                    }
 
-                // Query pencarian designator berdasarkan customer_id
-                $designatorQuery = \App\Models\Designator::where('designator', $designatorCode)
-                    ->where('customer_id', $customerId);
+                    if ($type !== '' && ! in_array($type, ['material', 'jasa'], true)) {
+                        throw ValidationException::withMessages(['file' => "Baris {$rowNumber}: type harus material atau jasa."]);
+                    }
 
-                if ($type && in_array($type, ['material', 'jasa'])) {
-                    $designatorQuery->where('type', $type);
-                }
+                    $designators = Designator::forCustomer($validated['customer_id'])
+                        ->whereRaw('UPPER(designator) = ?', [strtoupper($code)])
+                        ->when($type !== '', fn ($query) => $query->where('type', $type))
+                        ->limit(2)
+                        ->pluck('id_designator');
 
-                $designators = $designatorQuery->get();
+                    if ($designators->count() !== 1) {
+                        $message = $designators->isEmpty()
+                            ? "Designator \"{$code}\" tidak ditemukan untuk customer dan tipe yang dipilih."
+                            : "Designator \"{$code}\" cocok dengan beberapa data master. Isi type atau periksa duplikat pada master.";
+                        throw ValidationException::withMessages(['file' => "Baris {$rowNumber}: {$message}"]);
+                    }
 
-                if ($designators->isEmpty()) {
-                    $validationErrors[] = "Baris {$rowNumber} -> Designator '{$designatorCode}' tidak ditemukan di Master Customer";
-                    continue;
-                }
-
-                // Proteksi Ambiguitas
-                if ($designators->count() > 1 && empty($type)) {
-                    $validationErrors[] = "Baris {$rowNumber} -> '{$designatorCode}' butuh kolom 'type' (material/jasa) karena ada 2 data di Master";
-                    continue;
-                }
-
-                foreach ($designators as $designator) {
-                    $price = \App\Models\DesignatorPackagePrice::updateOrCreate(
-                        [
-                            'designator_id' => $designator->id_designator,
-                            'package_id'    => $packageId,
-                        ],
-                        [
-                            'price' => $priceValue,
-                        ]
-                    );
+                    $price = DesignatorPackagePrice::updateOrCreate([
+                        'designator_id' => $designators->first(),
+                        'package_id' => $validated['package_id'],
+                    ], ['price' => $priceValue]);
 
                     if ($price->wasRecentlyCreated) {
                         $imported++;
-                    } else {
+                    } elseif ($price->wasChanged('price')) {
                         $updated++;
+                    } else {
+                        $unchanged++;
                     }
                 }
-            }
 
-            if (count($validationErrors) > 0) {
-                DB::rollBack();
-                fclose($file);
-                
-                $errorMsg = "Import dibatalkan! Silakan perbaiki CSV Anda: ";
-                $errorMsg .= implode(' | ', array_slice($validationErrors, 0, 4));
-                
-                if (count($validationErrors) > 4) {
-                    $errorMsg .= " | ...dan " . (count($validationErrors) - 4) . " error lainnya.";
+                if ($imported + $updated + $unchanged === 0) {
+                    throw ValidationException::withMessages(['file' => 'CSV belum berisi baris harga.']);
                 }
 
-                return back()->with('error', $errorMsg);
-            }
-
-            DB::commit();
-        } catch (\Exception $e) {
-            DB::rollBack();
+                return [$imported, $updated, $unchanged];
+            });
+        } finally {
             fclose($file);
-            Log::error('Import Harga Designator Gagal: ' . $e->getMessage());
-            return back()->with('error', 'Sistem error: ' . $e->getMessage());
         }
 
-        fclose($file);
-
-        return back()->with(
-            'success',
-            "Import harga selesai. {$imported} data baru, {$updated} diperbarui, {$skipped} baris dilewati."
-        );
+        return redirect()->route('designator-prices.index', [
+            'customer_id' => $validated['customer_id'],
+            'package_id' => $validated['package_id'],
+        ])->with('success', "Impor KHS selesai. {$imported} data baru, {$updated} diperbarui, {$unchanged} tetap.");
     }
 
-    private function cleanValue($value)
+    private function wholeRupiah(string $value): ?string
     {
-        if ($value === null) {
+        $value = preg_replace('/^Rp\s*/i', '', trim($value));
+
+        if (preg_match('/^([0-9]{1,3}(?:\.[0-9]{3})+)(?:,0+)?$/D', $value, $matches)) {
+            $digits = str_replace('.', '', $matches[1]);
+        } elseif (preg_match('/^([0-9]{1,3}(?:,[0-9]{3})+)(?:\.0+)?$/D', $value, $matches)) {
+            $digits = str_replace(',', '', $matches[1]);
+        } elseif (preg_match('/^([0-9]+)(?:[.,]0{1,2})?$/D', $value, $matches)) {
+            $digits = $matches[1];
+        } else {
             return null;
         }
 
-        $value = trim($value);
+        $digits = ltrim($digits, '0') ?: '0';
 
-        return $value === '' ? null : $value;
-    }
-
-    private function cleanNumber($value)
-    {
-        $value = $this->cleanValue($value);
-
-        if ($value === null) {
-            return null;
-        }
-
-        // Deteksi format US (contoh: 9,254.00) -> Hapus koma pemisah ribuan
-        if (strpos($value, ',') !== false && strpos($value, '.') !== false) {
-            if (strrpos($value, '.') > strrpos($value, ',')) {
-                $value = str_replace(',', '', $value); 
-            } else {
-                // Deteksi format ID (contoh: 9.254,00)
-                $value = str_replace('.', '', $value); 
-                $value = str_replace(',', '.', $value);
-            }
-        } 
-        // Jika hanya ada koma (contoh: 9254,50) -> jadikan titik untuk desimal MySQL
-        elseif (strpos($value, ',') !== false) {
-            $value = str_replace(',', '.', $value);
-        }
-        
-        // Hapus pemisah ribuan jika titiknya lebih dari 1 (contoh: 9.254.000)
-        if (substr_count($value, '.') > 1) {
-            $value = str_replace('.', '', $value);
-        }
-
-        // Bersihkan karakter selain angka dan titik desimal final
-        $value = preg_replace('/[^0-9.]/', '', $value);
-
-        return is_numeric($value) ? $value : null;
+        return strlen($digits) <= 18 ? $digits : null;
     }
 }

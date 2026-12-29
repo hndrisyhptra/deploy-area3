@@ -516,25 +516,6 @@ class ProjectController extends Controller
         return back()->with('success', 'Project berhasil dihapus');
     }
 
-    // FUNGSI KHUSUS MENGHAPUS ITEM DESIGNATOR SATUAN
-    public function destroyBoq(Request $request, $id)
-    {
-        $boqItem = BoqItem::findOrFail($id);
-
-        // Opsional: Cek jika BOQ sudah memiliki eviden, cegah penghapusan
-        if ($boqItem->quantity_actual > 0) {
-            return back()
-                ->with('error', 'Item ini tidak bisa dihapus karena sudah memiliki progres aktual lapangan.')
-                ->with('reopen_lop', $request->input('reopen_lop'));
-        }
-
-        $boqItem->delete();
-
-        return back()
-            ->with('success', 'Item Designator berhasil dihapus dari project.')
-            ->with('reopen_lop', $request->input('reopen_lop'));
-    }
-
     public function importCsv(Request $request)
     {
         $request->validate([

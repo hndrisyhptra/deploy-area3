@@ -244,10 +244,6 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif,officer'])->group(fu
     Route::post('/boq/store', [ProjectController::class, 'storeBoq'])
         ->name('boq.store');
 
-    // Route untuk menghapus item designator secara satuan
-    Route::delete('/projects/boq/{id}', [ProjectController::class, 'destroyBoq'])
-        ->name('projects.boq.destroy');
-
     Route::post('/projects/boq/store', [ProjectController::class, 'storeBoq'])
         ->name('projects.boq.store');
 
@@ -589,6 +585,9 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif'])->group(function (
 
     Route::post('/designator-prices/import', [DesignatorPriceController::class, 'import'])
         ->name('designator-prices.import');
+
+    Route::get('/designator-prices/template', [DesignatorPriceController::class, 'downloadTemplate'])
+        ->name('designator-prices.template');
 });
 
 /*
@@ -820,6 +819,8 @@ Route::middleware(['auth', 'role:'.implode(',', MasterDataDeletion::ROLES)])->gr
         ->whereIn('category', ['pt3', 'pt2', 'pt2_untsel'])->whereNumber('lop')->name('admin.data-ihld.destroy');
     Route::delete('/admin/import/admin/data-boq/{lop}/{item?}', [MasterDataDeletionController::class, 'destroyBoq'])
         ->whereNumber(['lop', 'item'])->name('admin.data-boq.destroy');
+    Route::delete('/projects/boq/{id}', [MasterDataDeletionController::class, 'destroyLegacyBoq'])
+        ->whereNumber('id')->name('projects.boq.destroy');
 });
 
 Route::prefix('pt3/preparation')->name('pt3.preparation.')->middleware('auth')->group(function () {

@@ -47,7 +47,7 @@ class Pt3PreparationWorkflowTest extends TestCase
             CREATE TABLE boq_items (id_boq INTEGER PRIMARY KEY, lop_id INTEGER, project_id INTEGER,
                 designator TEXT, item_name TEXT, unit TEXT, quantity_plan INTEGER, designator_id INTEGER, quantity_actual REAL);
             CREATE TABLE designators (id_designator INTEGER PRIMARY KEY, customer_id INTEGER, designator TEXT, pair_code TEXT, item_name TEXT, unit TEXT, type TEXT);
-            CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price REAL);
+            CREATE TABLE designator_package_prices (id_price INTEGER PRIMARY KEY, designator_id INTEGER, package_id INTEGER, price TEXT);
             CREATE TABLE pt2_assignments (id_pt2_assignment INTEGER PRIMARY KEY, pt2_lop_id INTEGER,
                 pt2_project_id INTEGER, teknisi_id INTEGER, assigned_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE pt2_boq_items (id_pt2_boq INTEGER PRIMARY KEY, pt2_project_id INTEGER, pt2_lop_id INTEGER,
@@ -2037,7 +2037,7 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseHas('projects', ['id_project' => $lop->project_id]);
     }
 
-    public function test_master_ihld_deletion_checks_pt2_program_and_preserves_assigned_lops(): void
+    public function test_master_ihld_deletion_checks_pt2_program_and_removes_related_work(): void
     {
         $superadmin = $this->account('superadmin');
         DB::table('pt2_projects')->insert(['id_pt2_project' => 1, 'program' => \App\Models\Pt2Project::PROGRAM_UNTSEL]);
@@ -2047,19 +2047,22 @@ class Pt3PreparationWorkflowTest extends TestCase
         $route = route('admin.data-ihld.destroy', ['pt2_untsel', 1]);
         $this->actingAs($superadmin)->delete(route('admin.data-ihld.destroy', ['pt2', 1]))->assertNotFound();
         DB::table('pt2_assignments')->insert(['id_pt2_assignment' => 1, 'pt2_lop_id' => 1, 'pt2_project_id' => 1]);
-        $this->delete($route)->assertSessionHas('master_delete_error');
-        $this->assertDatabaseHas('pt2_boq_items', ['pt2_lop_id' => 1]);
+        DB::table('pt2_evidences')->insert(['pt2_lop_id' => 1, 'pt2_project_id' => 1, 'file_path' => 'evidences/pt2/target.jpg']);
+        Storage::disk('public')->put('evidences/pt2/target.jpg', 'photo');
 
-        DB::table('pt2_assignments')->where('id_pt2_assignment', 1)->delete();
         $this->delete($route)->assertSessionHas('master_delete_success');
         $this->assertDatabaseMissing('pt2_lops', ['id_pt2_lop' => 1]);
         $this->assertDatabaseMissing('pt2_boq_items', ['pt2_lop_id' => 1]);
+        $this->assertDatabaseMissing('pt2_evidences', ['pt2_lop_id' => 1]);
+        $this->assertDatabaseMissing('pt2_assignments', ['pt2_lop_id' => 1]);
         $this->assertDatabaseHas('pt2_projects', ['id_pt2_project' => 1]);
+        Storage::disk('public')->assertMissing('evidences/pt2/target.jpg');
     }
 
     public function test_data_boq_opens_and_limits_totals_to_the_selected_branch(): void
     {
         DB::statement('ALTER TABLE lops ADD COLUMN pid_sap TEXT');
+        DB::table('designator_package_prices')->insert(['designator_id' => 1, 'package_id' => 1, 'price' => 12500.50]);
         (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
         (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
         (require database_path('migrations/2026_12_12_120000_add_location_scope_to_users.php'))->up();
@@ -2074,6 +2077,8 @@ class Pt3PreparationWorkflowTest extends TestCase
                 ->assertOk()
                 ->assertSee('BOQ Dalam Wilayah')
                 ->assertDontSee('BOQ Luar Wilayah')
+                ->assertSee('"unit_price":"Rp 12.501"', false)
+                ->assertSee('"total_price":"Rp 125.005"', false)
                 ->assertViewHas('totalLopBoq', 1)
                 ->assertViewHas('belumAssign', 1);
 
@@ -2089,8 +2094,71 @@ class Pt3PreparationWorkflowTest extends TestCase
         }
     }
 
+    public function test_khs_template_import_and_manual_prices_use_whole_rupiah(): void
+    {
+        DB::statement('ALTER TABLE designator_package_prices ADD COLUMN created_at TEXT');
+        DB::statement('ALTER TABLE designator_package_prices ADD COLUMN updated_at TEXT');
+        DB::table('designators')->where('id_designator', 1)->update(['type' => 'material']);
+        DB::table('packages')->insert(['id_package' => 2, 'customer_id' => 2, 'package_name' => 'Paket lain']);
+        DB::table('packages')->insert(['id_package' => 3, 'customer_id' => 1, 'package_name' => 'Paket pembanding']);
+        $this->actingAs($this->account('superadmin'));
+
+        $template = $this->get(route('designator-prices.template'))
+            ->assertDownload('template-khs.csv')->streamedContent();
+        $this->assertSame("designator,price,type\n", $template);
+
+        $this->post(route('designator-prices.import'), [
+            'customer_id' => 1, 'package_id' => 1,
+            'file' => UploadedFile::fake()->createWithContent('harga.csv', $template."M-CABLE,12500,material\n"),
+        ])->assertRedirect(route('designator-prices.index', ['customer_id' => 1, 'package_id' => 1]))
+            ->assertSessionHas('success', 'Impor KHS selesai. 1 data baru, 0 diperbarui, 0 tetap.');
+        $this->assertDatabaseHas('designator_package_prices', ['designator_id' => 1, 'package_id' => 1, 'price' => 12500]);
+        DB::table('designator_package_prices')->insert([
+            'designator_id' => 1, 'package_id' => 3, 'price' => 99000,
+        ]);
+
+        $this->post(route('designator-prices.import'), [
+            'customer_id' => 1, 'package_id' => 1,
+            'file' => UploadedFile::fake()->createWithContent('excel.csv', "\xEF\xBB\xBFsep=;\r\nDESIGNATOR;PRICE;TYPE\r\nM-CABLE;Rp 15.750;MATERIAL\r\n"),
+        ])->assertSessionHas('success', 'Impor KHS selesai. 0 data baru, 1 diperbarui, 0 tetap.');
+        $this->assertSame('15750', DB::table('designator_package_prices')->where('id_price', 1)
+            ->where('designator_id', 1)->where('package_id', 1)->value('price'));
+        $this->assertDatabaseHas('designator_package_prices', ['designator_id' => 1, 'package_id' => 3, 'price' => 99000]);
+        $this->assertDatabaseCount('designator_package_prices', 2);
+        $this->get(route('designator-prices.index', ['customer_id' => 1, 'package_id' => 1, 'search' => 'M-CABLE']))
+            ->assertOk()->assertSee('15.750')->assertDontSee('99.000')->assertDontSee('15.750,00');
+
+        $this->post(route('designator-prices.import'), [
+            'customer_id' => 1, 'package_id' => 1,
+            'file' => UploadedFile::fake()->createWithContent('harga.csv', $template."M-CABLE,15750,material\n"),
+        ])->assertSessionHas('success', 'Impor KHS selesai. 0 data baru, 0 diperbarui, 1 tetap.');
+
+        $this->post(route('designator-prices.import'), [
+            'customer_id' => 1, 'package_id' => 1,
+            'file' => UploadedFile::fake()->createWithContent('salah.csv', "designator;price\nM-CABLE;18000\nM-CABLE;12500,50\n"),
+        ])->assertSessionHasErrors('file');
+        $this->assertDatabaseHas('designator_package_prices', ['designator_id' => 1, 'package_id' => 1, 'price' => 15750]);
+
+        $this->post(route('designator-prices.import'), [
+            'customer_id' => 1, 'package_id' => 2,
+            'file' => UploadedFile::fake()->createWithContent('harga.csv', $template."M-CABLE,12500,material\n"),
+        ])->assertSessionHasErrors('package_id');
+
+        $this->put(route('designator-prices.update', 1), [
+            'designator_id' => 1, 'package_id' => 1, 'price' => '12500.50',
+        ])->assertSessionHasErrors('price');
+        $this->put(route('designator-prices.update', 1), [
+            'designator_id' => 1, 'package_id' => 1, 'price' => '12500',
+        ])->assertSessionHas('success');
+        $this->get(route('designator-prices.index'))->assertOk()
+            ->assertSee('Download Template CSV')
+            ->assertSee('Rp 12.500')
+            ->assertDontSee('12.500,00');
+    }
+
     public function test_master_boq_deletion_protects_evidence_and_reopens_preparation_when_plan_is_empty(): void
     {
+        DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
         $admin = $this->account('admin_tif');
         $outsider = $this->account('admin_tif');
         $outsider->update(['area_id' => 4]);
@@ -2110,22 +2178,99 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->actingAs($outsider)->delete($route)->assertNotFound();
         $this->actingAs($admin)->delete(route('admin.data-boq.destroy', [$lop->getKey(), $siblingItem]))
             ->assertNotFound();
+        DB::table('evidences')->insert([
+            'project_id' => $lop->project_id, 'lop_id' => $lop->getKey(), 'boq_item_id' => $item->id_boq,
+            'file_path' => 'evidences/target.jpg',
+        ]);
+        Storage::disk('public')->put('evidences/target.jpg', 'photo');
         $this->delete(route('admin.data-ihld.destroy', ['pt3', $lop->getKey()]))->assertSessionHas('master_delete_error');
-        DB::table('boq_items')->where('id_boq', $item->id_boq)->update(['quantity_actual' => 1]);
         $this->delete($route)->assertSessionHas('master_delete_error');
         $this->assertDatabaseHas('boq_items', ['id_boq' => $item->id_boq]);
+        Storage::disk('public')->assertExists('evidences/target.jpg');
 
-        DB::table('boq_items')->where('id_boq', $item->id_boq)->update(['quantity_actual' => null]);
-        $this->delete($route)->assertSessionHas('master_delete_success');
+        $lop->update(['status_progress' => 'golive', 'sdi_approval_status' => 'approved', 'is_golive' => true, 'golive_at' => now()]);
+        $this->actingAs($this->account('admin'))->delete($route)->assertForbidden();
+        $this->delete(route('projects.boq.destroy', $item->id_boq))->assertForbidden();
+        $this->actingAs($this->account('superadmin'))->delete($route)->assertSessionHas('master_delete_success');
         $this->assertDatabaseMissing('boq_items', ['id_boq' => $item->id_boq]);
+        $this->assertDatabaseMissing('evidences', ['boq_item_id' => $item->id_boq]);
+        Storage::disk('public')->assertMissing('evidences/target.jpg');
         $this->assertDatabaseHas('boq_items', ['id_boq' => $siblingItem]);
         $this->assertSame('inisiasi', $lop->fresh()->status_progress);
+        $this->assertFalse((bool) $lop->fresh()->is_golive);
+        $this->assertNull($lop->fresh()->golive_at);
         $this->assertSame('draft', $preparation->fresh()->review_status);
         $this->assertEquals($started, $preparation->fresh()->go_deploy_started_at);
         $this->assertDatabaseHas('lop_stage_histories', ['lop_id' => $lop->getKey(), 'stage_code' => 'go_deploy']);
 
         $this->uploadBoq($admin, $lop->id_ihld, 12);
         $this->assertSame('go_deploy', $lop->fresh()->status_progress);
+        $preparation->update(['review_status' => 'assigned', 'mitra_id' => $this->account('waspang')->getKey()]);
+        $this->actingAs($admin)->delete($route)->assertSessionHas('master_delete_success');
+        $this->assertNull($preparation->fresh()->mitra_id);
+    }
+
+    public function test_superadmin_can_delete_one_boq_item_and_its_evidence(): void
+    {
+        DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
+        $admin = $this->account('admin_tif');
+        $lop = $this->importIhld($admin, "DELETE-ITEM,LOP Terpilih,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $target = DB::table('boq_items')->where('lop_id', $lop->getKey())->value('id_boq');
+        $otherItem = DB::table('boq_items')->insertGetId([
+            'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'quantity_plan' => 3,
+        ], 'id_boq');
+        foreach ([$target, $otherItem] as $itemId) {
+            DB::table('evidences')->insert([
+                'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'boq_item_id' => $itemId,
+                'file_path' => "evidences/item-{$itemId}.jpg",
+            ]);
+            Storage::disk('public')->put("evidences/item-{$itemId}.jpg", 'photo');
+        }
+
+        $this->actingAs($this->account('superadmin'))->delete(route('admin.data-boq.destroy', [$lop->getKey(), $target]))
+            ->assertSessionHas('master_delete_success');
+        $this->assertDatabaseMissing('boq_items', ['id_boq' => $target]);
+        $this->assertDatabaseHas('boq_items', ['id_boq' => $otherItem]);
+        $this->assertDatabaseMissing('evidences', ['boq_item_id' => $target]);
+        $this->assertDatabaseHas('evidences', ['boq_item_id' => $otherItem]);
+        Storage::disk('public')->assertMissing("evidences/item-{$target}.jpg");
+        Storage::disk('public')->assertExists("evidences/item-{$otherItem}.jpg");
+    }
+
+    public function test_superadmin_can_delete_a_pt3_ihld_with_evidence_and_keep_sibling_data(): void
+    {
+        DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
+        (require database_path('migrations/2026_12_13_110000_create_lop_closings_table.php'))->up();
+        $admin = $this->account('admin_tif');
+        $preparation = $this->importIhld($admin, "DELETE-WORK,LOP Terpilih,KUPANG\n");
+        $lop = $preparation->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $itemId = DB::table('boq_items')->where('lop_id', $lop->getKey())->value('id_boq');
+        $sibling = DB::table('lops')->insertGetId(['project_id' => $lop->project_id, 'id_ihld' => 'KEEP-WORK'], 'id_lop');
+        DB::table('evidences')->insert([
+            ['project_id' => $lop->project_id, 'lop_id' => null, 'boq_item_id' => $itemId, 'file_path' => 'evidences/linked.jpg'],
+            ['project_id' => $lop->project_id, 'lop_id' => $sibling, 'boq_item_id' => null, 'file_path' => 'evidences/sibling.jpg'],
+            ['project_id' => $lop->project_id, 'lop_id' => null, 'boq_item_id' => null, 'file_path' => 'evidences/unattributed.jpg'],
+        ]);
+        DB::table('lop_closings')->insert(['lop_id' => $lop->getKey(), 'request_path' => 'closing/pt3/target.pdf']);
+        Storage::disk('local')->put('closing/pt3/target.pdf', 'attachment');
+        foreach (['linked', 'sibling', 'unattributed'] as $photo) {
+            Storage::disk('public')->put("evidences/{$photo}.jpg", 'photo');
+        }
+
+        $this->actingAs($this->account('superadmin'))->delete(route('admin.data-ihld.destroy', ['pt3', $lop->getKey()]))
+            ->assertSessionHas('master_delete_success');
+
+        $this->assertDatabaseMissing('lops', ['id_lop' => $lop->getKey()]);
+        $this->assertDatabaseMissing('pt3_preparations', ['lop_id' => $lop->getKey()]);
+        $this->assertDatabaseMissing('lop_closings', ['lop_id' => $lop->getKey()]);
+        $this->assertDatabaseMissing('boq_items', ['id_boq' => $itemId]);
+        $this->assertDatabaseHas('lops', ['id_lop' => $sibling]);
+        $this->assertDatabaseCount('evidences', 2);
+        Storage::disk('local')->assertMissing('closing/pt3/target.pdf');
+        Storage::disk('public')->assertMissing('evidences/linked.jpg');
+        Storage::disk('public')->assertExists(['evidences/sibling.jpg', 'evidences/unattributed.jpg']);
     }
 
     private function importIhld(User $account, string $rows): Pt3Preparation

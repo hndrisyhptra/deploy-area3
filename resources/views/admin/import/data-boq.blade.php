@@ -245,8 +245,8 @@
                                         'unit' => $item->unit ?? '-',
                                         'quantity_plan' => (float) ($item->quantity_plan ?? 0),
                                         'quantity_actual' => (float) ($item->quantity_actual ?? 0),
-                                        'unit_price' => (float) ($item->unit_price ?? 0),
-                                        'total_price' => (float) ($item->total_price ?? 0),
+                                        'unit_price' => 'Rp ' . number_format((float) ($item->unit_price ?? 0), 0, ',', '.'),
+                                        'total_price' => 'Rp ' . number_format((float) ($item->total_price ?? 0), 0, ',', '.'),
                                     ];
                                 })->values();
 
@@ -264,9 +264,9 @@
                                     'totalItem' => $items->count(),
                                     'materialCount' => $materialCount,
                                     'jasaCount' => $jasaCount,
-                                    'totalJasa' => (float) $totalJasa,
-                                    'totalMaterial' => (float) $totalMaterial,
-                                    'totalPlan' => (float) $totalPlan,
+                                    'totalJasa' => 'Rp ' . number_format($totalJasa, 0, ',', '.'),
+                                    'totalMaterial' => 'Rp ' . number_format($totalMaterial, 0, ',', '.'),
+                                    'totalPlan' => 'Rp ' . number_format($totalPlan, 0, ',', '.'),
                                     'items' => $modalItems,
                                 ];
                             @endphp
@@ -323,9 +323,9 @@
                                         <button type="button"
                                                 @click="$dispatch('master-data-delete', @js([
                                                     'url' => route('admin.data-boq.destroy', ['lop' => $lop->id_lop]),
-                                                    'title' => 'Hapus BOQ Plan?',
+                                                    'title' => 'Hapus permanen BOQ Plan?',
                                                     'label' => $modalPayload['idIhld'] . ' · ' . $lop->lop_name,
-                                                    'description' => 'Seluruh item BOQ Plan pada LOP ini akan dihapus. Data IHLD tetap tersimpan.',
+                                                    'description' => 'Seluruh BOQ Plan, eviden, penugasan, dan data pekerjaan terkait akan dihapus. LOP kembali ke Inisiasi.',
                                                 ]))"
                                                 class="master-data-tooltip inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                                                 data-tooltip="Hapus BOQ Plan" title="Hapus BOQ Plan" aria-label="Hapus BOQ Plan {{ $lop->lop_name }}">
@@ -398,19 +398,19 @@
 
                     <div class="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                         <p class="text-xs font-bold text-slate-500 dark:text-slate-400">Total Jasa</p>
-                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="formatRupiah(selected.totalJasa)"></p>
+                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="selected.totalJasa"></p>
                         <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400"><span x-text="selected.jasaCount"></span> item jasa</p>
                     </div>
 
                     <div class="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                         <p class="text-xs font-bold text-slate-500 dark:text-slate-400">Total Material</p>
-                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="formatRupiah(selected.totalMaterial)"></p>
+                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="selected.totalMaterial"></p>
                         <p class="mt-1 text-[11px] text-slate-500 dark:text-slate-400"><span x-text="selected.materialCount"></span> item material</p>
                     </div>
 
                     <div class="rounded-lg border border-slate-200 bg-white p-4 dark:border-slate-800 dark:bg-slate-900">
                         <p class="text-xs font-bold text-slate-500 dark:text-slate-400">Total BOQ</p>
-                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="formatRupiah(selected.totalPlan)"></p>
+                        <p class="mt-1 text-lg font-black text-slate-900 dark:text-white" x-text="selected.totalPlan"></p>
                     </div>
                 </div>
 
@@ -455,14 +455,14 @@
                                     <th class="px-4 py-3 text-center text-xs font-black text-slate-500 uppercase">Unit</th>
                                     <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Qty Plan</th>
                                     <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Qty Actual</th>
-                                    <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Unit Price</th>
-                                    <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Total</th>
+                                    <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Harga Satuan</th>
+                                    <th class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Total Harga</th>
                                     <th class="px-4 py-3 text-center text-xs font-black text-slate-500 uppercase">Aksi</th>
                                 </tr>
                             </thead>
 
                             <tbody class="divide-y divide-slate-200 dark:divide-slate-800">
-                                <template x-for="(item, index) in selected.items" :key="`${item.designator}-${index}`">
+                                <template x-for="item in selected.items" :key="item.id_boq">
                                     <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/70">
                                         <td class="px-4 py-3 font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="item.designator"></td>
                                         <td class="px-4 py-3 whitespace-nowrap">
@@ -476,16 +476,16 @@
                                         <td class="px-4 py-3 text-center text-slate-600 dark:text-slate-300" x-text="item.unit"></td>
                                         <td class="px-4 py-3 text-right font-bold text-slate-900 dark:text-white" x-text="formatNumber(item.quantity_plan)"></td>
                                         <td class="px-4 py-3 text-right font-bold text-slate-900 dark:text-white" x-text="formatNumber(item.quantity_actual)"></td>
-                                        <td class="px-4 py-3 text-right text-slate-700 dark:text-slate-300 whitespace-nowrap" x-text="formatRupiah(item.unit_price)"></td>
-                                        <td class="px-4 py-3 text-right font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="formatRupiah(item.total_price)"></td>
+                                        <td class="px-4 py-3 text-right text-slate-700 dark:text-slate-300 whitespace-nowrap" x-text="item.unit_price"></td>
+                                        <td class="px-4 py-3 text-right font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="item.total_price"></td>
                                         <td class="px-4 py-3 text-center whitespace-nowrap">
                                             @if($canDelete)
                                                 <button type="button"
                                                         @click="$dispatch('master-data-delete', {
                                                             url: boqDeleteUrl(selected.lopId, item.id_boq),
-                                                            title: 'Hapus item BOQ Plan?',
+                                                            title: 'Hapus permanen item BOQ Plan?',
                                                             label: item.designator + ' · ' + selected.lopName,
-                                                            description: 'Item designator yang dipilih akan dihapus dari BOQ Plan.',
+                                                            description: 'Item, eviden, dan data Survey yang terhubung akan dihapus. Jika ini item terakhir, data pekerjaan terkait juga dihapus dan LOP kembali ke Inisiasi.',
                                                         })"
                                                         class="master-data-tooltip inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-200 bg-red-50 text-red-700 transition hover:bg-red-100 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
                                                         data-tooltip="Hapus designator"
@@ -508,7 +508,7 @@
                             <tfoot class="bg-slate-50 dark:bg-slate-800/70">
                                 <tr>
                                     <td colspan="7" class="px-4 py-3 text-right text-xs font-black text-slate-500 uppercase">Total BOQ</td>
-                                    <td class="px-4 py-3 text-right font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="formatRupiah(selected.totalPlan)"></td>
+                                    <td class="px-4 py-3 text-right font-black text-slate-900 dark:text-white whitespace-nowrap" x-text="selected.totalPlan"></td>
                                     <td></td>
                                 </tr>
                             </tfoot>
@@ -660,9 +660,9 @@
                 totalItem: 0,
                 materialCount: 0,
                 jasaCount: 0,
-                totalJasa: 0,
-                totalMaterial: 0,
-                totalPlan: 0,
+                totalJasa: 'Rp 0',
+                totalMaterial: 'Rp 0',
+                totalPlan: 'Rp 0',
                 items: [],
             },
 
@@ -690,15 +690,6 @@
 
             boqDeleteUrl(lopId, idBoq) {
                 return BOQ_DELETE_URL_TEMPLATE.replace('__LOP__', lopId).replace('__ID__', idBoq);
-            },
-
-            formatRupiah(value) {
-                value = Number(value || 0);
-
-                return 'Rp ' + value.toLocaleString('id-ID', {
-                    minimumFractionDigits: 0,
-                    maximumFractionDigits: 0,
-                });
             },
 
             formatNumber(value) {

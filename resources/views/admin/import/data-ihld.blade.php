@@ -175,9 +175,9 @@
                                         <button type="button"
                                                 @click="$dispatch('master-data-delete', @js([
                                                     'url' => route('admin.data-ihld.destroy', ['category' => $category, 'lop' => $lop->lop_id]),
-                                                    'title' => 'Hapus LOP dari Data IHLD?',
+                                                    'title' => 'Hapus permanen ID IHLD?',
                                                     'label' => $lop->id_ihld . ' · ' . $lop->lop_name,
-                                                    'description' => 'ID IHLD dan BOQ Plan milik LOP ini akan dihapus.',
+                                                    'description' => 'LOP, BOQ, penugasan, eviden, dokumen, dan riwayat yang terkait dengan LOP ini akan dihapus.',
                                                 ]))"
                                                 class="inline-flex rounded-lg border border-red-200 p-2 align-middle text-red-700 hover:bg-red-50 focus-visible:ring-2 focus-visible:ring-red-500 dark:border-red-900 dark:text-red-300 dark:hover:bg-red-950"
                                                 title="Hapus LOP" aria-label="Hapus LOP {{ $lop->id_ihld }}">

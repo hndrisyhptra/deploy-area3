@@ -11,6 +11,8 @@
 
 @section('content')
 
+@php($internalCustomerId = $customers->firstWhere('customer_code', 'TIF')?->id_customer)
+
 <div class="space-y-5">
 
     {{-- Header --}}
@@ -25,7 +27,12 @@
             </p>
         </div>
 
-        <div class="flex items-center gap-2">
+        <div class="flex flex-wrap items-center gap-2">
+
+            <a href="{{ route('designator-prices.template') }}"
+               class="inline-flex h-10 items-center rounded-xl border border-gray-300 px-4 text-sm font-semibold hover:bg-gray-100 dark:border-gray-700 dark:hover:bg-gray-800">
+                Download Template CSV
+            </a>
 
             <button type="button"
                     onclick="openImportPriceModal()"
@@ -73,6 +80,16 @@
                 @endforeach
             </select>
 
+            <select name="package_id" aria-label="Paket KHS"
+                    class="sm:w-56 h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm">
+                <option value="">Semua Paket KHS</option>
+                @foreach($packages as $package)
+                    <option value="{{ $package->id_package }}" @selected(request('package_id') == $package->id_package)>
+                        {{ $package->package_code }} · {{ $package->package_name }}
+                    </option>
+                @endforeach
+            </select>
+
             <input type="text"
                    name="search"
                    value="{{ $search ?? '' }}"
@@ -83,7 +100,7 @@
                 Cari
             </button>
 
-            @if(!empty($search) || request()->has('customer_id'))
+            @if(!empty($search) || request()->filled('customer_id') || request()->filled('package_id'))
                 <a href="{{ route('designator-prices.index') }}"
                    class="h-10 px-4 inline-flex items-center justify-center rounded-xl border border-gray-300 dark:border-gray-700 text-sm font-semibold">
                     Reset
@@ -176,7 +193,7 @@
                             </td>
 
                            <td class="px-4 py-3 text-right font-bold text-gray-900 dark:text-white whitespace-nowrap">
-                                {{ number_format($price->price, 2, ',', '.') }}
+                                Rp {{ number_format((float) $price->price, 0, ',', '.') }}
                             </td>
 
                             <td class="px-4 py-3">
@@ -185,11 +202,11 @@
 
                                     <button type="button"
                                             onclick="openEditPriceModal({
-                                                id: '{{ $price->id_price }}',
+                                                updateUrl: @js(route('designator-prices.update', $price->id_price)),
                                                 customer_id: '{{ $price->package->customer_id ?? '' }}',
                                                 designator_id: '{{ $price->designator_id }}',
                                                 package_id: '{{ $price->package_id }}',
-                                                price: '{{ $price->price }}'
+                                                price: '{{ $price->price === null ? '' : number_format((float) $price->price, 0, '.', '') }}'
                                             })"
                                             class="h-9 px-3 rounded-xl border border-gray-300 dark:border-gray-700 text-sm font-semibold hover:bg-gray-100 dark:hover:bg-gray-800">
                                         Edit
@@ -294,6 +311,7 @@
 
 {{-- MODAL TAMBAH/EDIT PRICE --}}
 <div id="priceModal"
+     role="dialog" aria-modal="true" aria-labelledby="priceModalTitle"
      class="fixed inset-0 z-50 hidden items-center justify-center bg-black/40 p-4">
 
     <div class="bg-white dark:bg-gray-900 w-full max-w-lg rounded-2xl overflow-hidden">
@@ -310,6 +328,7 @@
 
             <button type="button"
                     onclick="closePriceModal()"
+                    aria-label="Tutup"
                     class="w-10 h-10 rounded-xl border border-gray-300 dark:border-gray-700">
                 ×
             </button>
@@ -359,11 +378,11 @@
 
                 <div>
                     <label class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                        Price <span class="text-red-500">*</span>
+                        Harga (Rp) <span class="text-red-500">*</span>
                     </label>
 
-                    <input type="number" name="price" id="price" required min="0" step="0.01"
-                           placeholder="contoh: 7098.50"
+                    <input type="number" name="price" id="price" required min="0" step="1"
+                           placeholder="Contoh 12500"
                            class="mt-1 w-full h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm">
                 </div>
 
@@ -442,7 +461,7 @@
                 </div>
 
                 <!-- HIDDEN INPUT: Dibaca oleh Controller untuk Customer ID -->
-                <input type="hidden" name="customer_id" id="import_price_hidden_customer_id" value="1">
+                <input type="hidden" name="customer_id" id="import_price_hidden_customer_id" value="{{ $internalCustomerId }}">
 
                 <!-- DROPDOWN EXTERNAL CUSTOMER (Hidden by Default) -->
                 <div id="import_price_external_wrapper" class="hidden">
@@ -452,7 +471,7 @@
                     <select id="import_price_customer_id_select" onchange="updateImportPriceHiddenId()"
                             class="w-full h-10 rounded-xl border-gray-300 dark:border-gray-700 dark:bg-gray-950 text-sm focus:ring-2 focus:ring-blue-500">
                         <option value="">-- Pilih Customer --</option>
-                        @foreach($customers->where('id_customer', '!=', 1) as $c)
+                        @foreach($customers->where('id_customer', '!=', $internalCustomerId) as $c)
                             <option value="{{ $c->id_customer }}">{{ $c->customer_name }}</option>
                         @endforeach
                     </select>
@@ -491,7 +510,7 @@
                     <p class="font-mono text-[11px] font-bold text-indigo-600 dark:text-indigo-400 mt-1">
                         designator,price,type
                     </p>
-                    <p class="text-[10px] text-gray-400 mt-1">* Kolom <span class="font-mono">type</span> opsional (isi: material/jasa).</p>
+                    <p class="text-xs text-gray-500 mt-1">Isi harga dalam rupiah bulat, misalnya <span class="font-mono">12500</span>. Jika designator sudah ada di paket yang dipilih, harga lama akan diperbarui. Isi <span class="font-mono">type</span> dengan <span class="font-mono">material</span> atau <span class="font-mono">jasa</span> bila kode designator ambigu.</p>
                 </div>
 
             </div>
@@ -515,6 +534,8 @@
 
 <!-- SCRIPT JS UNTUK MODAL IMPORT HARGA -->
 <script>
+    const internalKhsCustomerId = @json((string) $internalCustomerId);
+
     function loadImportPackages(customerId) {
         const pkgSelect = document.getElementById('import_package_id');
         pkgSelect.innerHTML = '<option value="">-- Pilih Package --</option>';
@@ -544,8 +565,8 @@
             wrapper.classList.add('hidden');
             select.required = false;
             select.value = ""; 
-            hiddenInput.value = "1"; // TIF
-            loadImportPackages(1); // Load package TIF
+            hiddenInput.value = internalKhsCustomerId;
+            loadImportPackages(internalKhsCustomerId);
         }
     }
 
@@ -687,8 +708,7 @@ function openEditPriceModal(item)
     document.getElementById('priceModal').classList.add('flex');
 
     document.getElementById('priceModalTitle').innerText = 'Edit Harga';
-    // Sesuaikan penamaan route update (misal: /designator-prices/{id} atau update/{id})
-    document.getElementById('priceForm').action = `/designator-prices/update/${item.id}`;
+    document.getElementById('priceForm').action = item.updateUrl;
     document.getElementById('priceMethod').value = 'PUT';
 
     document.getElementById('modal_customer_id').value = item.customer_id;
@@ -700,6 +720,23 @@ function openEditPriceModal(item)
 
     document.getElementById('price').value = item.price ?? '';
 }
+
+function closePriceModal() {
+    priceSelection++;
+    const designator = document.getElementById('designator_id');
+    if (designator.classList.contains('select2-hidden-accessible')) {
+        $(designator).select2('close');
+    }
+    document.getElementById('priceModal').classList.replace('flex', 'hidden');
+}
+
+const priceModal = document.getElementById('priceModal');
+priceModal.addEventListener('click', event => {
+    if (event.target === priceModal) closePriceModal();
+});
+document.addEventListener('keydown', event => {
+    if (event.key === 'Escape' && !priceModal.classList.contains('hidden')) closePriceModal();
+});
 </script>
 
 @endsection
