@@ -86,7 +86,18 @@ final class MasterDataCleanup
     {
         $lopKey = $this->pt3 ? 'lop_id' : 'pt2_lop_id';
         $this->deleteRows($this->linked('lop_closings', $lopKey, $this->lopId), self::CLOSING_FILES, 'local');
-        $this->deleteWebhookEvents();
+        $events = $this->webhookEvents();
+        $notifications = $this->pt3 && $this->soleLop
+            ? $this->linked('notifications', 'project_id', $this->projectId)?->where(function (Builder $rows): void {
+                $rows->whereNull('redirect_url')->orWhere(function (Builder $url): void {
+                    $url->where('redirect_url', 'not like', '%/teknisi/pt2/%')
+                        ->where('redirect_url', 'not like', '%/waspang-tif/pt2/%');
+                });
+            })
+            : null;
+        $this->deletePushMessages($events, $notifications);
+        $this->deleteRows($events);
+        $this->deleteRows($notifications);
 
         if (! $this->pt3) {
             $this->deleteRows($this->linked('pt2_evidences', $lopKey, $this->lopId), ['file_path']);
@@ -118,7 +129,7 @@ final class MasterDataCleanup
             ?->whereNotIn('activity_type', ['survey_admin_kml_uploaded', 'survey_admin_kml_archived']), ['meta']);
 
         if ($this->soleLop) {
-            foreach (['pro_assign', 'dismantles', 'notifications'] as $table) {
+            foreach (['pro_assign', 'dismantles'] as $table) {
                 $this->deleteRows($this->linked($table, 'project_id', $this->projectId));
             }
             $this->deleteSiteSurveys();
@@ -136,13 +147,13 @@ final class MasterDataCleanup
         $this->deleteRows($surveys, ['kml_path']);
     }
 
-    private function deleteWebhookEvents(): void
+    private function webhookEvents(): ?Builder
     {
         $events = $this->regularRows('telegram_webhook_events');
         if (! $events || ! $this->schema->hasColumn('telegram_webhook_events', 'payload')) {
-            return;
+            return null;
         }
-        $events->where(function (Builder $types): void {
+        return $events->where(function (Builder $types): void {
             if ($this->pt3) {
                 $types->where('payload->flow', 'PT3')->orWhere('payload->is_pt2', false)
                     ->orWhere(function (Builder $legacy): void {
@@ -152,7 +163,28 @@ final class MasterDataCleanup
             } else {
                 $types->where('payload->flow', 'PT2')->orWhere('payload->is_pt2', true);
             }
-        })->delete();
+        });
+    }
+
+    private function deletePushMessages(?Builder $events, ?Builder $notifications): void
+    {
+        if (! $this->schema->hasColumn('push_messages', 'lop_type')) {
+            return;
+        }
+
+        $messages = DB::table('push_messages')->where(function (Builder $scope) use ($events, $notifications): void {
+            $scope->where(fn (Builder $lop) => $lop->where('lop_type', $this->pt3 ? 'pt3' : 'pt2')
+                ->where('lop_id', $this->lopId));
+            if ($events) {
+                $scope->orWhereIn('payload->webhook_event_id', (clone $events)->select('id_tele_webhook'));
+            }
+            if ($notifications) {
+                $scope->orWhereIn('payload->notification_id', (clone $notifications)->select('id_notification'));
+            }
+        });
+        $ids = (clone $messages)->lockForUpdate()->pluck('id')->all();
+        $this->deleteRows($this->linked('push_deliveries', 'push_message_id', $ids));
+        $this->deleteRows($this->linked('push_messages', 'id', $ids));
     }
 
     public function deleteIdentity(object $lop, ?Pt3Preparation $preparation): void

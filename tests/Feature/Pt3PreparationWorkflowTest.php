@@ -2242,6 +2242,7 @@ class Pt3PreparationWorkflowTest extends TestCase
     {
         DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
         (require database_path('migrations/2026_12_13_110000_create_lop_closings_table.php'))->up();
+        (require database_path('migrations/2026_12_17_120000_create_push_notification_tables.php'))->up();
         $admin = $this->account('admin_tif');
         $preparation = $this->importIhld($admin, "DELETE-WORK,LOP Terpilih,KUPANG\n");
         $lop = $preparation->lop;
@@ -2258,6 +2259,22 @@ class Pt3PreparationWorkflowTest extends TestCase
         foreach (['linked', 'sibling', 'unattributed'] as $photo) {
             Storage::disk('public')->put("evidences/{$photo}.jpg", 'photo');
         }
+        $eventId = DB::table('telegram_webhook_events')->insertGetId([
+            'project_id' => $lop->project_id, 'lop_id' => $lop->getKey(),
+            'event_type' => 'stage_review_requested', 'payload' => json_encode(['flow' => 'PT3']),
+        ], 'id_tele_webhook');
+        $messages = [];
+        foreach ([['pt3', $lop->getKey(), null], ['pt3', $sibling, null], ['pt2', $lop->getKey(), null],
+            [null, null, json_encode(['webhook_event_id' => $eventId])]] as [$type, $lopId, $payload]) {
+            $messageId = DB::table('push_messages')->insertGetId([
+                'user_id' => $admin->getKey(), 'category' => 'task', 'event_type' => 'stage_review_requested',
+                'title' => 'Review', 'body' => 'Review eviden', 'lop_type' => $type, 'lop_id' => $lopId, 'payload' => $payload,
+            ]);
+            DB::table('push_deliveries')->insert([
+                'push_message_id' => $messageId, 'push_device_id' => 1, 'status' => 'sent', 'attempted_at' => now(),
+            ]);
+            $messages[] = $messageId;
+        }
 
         $this->actingAs($this->account('superadmin'))->delete(route('admin.data-ihld.destroy', ['pt3', $lop->getKey()]))
             ->assertSessionHas('master_delete_success');
@@ -2268,6 +2285,14 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseMissing('boq_items', ['id_boq' => $itemId]);
         $this->assertDatabaseHas('lops', ['id_lop' => $sibling]);
         $this->assertDatabaseCount('evidences', 2);
+        foreach ([$messages[0], $messages[3]] as $deleted) {
+            $this->assertDatabaseMissing('push_messages', ['id' => $deleted]);
+            $this->assertDatabaseMissing('push_deliveries', ['push_message_id' => $deleted]);
+        }
+        foreach ([$messages[1], $messages[2]] as $preserved) {
+            $this->assertDatabaseHas('push_messages', ['id' => $preserved]);
+            $this->assertDatabaseHas('push_deliveries', ['push_message_id' => $preserved]);
+        }
         Storage::disk('local')->assertMissing('closing/pt3/target.pdf');
         Storage::disk('public')->assertMissing('evidences/linked.jpg');
         Storage::disk('public')->assertExists(['evidences/sibling.jpg', 'evidences/unattributed.jpg']);
