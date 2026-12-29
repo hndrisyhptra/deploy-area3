@@ -30,6 +30,10 @@ use PhpOffice\PhpSpreadsheet\Reader\Xlsx;
 use App\Jobs\ProcessPidImportJob;
 use App\Jobs\ProcessBoqImportJob;
 use App\Models\ImportProcess;
+use App\Models\Pt3Preparation;
+use App\Services\DatabaseSchemaInspector;
+use App\Services\Pt3PreparationWorkflow;
+use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
@@ -1330,7 +1334,6 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
 
             ->select([
                 'l.id_lop',
-                'l.project_id',
                 'l.id_ihld',
                 'l.lop_name',
                 'l.package_id',
@@ -1342,6 +1345,7 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                 'p.pid_sap as project_pid_sap',
                 'p.project_name',
                 'p.mitra_name',
+                'p.customer_id',
 
                 'pkg.package_name',
 
@@ -1725,15 +1729,16 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
         | DESIGNATOR CATALOG (untuk dropdown tambah item)
         |--------------------------------------------------------------------------
         */
-        $designators = Designator::forCustomer(Customer::defaultId())
+        $defaultCustomerId = Customer::defaultId();
+        $designators = Designator::query()
+            ->whereIn('customer_id', $lops->getCollection()->map(fn ($lop) => $lop->customer_id ?? $defaultCustomerId)->unique())
             ->orderBy('type')
             ->orderBy('designator')
-            ->get([
-                'id_designator',
-                'designator',
-                'item_name',
-                'unit',
-                'type',
+            ->get(['id_designator', 'customer_id', 'designator', 'item_name', 'unit'])
+            ->map(fn (Designator $designator) => [
+                'id' => $designator->getKey(),
+                'customerId' => $designator->customer_id,
+                'label' => "{$designator->designator} — {$designator->item_name} ({$designator->unit})",
             ]);
 
         return view(
@@ -1759,9 +1764,67 @@ private function applyPt2PidFilters($query, \Illuminate\Http\Request $request, a
                 'belumAssign',
 
                 'designators',
+                'defaultCustomerId',
                 'statusOptions'
             )
         );
+    }
+
+    public function addDataBoqItem(Request $request, AdminTifAreaScope $locations, Pt3PreparationWorkflow $workflow)
+    {
+        $lopId = $request->integer('lop_id');
+        $redirect = back()->with('reopen_lop', $lopId);
+        $actor = $request->user();
+
+        try {
+            $data = $request->validate([
+                'lop_id' => 'required|integer|min:1',
+                'designator_id' => 'required|integer|min:1',
+                'quantity_plan' => 'required|integer|min:0|max:2147483647',
+            ], ['quantity_plan.integer' => 'Qty Plan harus berupa bilangan bulat.']);
+
+            DB::transaction(function () use ($actor, $data, $lopId, $locations, $workflow): void {
+                // Samakan urutan penguncian dengan perubahan Preparation dan hard delete BOQ.
+                if (app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')) {
+                    Pt3Preparation::where('lop_id', $lopId)->lockForUpdate()->first();
+                }
+                $target = DB::table('lops as l')->join('projects as p', 'p.id_project', '=', 'l.project_id')
+                    ->where('l.id_lop', $lopId)
+                    ->when($actor->role === 'admin_tif', fn ($query) => $query->where('p.customer_id', 1));
+                $locations->apply($target, $actor, 'l');
+                $lop = $target->lockForUpdate()->first(['l.project_id', 'p.customer_id']);
+                abort_unless($lop, 404);
+
+                $customerId = $lop->customer_id ?? Customer::defaultId();
+                $designator = Designator::where('customer_id', $customerId)->find($data['designator_id']);
+                if (! $designator || ! $customerId) {
+                    throw ValidationException::withMessages(['designator_id' => 'Pilih Designator milik customer LOP ini.']);
+                }
+                if (DB::table('boq_items')->where('lop_id', $lopId)
+                    ->where(fn ($items) => $items->where('designator_id', $designator->getKey())
+                        ->orWhere('designator', $designator->designator))->exists()) {
+                    throw ValidationException::withMessages(['designator_id' => 'Designator ini sudah ada di BOQ LOP tersebut.']);
+                }
+
+                BoqItem::create([
+                    'project_id' => $lop->project_id,
+                    'lop_id' => $lopId,
+                    'designator_id' => $designator->getKey(),
+                    'designator' => $designator->designator,
+                    'item_name' => $designator->item_name ?? $designator->designator,
+                    'unit' => $designator->unit,
+                    'quantity_plan' => $data['quantity_plan'],
+                    'quantity_actual' => 0,
+                ]);
+                $workflow->queueReadyLops([$lopId], $actor->getKey());
+            }, 3);
+        } catch (ValidationException $error) {
+            return $redirect->with('boq_item_error', $error->getMessage());
+        } catch (UniqueConstraintViolationException) {
+            return $redirect->with('boq_item_error', 'Designator ini sudah ada di BOQ LOP tersebut.');
+        }
+
+        return $redirect->with('boq_item_success', 'Item Designator berhasil ditambahkan.');
     }
 
     /**

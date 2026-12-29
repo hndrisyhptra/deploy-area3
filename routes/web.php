@@ -812,6 +812,9 @@ Route::prefix('admin/import')
 
     Route::get('/admin/data-boq/export', [ImportController::class, 'exportBoq'])
         ->name('admin.data-boq.export');
+
+    Route::post('/admin/data-boq/items', [ImportController::class, 'addDataBoqItem'])
+        ->name('admin.data-boq.items.store');
 });
 
 Route::middleware(['auth', 'role:'.implode(',', MasterDataDeletion::ROLES)])->group(function () {

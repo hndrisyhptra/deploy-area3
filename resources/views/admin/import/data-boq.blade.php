@@ -42,6 +42,11 @@
 >
     <div class="max-w-7xl mx-auto space-y-6">
         @include('admin.import.partials.delete-feedback')
+        @if(session('boq_item_error') || session('boq_item_success'))
+            <p role="status" class="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm dark:border-slate-700 dark:bg-slate-900">
+                {{ session('boq_item_error') ?? session('boq_item_success') }}
+            </p>
+        @endif
 
         {{-- HEADER --}}
         <div class="rounded-lg bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 p-6 shadow-sm">
@@ -252,7 +257,7 @@
 
                                 $modalPayload = [
                                     'lopId' => $lop->id_lop,
-                                    'projectId' => $lop->project_id,
+                                    'customerId' => $lop->customer_id ?? $defaultCustomerId,
                                     'lopName' => $lop->lop_name ?? '-',
                                     'idIhld' => $lop->id_ihld ?? '-',
                                     'pidSap' => $lop->project_pid_sap ?? $lop->pid_sap ?? '-',
@@ -366,6 +371,11 @@
 
             @if($reopenLopId)
                 <div class="px-6 pt-4">@include('admin.import.partials.delete-feedback')</div>
+                @if(session('boq_item_error') || session('boq_item_success'))
+                    <p role="status" class="px-6 py-2 text-sm {{ session('boq_item_error') ? 'text-red-700 dark:text-red-300' : 'text-emerald-700 dark:text-emerald-300' }}">
+                        {{ session('boq_item_error') ?? session('boq_item_success') }}
+                    </p>
+                @endif
             @endif
             <div class="border-b border-slate-200 bg-white px-6 py-5 text-slate-900 dark:border-slate-800 dark:bg-slate-900 dark:text-white">
                 <div class="flex items-start justify-between gap-4">
@@ -523,10 +533,9 @@
                         <p class="text-xs text-slate-500 mt-1">Pilih designator dari katalog, quantity actual dimulai dari 0.</p>
                     </div>
 
-                    <form method="POST" action="{{ route('projects.boq.store') }}" class="p-5">
+                    <form method="POST" action="{{ route('admin.data-boq.items.store') }}" class="p-5">
                         @csrf
-                        <input type="hidden" name="project_id" :value="selected.projectId">
-                        <input type="hidden" name="reopen_lop" :value="selected.lopId">
+                        <input type="hidden" name="lop_id" :value="selected.lopId">
 
                         <div class="grid grid-cols-1 sm:grid-cols-12 gap-3 items-end">
                             <div class="sm:col-span-7">
@@ -540,7 +549,7 @@
                                            placeholder="Cari designator / item pekerjaan..."
                                            class="w-full h-11 px-3 rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-white text-sm">
 
-                                    <input type="hidden" name="designator_id[]" :value="designatorId" required>
+                                    <input type="hidden" name="designator_id" :value="designatorId">
 
                                     {{-- Daftar hasil dibiarkan mengikuti alur normal (bukan absolute) supaya
                                          tidak terpotong/hilang oleh overflow-y-auto pada body modal, dan tetap
@@ -564,12 +573,13 @@
 
                             <div class="sm:col-span-3">
                                 <label class="block text-xs font-black text-slate-500 uppercase mb-2">Qty Plan</label>
-                                <input type="number" step="0.01" min="0" name="boq_qty[]" required
+                                <input type="number" step="1" min="0" max="2147483647" name="quantity_plan" required
                                        class="w-full h-11 px-3 rounded-lg border-slate-300 dark:border-slate-700 dark:bg-slate-950 dark:text-white text-sm">
                             </div>
 
                             <div class="sm:col-span-2">
                                 <button type="submit"
+                                        :disabled="!designatorId"
                                         class="h-11 w-full rounded-lg bg-slate-900 text-sm font-black text-white hover:bg-slate-800 dark:bg-slate-100 dark:text-slate-900 dark:hover:bg-white">
                                     + Tambah
                                 </button>
@@ -625,10 +635,7 @@
 
     // Katalog designator untuk fitur search "Tambah Item Designator" di bawah,
     // supaya filter bisa langsung jalan di browser tanpa request tambahan.
-    const ALL_DESIGNATORS = @json($designators->map(fn($d) => [
-        'id' => $d->id_designator,
-        'label' => $d->designator . ' — ' . $d->item_name . ' (' . $d->unit . ')',
-    ])->values());
+    const ALL_DESIGNATORS = @js($designators);
 
     function boqDetailModal() {
         return {
@@ -640,15 +647,13 @@
             designatorSearchOpen: false,
             filteredDesignators() {
                 const q = this.designatorSearch.trim().toLowerCase();
-                const list = q
-                    ? ALL_DESIGNATORS.filter(d => d.label.toLowerCase().includes(q))
-                    : ALL_DESIGNATORS;
-                return list.slice(0, 50);
+                return ALL_DESIGNATORS.filter(d => String(d.customerId) === String(this.selected.customerId)
+                    && d.label.toLowerCase().includes(q)).slice(0, 50);
             },
 
             selected: {
                 lopId: null,
-                projectId: null,
+                customerId: null,
                 lopName: '-',
                 idIhld: '-',
                 pidSap: '-',
@@ -673,6 +678,9 @@
             },
 
             open(data) {
+                this.designatorId = '';
+                this.designatorSearch = '';
+                this.designatorSearchOpen = false;
                 this.selected = {
                     ...this.selected,
                     ...data,

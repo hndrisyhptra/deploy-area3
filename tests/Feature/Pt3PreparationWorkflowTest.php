@@ -2156,6 +2156,46 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertDontSee('12.500,00');
     }
 
+    public function test_admin_tif_can_add_and_delete_a_designator_on_the_selected_lop_in_scope(): void
+    {
+        DB::statement('ALTER TABLE lops ADD COLUMN pid_sap TEXT');
+        (require database_path('migrations/2026_12_10_140000_create_area_region_branch_masters.php'))->up();
+        (require database_path('migrations/2026_12_10_150000_link_users_to_area_region_branch.php'))->up();
+        (require database_path('migrations/2026_12_12_120000_add_location_scope_to_users.php'))->up();
+        $admin = $this->account('admin_tif');
+        $this->importIhld($admin, "BOQ-SIBLING,LOP Pertama,KUPANG\nBOQ-TARGET,LOP Terpilih,KUPANG\nBOQ-OUTSIDE,LOP Luar Wilayah,FLORES\n");
+        $first = Lop::where('id_ihld', 'BOQ-SIBLING')->firstOrFail();
+        $target = Lop::where('id_ihld', 'BOQ-TARGET')->firstOrFail();
+        $outside = Lop::where('id_ihld', 'BOQ-OUTSIDE')->firstOrFail();
+        $target->update(['project_id' => $first->project_id]);
+        $this->uploadBoq($admin, $target->id_ihld, 10);
+        $admin->update(['area_id' => 1, 'location_scope' => ['region_ids' => [3], 'branch_ids' => [15]]]);
+        DB::table('designators')->insert([
+            ['id_designator' => 2, 'customer_id' => 1, 'designator' => 'M-ADD', 'item_name' => 'Designator Tambahan'],
+            ['id_designator' => 3, 'customer_id' => 2, 'designator' => 'M-OTHER', 'item_name' => 'Designator Customer Lain'],
+        ]);
+        $store = route('admin.data-boq.items.store');
+        $data = ['lop_id' => $target->getKey(), 'designator_id' => 2, 'quantity_plan' => 5];
+
+        $this->actingAs($admin)->get(route('admin.data-boq'))->assertOk()
+            ->assertSee($store)->assertSee('Designator Tambahan')->assertDontSee('Designator Customer Lain');
+        $this->post($store, ['lop_id' => $outside->getKey()] + $data)->assertNotFound();
+        $this->post($store, ['designator_id' => 3] + $data)->assertSessionHas('boq_item_error');
+        $this->post($store, $data)->assertSessionHas('boq_item_success')->assertSessionHas('reopen_lop', $target->getKey());
+        $this->post($store, $data)->assertSessionHas('boq_item_error');
+        $this->assertDatabaseMissing('boq_items', ['lop_id' => $first->getKey(), 'designator_id' => 2]);
+        $item = DB::table('boq_items')->where(['lop_id' => $target->getKey(), 'designator_id' => 2])->sole();
+        $this->assertEquals(5, $item->quantity_plan);
+
+        $delete = route('admin.data-boq.destroy', [$target->getKey(), $item->id_boq]);
+        $evidenceId = DB::table('evidences')->insertGetId(['lop_id' => $target->getKey(), 'project_id' => $target->project_id], 'id_evidence');
+        $this->delete($delete)->assertSessionHas('master_delete_error');
+        DB::table('evidences')->where('id_evidence', $evidenceId)->delete();
+        $this->delete($delete)->assertSessionHas('master_delete_success');
+        $this->assertDatabaseMissing('boq_items', ['id_boq' => $item->id_boq]);
+        $this->assertDatabaseHas('boq_items', ['lop_id' => $target->getKey(), 'designator_id' => 1]);
+    }
+
     public function test_master_boq_deletion_protects_evidence_and_reopens_preparation_when_plan_is_empty(): void
     {
         DB::statement('ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER');
