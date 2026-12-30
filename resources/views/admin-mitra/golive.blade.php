@@ -5,7 +5,7 @@
         @include('sdi.partials.verification-errors')
 
         @isset($items)
-            <div class="mb-6 flex flex-col gap-4 rounded-3xl border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 md:flex-row md:items-center md:justify-between">
+            <div class="mb-6 flex flex-col gap-4 rounded-lg border border-gray-200 bg-white p-5 shadow-sm dark:border-gray-800 dark:bg-gray-900 md:flex-row md:items-center md:justify-between">
                 <div>
                     <h1 class="text-xl font-black text-gray-900 dark:text-white">Inbox FI-OGP GoLive</h1>
                     <p class="mt-1 text-sm text-gray-500 dark:text-gray-400">Unggah dokumen pendukung GoLive untuk LOP PT 3.</p>
@@ -20,12 +20,12 @@
             </div>
 
             @if(blank(auth()->user()->mitra_name))
-                <p class="mb-4 rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
+                <p class="mb-4 rounded-lg border border-amber-200 bg-amber-50 p-4 text-sm text-amber-800 dark:border-amber-900 dark:bg-amber-950 dark:text-amber-200">
                     Hubungi Superadmin untuk mengisi Nama Mitra pada akun Anda.
                 </p>
             @endif
 
-            <section aria-labelledby="mitra-golive-queue" class="overflow-hidden rounded-3xl border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
+            <section aria-labelledby="mitra-golive-queue" class="overflow-hidden rounded-lg border border-gray-200 bg-white shadow-sm dark:border-gray-800 dark:bg-gray-900">
                 <div class="flex flex-wrap items-center justify-between gap-3 border-b border-gray-200 px-5 py-4 dark:border-gray-800">
                     <h2 id="mitra-golive-queue" class="text-base font-black text-gray-900 dark:text-white">Antrean Unggah FI-OGP</h2>
                     <label class="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-3 py-1.5 text-xs text-gray-600 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">

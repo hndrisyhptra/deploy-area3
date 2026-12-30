@@ -669,6 +669,40 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->assertDatabaseCount('evidences', 5);
     }
 
+    public function test_installation_review_lists_and_searches_designators_before_opening_photos(): void
+    {
+        $admin = $this->account('admin_tif');
+        $reviewer = $this->account('waspang_tif', 'KUPANG');
+        $mitra = $this->account('waspang');
+        $lop = $this->importIhld($admin, "INSTALL-LIST,LOP Review Instalasi,KUPANG\n")->lop;
+        $this->uploadBoq($admin, $lop->id_ihld, 10);
+        $this->actingAs($reviewer)->post(route('pt3.preparation.assign', $lop), ['mitra_id' => $mitra->getKey()])
+            ->assertSessionHasNoErrors();
+
+        $itemId = DB::table('boq_items')->insertGetId([
+            'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id,
+            'designator' => 'M-CLAMP', 'item_name' => 'Clamp Kabel', 'unit' => 'pcs', 'quantity_plan' => 2,
+        ], 'id_boq');
+        DB::unprepared(<<<'SQL'
+            CREATE TABLE boq_survey_rounds (id INTEGER PRIMARY KEY, lop_id INTEGER, status TEXT, round_number INTEGER);
+            ALTER TABLE evidences ADD COLUMN boq_item_id INTEGER;
+        SQL);
+        DB::table('evidences')->insert([
+            'lop_id' => $lop->getKey(), 'project_id' => $lop->project_id, 'boq_item_id' => $itemId,
+            'stage' => 'instalasi', 'evidence_type' => 'progress_boq', 'file_path' => 'clamp-review.jpg', 'status' => 'pending',
+        ]);
+
+        $url = route('admin.evidences.review.instalasi', $lop->project_id);
+        $this->get($url)->assertOk()->assertSee('M-CABLE')->assertSee('M-CLAMP')
+            ->assertSee($url.'?boq_item='.$itemId.'#installation-item-'.$itemId, false)
+            ->assertDontSee('Tampilkan')->assertDontSee('clamp-review.jpg');
+        $this->get($url.'?boq_item='.$itemId)->assertOk()->assertSee('M-CABLE')->assertSee('clamp-review.jpg');
+        $this->get($url.'?designator=clamp+kabel')->assertOk()->assertSee('M-CLAMP')
+            ->assertSee('clamp-review.jpg')->assertDontSee('M-CABLE');
+        $this->get($url.'?designator=M-CLAMP')->assertOk()->assertSee('Clamp Kabel')->assertDontSee('M-CABLE');
+        $this->get($url.'?designator=tidak-cocok')->assertOk()->assertSee('Tidak ada designator yang cocok');
+    }
+
     public function test_golive_approval_tabs_ignore_old_preparation_evidence_and_count_active_evidence(): void
     {
         $admin = $this->account('admin_tif');
@@ -1153,7 +1187,20 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertSee('Riwayat Eviden Finishing')->assertDontSee('Menunggu pilihan item pelabelan');
         $this->actingAs($reviewer)->post($submitGolive)->assertForbidden();
         $this->get(route('admin.evidences.review.golive', $lop->project_id))->assertOk()
-            ->assertSee('Admin Mitra perusahaan pelaksana');
+            ->assertSee('Mode lihat dokumen')
+            ->assertSee('Admin Mitra perusahaan pelaksana')
+            ->assertSee('abd.pdf')
+            ->assertDontSee('id="golive-draft-form"', false)
+            ->assertDontSee('type="file"', false)
+            ->assertDontSee('golivePreviewFiles', false)
+            ->assertDontSee('Save Draft');
+        $this->post(route('admin.evidences.golive.draft', $lop->project_id), [
+            'mancore' => [UploadedFile::fake()->image('reviewer.jpg')],
+        ])->assertForbidden();
+        $this->post(route('admin.evidences.golive.remove', $lop->project_id), [
+            'key' => 'abd_valid4', 'path' => 'abd.pdf',
+        ])->assertForbidden();
+        $this->post($uploadDocuments)->assertForbidden();
         $this->actingAs($otherAdminMitra)->get($inbox)->assertOk()->assertDontSee('LOP Kupang');
         $this->get($mitraDashboard)->assertOk()->assertDontSee('LOP Kupang')
             ->assertViewHas('counts', ['ready' => 0, 'draft' => 0, 'waiting' => 0, 'golive' => 0]);
@@ -1188,6 +1235,10 @@ class Pt3PreparationWorkflowTest extends TestCase
             ->assertSessionHasErrors('documents');
         $this->assertSame(1, DB::table('telegram_webhook_events')->where('lop_id', $id)
             ->where('event_type', 'sdi_verification_requested')->count());
+        $fileView = route('admin.evidences.golive.file', [$lop->project_id, 'mancore', 0]);
+        $preview = $this->actingAs($reviewer)->get($fileView)->assertOk()->assertHeader('Content-Type', 'image/jpeg');
+        $this->assertStringStartsWith('inline', $preview->headers->get('Content-Disposition'));
+        $this->actingAs($outside)->get($fileView)->assertForbidden();
         $this->actingAs($otherAdminMitra)->get(route('admin-mitra.golive.download', [$id, 'mancore', 0]))->assertNotFound();
         DB::table('roles')->insert(['code' => 'sdi', 'name' => 'SDI']);
         $this->actingAs($this->account('sdi'))->get(route('sdi.golive.file', [$id, 'mancore', 0]))->assertOk()->assertDownload();

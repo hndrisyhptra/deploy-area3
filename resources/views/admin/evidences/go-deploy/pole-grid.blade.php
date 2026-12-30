@@ -11,7 +11,7 @@
     <nav aria-label="Filter eviden tiang" class="flex flex-wrap gap-2 border-y border-slate-100 py-3 dark:border-slate-800">
         @foreach($filters as $key => $label)
             @php $isActive = $key === ($reviewFilter ?? ''); @endphp
-            <a href="{{ route('admin.evidences.review.instalasi', [$project->getKey(), 'boq_item' => $selected->getKey()] + ($key === '' ? [] : ['foto' => $key])) }}"
+            <a href="{{ route('admin.evidences.review.instalasi', [$project->getKey(), 'boq_item' => $item->getKey()] + $searchQuery + ($key === '' ? [] : ['foto' => $key])) }}#{{ $anchor }}"
                @if($isActive) aria-current="true" @endif
                class="rounded-lg border border-gray-300 px-3 py-2 text-xs font-semibold hover:bg-gray-50 dark:border-gray-700 dark:hover:bg-gray-800 {{ $isActive ? 'bg-gray-100 text-slate-900 dark:bg-gray-800 dark:text-white' : 'bg-white text-slate-700 dark:bg-gray-900 dark:text-slate-200' }}">
                 {{ $label }}

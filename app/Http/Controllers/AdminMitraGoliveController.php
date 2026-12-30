@@ -219,13 +219,24 @@ class AdminMitraGoliveController extends Controller
         return $this->downloadDocument($preparation->lop, $key, $index);
     }
 
-    public function downloadDocument(Lop $lop, string $key, int $index)
+    public function downloadDocument(Lop $lop, string $key, int $index, bool $preview = false)
     {
         abort_unless(isset(LopGoliveSubmission::DOCUMENTS[$key]), 404);
         $path = $lop->goliveSubmission?->filesFor($key)[$index] ?? null;
         abort_unless($path, 404);
         $disk = Storage::disk(LopGoliveSubmission::documentDisk($path));
         abort_unless($disk->exists($path), 404);
+
+        if ($preview) {
+            $mime = $disk->mimeType($path);
+            if (in_array($mime, ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'], true)) {
+                return $disk->response($path, basename($path), [
+                    'Content-Type' => $mime,
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-store',
+                ]);
+            }
+        }
 
         return $disk->download($path);
     }

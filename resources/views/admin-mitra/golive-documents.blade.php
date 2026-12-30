@@ -12,12 +12,12 @@
     ← Kembali ke Inbox
 </a>
 
-<div class="mb-4 rounded-3xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+<div class="mb-4 rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
     <h1 class="text-lg font-black text-gray-900 dark:text-white">{{ $lop->lop_name }}</h1>
     <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">IHLD {{ $lop->id_ihld ?: '—' }} · {{ $lop->branch ?: '—' }} · STO {{ $lop->sto ?: '—' }}</p>
 </div>
 
-<section aria-labelledby="mitra-golive-documents" class="rounded-3xl border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
+<section aria-labelledby="mitra-golive-documents" class="rounded-lg border border-gray-200 bg-white p-6 shadow-sm dark:border-gray-800 dark:bg-gray-900">
     <div class="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h2 id="mitra-golive-documents" class="text-sm font-black">Dokumen FI-OGP GoLive</h2>
         <span @class([

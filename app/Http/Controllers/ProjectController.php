@@ -1373,18 +1373,20 @@ class ProjectController extends Controller
 
     public function downloadGoliveDocument(int $project, string $key, int $index, AdminMitraGoliveController $documents)
     {
-        $target = auth()->user()->role === 'waspang_tif'
+        $readOnlyReviewer = auth()->user()->role === 'waspang_tif';
+        $target = $readOnlyReviewer
             ? $this->goDeployReviewProject($project)->lop
             : Project::findOrFail($project)->lop;
         abort_unless($target, 404);
 
-        return $documents->downloadDocument($target, $key, $index);
+        return $documents->downloadDocument($target, $key, $index, preview: $readOnlyReviewer);
     }
 
     private function requireLegacyGoliveEditor(int $projectId): void
     {
-        abort_if(app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
-            && Pt3Preparation::where('project_id', $projectId)->exists(), 403,
+        abort_if(auth()->user()->role === 'waspang_tif'
+            || (app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
+                && Pt3Preparation::where('project_id', $projectId)->exists()), 403,
             'Dokumen FI-OGP GoLive LOP ini dikelola oleh Admin Mitra.');
     }
 

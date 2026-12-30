@@ -132,10 +132,10 @@ class EnforceOfficeIdleTimeoutTest extends TestCase
         $this->assertGuest();
     }
 
-    public function test_login_page_displays_the_session_limit(): void
+    public function test_login_page_omits_the_session_limit_notice(): void
     {
         $html = view('auth.login', ['version' => null, 'errors' => new ViewErrorBag])->render();
 
-        $this->assertStringContainsString('Sesi login berlaku maksimal 8 jam.', $html);
+        $this->assertStringNotContainsString('Sesi login berlaku maksimal 8 jam.', $html);
     }
 }

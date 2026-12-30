@@ -29,10 +29,14 @@
     $isLocked = $submission?->isLocked() ?? false;
     $isWaspangTif = auth()->user()?->role === 'waspang_tif';
     $canEdit = ! $isWaspangTif && ! $isLocked;
-    $fiOgpStatus = $isSubmitted
-        ? 'Terkunci · Menunggu Verifikasi SDI'
-        : ($docsComplete ? 'Draft Lengkap · Siap Submit' : 'Draft Belum Lengkap');
     $isGolive = $lop?->is_golive || $lop?->status_progress === 'golive';
+    $fiOgpStatus = match (true) {
+        $isGolive => 'Dokumen Terkunci · Sudah GoLive',
+        $isSubmitted => 'Terkunci · Menunggu Verifikasi SDI',
+        $docsComplete && $canEdit => 'Draft Lengkap · Siap Submit',
+        $docsComplete => 'Dokumen Lengkap',
+        default => 'Dokumen Belum Lengkap',
+    };
     $goliveStatus = $isGolive ? 'Sudah GoLive' : ($isSubmitted ? 'Menunggu SDI' : 'Belum Disubmit');
 
 @endphp
@@ -62,7 +66,7 @@
     {{-- STEP 5: FI-OGP GOLIVE -- upload/perbarui dokumen --}}
     <x-approval-stage-card
         :heading="'Step '.($isWaspangTif ? 5 : 6).' — FI-OGP GoLive'"
-        :description="$isWaspangTif ? 'Admin Mitra perusahaan pelaksana mengunggah dokumen. Berkas lengkap dikirim otomatis ke SDI.' : 'Simpan draft lalu kirim dokumen lengkap ke SDI.'"
+        :description="$isWaspangTif ? 'Mode lihat dokumen. Admin Mitra perusahaan pelaksana mengelola unggahan FI-OGP.' : 'Simpan draft lalu kirim dokumen lengkap ke SDI.'"
         :status="$fiOgpStatus"
         :complete="$isSubmitted || $docsComplete"
     >
@@ -77,8 +81,12 @@
             </div>
         @endif
 
-        <form id="golive-draft-form" method="POST" action="{{ route('admin.evidences.golive.draft', $project->id_project) }}" enctype="multipart/form-data" class="space-y-5">
-            @csrf
+        @if($canEdit)
+            <form id="golive-draft-form" method="POST" action="{{ route('admin.evidences.golive.draft', $project->id_project) }}" enctype="multipart/form-data" class="space-y-5">
+                @csrf
+        @else
+            <div class="space-y-5">
+        @endif
 
             @foreach($docs as $doc)
                 @php $doneCategory = count($doc['files']) > 0; @endphp
@@ -96,7 +104,7 @@
                         <ul class="mb-3 space-y-1.5">
                             @foreach($doc['files'] as $fileIndex => $path)
                                 <li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800">
-                                    <a href="{{ route('admin.evidences.golive.file', [$project->id_project, $doc['key'], $fileIndex]) }}" target="_blank" class="font-bold text-blue-600 hover:underline truncate">
+                                    <a href="{{ route('admin.evidences.golive.file', [$project->id_project, $doc['key'], $fileIndex]) }}" target="_blank" rel="noopener" class="font-bold text-blue-600 hover:underline truncate">
                                         {{ basename($path) }} ↗
                                     </a>
                                     @unless(! $canEdit)
@@ -109,28 +117,29 @@
                         <p class="text-xs font-bold text-gray-400 mb-2">Belum ada file</p>
                     @endif
 
-                    <input type="file" id="file-{{ $doc['key'] }}" name="{{ $doc['key'] }}[]" accept="{{ $doc['accept'] }}" multiple
-                        onchange="golivePreviewFiles('{{ $doc['key'] }}', this)"
-                        {{ ! $canEdit ? 'disabled' : '' }}
-                        class="block w-full text-xs text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
-                    <p class="text-[10px] text-gray-400 mt-1">{{ $doc['hint'] }}</p>
+                    @if($canEdit)
+                        <input type="file" id="file-{{ $doc['key'] }}" name="{{ $doc['key'] }}[]" accept="{{ $doc['accept'] }}" multiple
+                            onchange="golivePreviewFiles('{{ $doc['key'] }}', this)"
+                            class="block w-full text-xs text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
+                        <p class="text-[10px] text-gray-400 mt-1">{{ $doc['hint'] }}</p>
 
-                    {{-- Preview file yg BARU dipilih (belum di-submit), + tombol hapus
-                    pilihan (reset input) tanpa reload halaman. Murni client-side. --}}
-                    <div id="preview-{{ $doc['key'] }}" class="hidden mt-2 space-y-1.5"></div>
+                        {{-- Preview file yg BARU dipilih (belum di-submit), + tombol hapus
+                        pilihan (reset input) tanpa reload halaman. Murni client-side. --}}
+                        <div id="preview-{{ $doc['key'] }}" class="hidden mt-2 space-y-1.5"></div>
 
-                    @if($doc['key'] === 'mancore')
-                        <div class="mt-3 flex items-center gap-4 text-xs font-bold text-gray-600 dark:text-gray-300">
-                            <span>Jenis input Mancore:</span>
-                            <label class="inline-flex items-center gap-1">
-                                <input type="radio" name="mancore_input_type" value="photo" {{ ($submission?->mancore_input_type ?? 'photo') === 'photo' ? 'checked' : '' }} {{ ! $canEdit ? 'disabled' : '' }}>
-                                Foto
-                            </label>
-                            <label class="inline-flex items-center gap-1">
-                                <input type="radio" name="mancore_input_type" value="excel" {{ $submission?->mancore_input_type === 'excel' ? 'checked' : '' }} {{ ! $canEdit ? 'disabled' : '' }}>
-                                Excel
-                            </label>
-                        </div>
+                        @if($doc['key'] === 'mancore')
+                            <div class="mt-3 flex items-center gap-4 text-xs font-bold text-gray-600 dark:text-gray-300">
+                                <span>Jenis input Mancore:</span>
+                                <label class="inline-flex items-center gap-1">
+                                    <input type="radio" name="mancore_input_type" value="photo" {{ ($submission?->mancore_input_type ?? 'photo') === 'photo' ? 'checked' : '' }}>
+                                    Foto
+                                </label>
+                                <label class="inline-flex items-center gap-1">
+                                    <input type="radio" name="mancore_input_type" value="excel" {{ $submission?->mancore_input_type === 'excel' ? 'checked' : '' }}>
+                                    Excel
+                                </label>
+                            </div>
+                        @endif
                     @endif
                 </div>
             @endforeach
@@ -149,7 +158,11 @@
                     <p class="text-center text-[11px] font-semibold text-amber-600">Submit akan aktif setelah Capture Valins, PDF ABD & Valid4, File KML, dan Mancore lengkap.</p>
                 @endunless
             @endunless
-        </form>
+        @if($canEdit)
+            </form>
+        @else
+            </div>
+        @endif
 
         @if($submission?->draft_saved_at)
             <p class="text-[11px] text-gray-400 mt-3">
@@ -211,6 +224,7 @@
 @endsection
 
 @section('review-scripts')
+@if($canEdit)
 <script>
 // Revisi (permintaan user): review (preview) & hapus PILIHAN file (belum
 // ter-upload) sebelum submit, sekarang mendukung BANYAK file sekaligus per
@@ -271,5 +285,5 @@ function goliveClearFiles(key) {
     wrap.classList.add('hidden');
 }
 </script>
-
+@endif
 @endsection

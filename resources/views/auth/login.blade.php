@@ -128,8 +128,6 @@
 
             </div>
 
-            <p class="text-sm text-gray-600">Sesi login berlaku maksimal 8 jam.</p>
-
             {{-- Button --}}
             <button
                 type="submit"

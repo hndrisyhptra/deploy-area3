@@ -43,11 +43,12 @@
             @endif
             <span class="{{ $iconClass }} {{ $inboxActive ? $activeIconClass : $inactiveIconClass }}">
                 <svg aria-hidden="true" xmlns="http://www.w3.org/2000/svg" width="20" height="20" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2">
-                    <path stroke-linecap="round" stroke-linejoin="round" d="M12 16V4m-4 4 4-4 4 4M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M22 12h-6l-2 3h-4l-2-3H2" />
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z" />
                 </svg>
             </span>
             <span class="flex flex-1 items-center justify-between gap-2">
-                <span>Upload FI-OGP GoLive</span>
+                <span>Inbox</span>
                 <span class="shrink-0 rounded-full bg-blue-200 px-2 py-0.5 text-[10px] text-blue-800">PT 3</span>
             </span>
         </a>
