@@ -12,12 +12,7 @@
         $complete = $submitted && ($submission?->isComplete() ?? false);
         $verification = $lop->goliveVerification;
         $isGolive = $lop->is_golive || $lop->status_progress === 'golive';
-        $docs = [
-            'Capture Valins' => $submission?->captureValinsFiles() ?? [],
-            'PDF ABD & Valid4' => $submission?->abdValid4Files() ?? [],
-            'File KML' => $submission?->kmlFiles() ?? [],
-            'Mancore' => $submission?->mancoreFiles() ?? [],
-        ];
+        $docs = \App\Models\LopGoliveSubmission::DOCUMENTS;
     @endphp
 
     <a href="{{ route('sdi.golive.index') }}" class="inline-flex items-center gap-1 text-xs font-bold text-gray-500 hover:text-gray-700 mb-4">
@@ -45,7 +40,8 @@
             </span>
         </div>
         <ul class="space-y-2">
-            @foreach($docs as $label => $paths)
+            @foreach($docs as $key => $label)
+                @php($paths = $submission?->filesFor($key) ?? [])
                 <li class="text-sm border-b border-gray-50 dark:border-gray-800 pb-2 last:border-0 last:pb-0">
                     <div class="flex items-center justify-between">
                         <span class="text-gray-600 dark:text-gray-300">{{ $label }}</span>
@@ -56,7 +52,7 @@
                     @if(count($paths) > 0)
                         <div class="mt-1.5 flex flex-wrap gap-2">
                             @foreach($paths as $i => $path)
-                                <a href="{{ Storage::url($path) }}" target="_blank" class="text-xs font-bold text-blue-600 hover:underline">File {{ $i + 1 }} ↗</a>
+                                <a href="{{ route('sdi.golive.file', [$lop->getKey(), $key, $i]) }}" target="_blank" class="text-xs font-bold text-blue-600 hover:underline">File {{ $i + 1 }} ↗</a>
                             @endforeach
                         </div>
                     @else

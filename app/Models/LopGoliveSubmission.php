@@ -23,6 +23,33 @@ class LopGoliveSubmission extends Model
 
     public const STATUS_SUBMITTED = 'submitted';
 
+    public const DOCUMENTS = [
+        'capture_valins' => 'Capture Valins',
+        'abd_valid4' => 'PDF ABD & Valid4',
+        'kml' => 'File KML',
+        'mancore' => 'Mancore',
+    ];
+
+    public static function uploadRules(): array
+    {
+        return [
+            'capture_valins' => 'nullable|array',
+            'capture_valins.*' => 'image|mimes:jpeg,png,jpg,webp|max:5120',
+            'abd_valid4' => 'nullable|array',
+            'abd_valid4.*' => 'file|mimes:pdf|max:10240',
+            'kml' => 'nullable|array',
+            'kml.*' => 'file|mimes:kml,xml|max:5120',
+            'mancore_input_type' => 'nullable|in:photo,excel',
+            'mancore' => 'nullable|array',
+            'mancore.*' => 'file|mimes:jpeg,png,jpg,webp,xls,xlsx|max:10240',
+        ];
+    }
+
+    public static function documentDisk(string $path): string
+    {
+        return preg_match('#^evidences/golive/[0-9]+/admin-mitra/#', $path) ? 'local' : 'public';
+    }
+
     protected $fillable = [
         'lop_id',
         'capture_valins_path',
@@ -114,6 +141,11 @@ class LopGoliveSubmission extends Model
     public function mancoreFiles(): array
     {
         return $this->filesFor('mancore');
+    }
+
+    public function uploadedCategoryCount(): int
+    {
+        return count(array_filter(array_keys(self::DOCUMENTS), fn (string $key) => $this->filesFor($key) !== []));
     }
 
     /**

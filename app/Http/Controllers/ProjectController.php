@@ -1371,11 +1371,29 @@ class ProjectController extends Controller
         return view('admin.evidences.review-golive', compact('project'));
     }
 
+    public function downloadGoliveDocument(int $project, string $key, int $index, AdminMitraGoliveController $documents)
+    {
+        $target = auth()->user()->role === 'waspang_tif'
+            ? $this->goDeployReviewProject($project)->lop
+            : Project::findOrFail($project)->lop;
+        abort_unless($target, 404);
+
+        return $documents->downloadDocument($target, $key, $index);
+    }
+
+    private function requireLegacyGoliveEditor(int $projectId): void
+    {
+        abort_if(app(DatabaseSchemaInspector::class)->hasTable('pt3_preparations')
+            && Pt3Preparation::where('project_id', $projectId)->exists(), 403,
+            'Dokumen FI-OGP GoLive LOP ini dikelola oleh Admin Mitra.');
+    }
+
     // Upload parsial FI-OGP disimpan sebagai draft. Selama draft, Admin
     // masih boleh menambah dan menghapus file. Draft tidak mengubah stage
     // LOP dan belum muncul sebagai antrean verifikasi SDI.
     public function saveGoliveDraft(Request $request, $id)
     {
+        $this->requireLegacyGoliveEditor((int) $id);
         $project = Project::with(['lop.stage', 'lop.goliveSubmission'])->where('id_project', $id)->firstOrFail();
         $lop = $project->lop;
 
@@ -1387,17 +1405,7 @@ class ProjectController extends Controller
             return back()->with('error', 'Dokumen sudah disubmit dan dikunci. Upload ulang tidak diperbolehkan.');
         }
 
-        $request->validate([
-            'capture_valins' => 'nullable|array',
-            'capture_valins.*' => 'image|mimes:jpeg,png,jpg,webp|max:5120',
-            'abd_valid4' => 'nullable|array',
-            'abd_valid4.*' => 'file|mimes:pdf|max:10240',
-            'kml' => 'nullable|array',
-            'kml.*' => 'file|mimes:kml,xml|max:5120',
-            'mancore_input_type' => 'nullable|in:photo,excel',
-            'mancore' => 'nullable|array',
-            'mancore.*' => 'file|mimes:jpeg,png,jpg,webp,xls,xlsx|max:10240',
-        ]);
+        $request->validate(LopGoliveSubmission::uploadRules());
 
         $submission = $lop->goliveSubmission
             ?? new LopGoliveSubmission(['lop_id' => $lop->id_lop]);
@@ -1477,6 +1485,7 @@ class ProjectController extends Controller
     // titik ini dokumen dikunci dan LOP masuk antrean verifikasi SDI.
     public function submitGoliveDocuments(Request $request, $id)
     {
+        $this->requireLegacyGoliveEditor((int) $id);
         $project = Project::with(['lop.stage', 'lop.goliveSubmission'])->where('id_project', $id)->firstOrFail();
         $lop = $project->lop;
         $submission = $lop?->goliveSubmission;
@@ -1636,6 +1645,7 @@ class ProjectController extends Controller
     // kategori itu jadi kosong).
     public function removeGoliveDocument(Request $request, $id)
     {
+        $this->requireLegacyGoliveEditor((int) $id);
         $request->validate([
             'key' => 'required|in:capture_valins,abd_valid4,kml,mancore',
             'path' => 'required|string',

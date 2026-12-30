@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use App\Models\Lop;
+use App\Models\LopGoliveSubmission;
 use App\Models\Pt3Preparation;
 use App\Models\User;
 use Illuminate\Database\Query\Builder;
@@ -382,6 +383,7 @@ final class MasterDataCleanup
         }
         if (preg_match('#^(evidences|kml|site-surveys|closing|pt3-preparation|documents|baut|lact|gis-cad|issues|project_issues)/[^\\\\:]+$#D', $value)
             && ! in_array('..', explode('/', $value), true)) {
+            $disk = $disk === 'public' ? LopGoliveSubmission::documentDisk($value) : $disk;
             $this->files[$disk][$value] = true;
         }
     }

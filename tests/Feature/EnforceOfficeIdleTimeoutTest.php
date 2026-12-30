@@ -3,8 +3,11 @@
 namespace Tests\Feature;
 
 use App\Http\Middleware\EnforceOfficeIdleTimeout;
+use App\Http\Middleware\EnforceWebSessionAge;
 use App\Models\User;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Route;
 use Illuminate\Support\ViewErrorBag;
 use Tests\TestCase;
@@ -18,7 +21,7 @@ class EnforceOfficeIdleTimeoutTest extends TestCase
 
         DB::unprepared(<<<'SQL'
             CREATE TABLE users (id_user INTEGER PRIMARY KEY, name TEXT, username TEXT, role TEXT, role_id INTEGER,
-                status TEXT, remember_token TEXT, last_activity_at TEXT, created_at TEXT, updated_at TEXT);
+                status TEXT, password TEXT, remember_token TEXT, last_login_at TEXT, last_activity_at TEXT, created_at TEXT, updated_at TEXT);
             INSERT INTO users (id_user, name, username, role, status) VALUES (1, 'Admin TIF', 'admin', 'admin_tif', 'active');
             INSERT INTO users (id_user, name, username, role, status) VALUES (2, 'Mitra', 'mitra', 'waspang', 'active');
             INSERT INTO users (id_user, name, username, role, status) VALUES (3, 'Teknisi', 'teknisi', 'teknisi', 'active');
@@ -82,10 +85,57 @@ class EnforceOfficeIdleTimeoutTest extends TestCase
             ->assertUnauthorized();
     }
 
-    public function test_login_page_checks_remember_me_by_default(): void
+    public function test_login_starts_an_eight_hour_session_even_if_remember_is_submitted(): void
+    {
+        $this->freezeTime();
+        DB::table('users')->where('id_user', 2)->update(['password' => Hash::make('password-for-test')]);
+
+        $this->post(route('login'), [
+            'username' => 'mitra', 'password' => 'password-for-test', 'remember' => 1,
+        ])->assertRedirect(route('dashboard', absolute: false))
+            ->assertSessionHas(EnforceWebSessionAge::SESSION_KEY, now()->timestamp)
+            ->assertCookieMissing(Auth::guard('web')->getRecallerName());
+
+        $this->travel(8)->hours();
+        $this->getJson('/pwa/session')->assertUnauthorized();
+        $this->assertGuest();
+    }
+
+    public function test_all_roles_expire_at_eight_hours_even_with_recent_activity(): void
+    {
+        DB::table('users')->insert(['id_user' => 4, 'name' => 'Admin Mitra', 'role' => 'admin_mitra', 'status' => 'active']);
+
+        foreach ([1, 2, 3, 4] as $id) {
+            $signedInAt = now()->subMinutes(479)->timestamp;
+            $this->actingAs(User::findOrFail($id))->withSession($this->idleFor(1) + [
+                EnforceWebSessionAge::SESSION_KEY => $signedInAt,
+            ])->getJson('/_test/idle')->assertOk()->assertSessionHas(EnforceWebSessionAge::SESSION_KEY, $signedInAt);
+
+            $this->travel(1)->minutes();
+            $this->get('/_test/idle')->assertRedirect(route('login'))->assertSessionHas('status');
+            $this->assertGuest();
+        }
+    }
+
+    public function test_existing_session_and_remember_cookie_cannot_restart_the_login_clock(): void
+    {
+        $guard = Auth::guard('web');
+        $this->withSession([$guard->getName() => 1])->get('/_test/idle')->assertRedirect(route('login'));
+        $this->assertGuest();
+
+        $token = str_repeat('a', 60);
+        $password = Hash::make('password-for-test');
+        DB::table('users')->where('id_user', 2)->update(['remember_token' => $token, 'password' => $password]);
+        $this->app['auth']->forgetGuards();
+        $this->withCookie($guard->getRecallerName(), "2|{$token}|{$password}")
+            ->getJson('/pwa/session')->assertUnauthorized()->assertSessionMissing(EnforceWebSessionAge::SESSION_KEY);
+        $this->assertGuest();
+    }
+
+    public function test_login_page_displays_the_session_limit(): void
     {
         $html = view('auth.login', ['version' => null, 'errors' => new ViewErrorBag])->render();
 
-        $this->assertMatchesRegularExpression('/name="remember"\s+value="1"\s+checked/', $html);
+        $this->assertStringContainsString('Sesi login berlaku maksimal 8 jam.', $html);
     }
 }

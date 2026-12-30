@@ -32,11 +32,11 @@ return [
     |
     */
 
-    'lifetime' => (int) env('SESSION_LIFETIME', 1440),
+    'lifetime' => (int) env('SESSION_LIFETIME', 480),
 
     /*
-    | IMPACT: Mitra/Teknisi bekerja dari HP di lapangan yang sering tanpa
-    | sinyal, sehingga sesi berlaku penuh selama `lifetime` (24 jam).
+    | IMPACT: EnforceWebSessionAge membatasi semua sesi login menjadi 8 jam.
+    | Mitra/Teknisi memakai batas usia sesi yang sama.
     | Akun kantor tetap keluar otomatis setelah `office_idle_minutes` tanpa
     | aktivitas (App\Http\Middleware\EnforceOfficeIdleTimeout).
     */

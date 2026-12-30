@@ -15,11 +15,11 @@ class Role extends Model
 {
     /** Codes used by the application's route and workflow guards. */
     public const SYSTEM_CODES = [
-        'superadmin', 'admin', 'admin_tif', 'officer', 'waspang', 'waspang_tif',
+        'superadmin', 'admin', 'admin_tif', 'admin_mitra', 'officer', 'waspang', 'waspang_tif',
         'teknisi', 'sdi', 'sdi_surveyor', 'pm', 'tif', 'super_tif',
     ];
 
-    public const SUPERADMIN_ONLY_ASSIGNMENTS = ['superadmin', 'admin_tif', 'waspang_tif'];
+    public const SUPERADMIN_ONLY_ASSIGNMENTS = ['superadmin', 'admin_tif', 'waspang_tif', 'admin_mitra'];
 
     protected $table = 'roles';
 

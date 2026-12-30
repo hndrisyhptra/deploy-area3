@@ -127,12 +127,7 @@
                             $project = $lop->project;
                             $isGoLive = ($lop->status_progress === 'golive' || $lop->is_golive == 1);
                             $submission = $lop->goliveSubmission;
-                            $docs = [
-                                'Capture Valins' => $submission?->captureValinsFiles() ?? [],
-                                'PDF ABD & Valid4' => $submission?->abdValid4Files() ?? [],
-                                'File KML' => $submission?->kmlFiles() ?? [],
-                                'Mancore' => $submission?->mancoreFiles() ?? [],
-                            ];
+                            $docs = \App\Models\LopGoliveSubmission::DOCUMENTS;
                             $docsComplete = ($submission?->isSubmitted() ?? false) && ($submission?->isComplete() ?? false);
                         @endphp
                         <tr class="hover:bg-gray-50 dark:hover:bg-gray-800/60 transition">
@@ -193,7 +188,8 @@
                                     supaya 1 modal bisa dipakai bergantian utk semua baris. --}}
                                     <template id="docs-tpl-{{ $lop->id_lop }}">
                                         <ul class="space-y-2">
-                                            @foreach($docs as $label => $paths)
+                                            @foreach($docs as $key => $label)
+                                                @php($paths = $submission?->filesFor($key) ?? [])
                                                 <li class="text-xs border-b border-gray-100 dark:border-gray-800 pb-2 last:border-0 last:pb-0">
                                                     <div class="flex items-center justify-between">
                                                         <span class="text-gray-600 dark:text-gray-300 font-medium">{{ $label }}</span>
@@ -204,7 +200,7 @@
                                                     @if(count($paths) > 0)
                                                         <div class="mt-1.5 flex flex-wrap gap-2">
                                                             @foreach($paths as $i => $path)
-                                                                <a href="{{ Storage::url($path) }}" target="_blank" class="text-[11px] font-bold text-blue-600 hover:underline">File {{ $i + 1 }} ↗</a>
+                                                                <a href="{{ route('sdi.golive.file', [$lop->getKey(), $key, $i]) }}" target="_blank" class="text-[11px] font-bold text-blue-600 hover:underline">File {{ $i + 1 }} ↗</a>
                                                             @endforeach
                                                         </div>
                                                     @else

@@ -90,6 +90,14 @@ class SdiGoliveController extends Controller
         return view('sdi.golive.show', compact('lop'));
     }
 
+    public function downloadDocument(int $id, string $key, int $index, AdminMitraGoliveController $documents)
+    {
+        $lop = Lop::with('goliveSubmission')->findOrFail($id);
+        abort_unless($lop->goliveSubmission?->isSubmitted(), 404);
+
+        return $documents->downloadDocument($lop, $key, $index);
+    }
+
     public function verify(Request $request, $id, SdiGoliveCaptures $captures)
     {
         $lop = $captures->transaction(function () use ($request, $id, $captures): Lop {

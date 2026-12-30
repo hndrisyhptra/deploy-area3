@@ -5,18 +5,19 @@
         <div class="flex items-center gap-3">
 
             {{-- Mobile Button --}}
-            <button @click="sidebarOpen = true"
+            <button type="button" @click="sidebarOpen = true" aria-label="Buka menu"
+                    aria-controls="portal-mobile-sidebar" :aria-expanded="sidebarOpen"
                     class="lg:hidden w-10 h-10 rounded-xl border border-gray-200 dark:border-gray-700 flex items-center justify-center">
                 ☰
             </button>
 
             <div>
                 <h1 class="text-lg font-bold text-gray-900 dark:text-white">
-                    Dashboard SDI
+                    {{ ($adminMitraPortal ?? false) ? 'Dashboard Admin Mitra' : 'Dashboard SDI' }}
                 </h1>
 
                 <p class="text-xs text-gray-500 dark:text-gray-400">
-                    Monitoring GOLIVE Project Kontruksi PT 2
+                    {{ ($adminMitraPortal ?? false) ? 'Upload Dokumen FI-OGP GoLive' : 'Monitoring GOLIVE Project Kontruksi PT 2' }}
                 </p>
             </div>
 
@@ -25,7 +26,7 @@
         <div class="flex items-center gap-3">
 
             {{-- Dark Toggle --}}
-            <button @click="darkMode = !darkMode"
+            <button type="button" @click="darkMode = !darkMode" aria-label="Mode gelap" :aria-pressed="darkMode"
                     class="w-10 h-10 rounded-xl border border-gray-200 dark:border-gray-700 flex items-center justify-center hover:bg-gray-100 dark:hover:bg-gray-800 text-gray-600 dark:text-gray-300 transition-colors focus:outline-none">
                 
                 <!-- Heroicons: Moon (Muncul saat Mode Terang) -->

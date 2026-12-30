@@ -29,6 +29,7 @@ class DashboardController extends Controller
         $role = $request->user()->role;
         $destination = match ($role) {
             'waspang' => 'waspang.dashboard',
+            'admin_mitra' => 'admin-mitra.dashboard',
             'pm', 'tif' => 'pm.dashboard',
             'teknisi' => 'teknisi.pt2.index',
             'sdi' => 'sdi.index',

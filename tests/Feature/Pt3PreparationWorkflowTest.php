@@ -800,6 +800,8 @@ class Pt3PreparationWorkflowTest extends TestCase
                 is_not_applicable BOOL, evidence_id INTEGER, note TEXT, checked_by INTEGER, created_at TEXT, updated_at TEXT);
             CREATE TABLE lop_golive_submissions (id INTEGER PRIMARY KEY, lop_id INTEGER, submission_status TEXT,
                 capture_valins_path TEXT, abd_valid4_path TEXT, kml_path TEXT, mancore_path TEXT,
+                capture_valins_paths TEXT, abd_valid4_paths TEXT, kml_paths TEXT, mancore_paths TEXT, mancore_input_type TEXT,
+                draft_saved_by INTEGER, draft_saved_at TEXT, fi_completed_at TEXT,
                 submitted_by INTEGER, submitted_at TEXT, created_at TEXT, updated_at TEXT);
             CREATE TABLE lop_golive_verifications (id INTEGER PRIMARY KEY, lop_id INTEGER);
             CREATE TABLE project_issues (id_project_issues INTEGER PRIMARY KEY, project_id INTEGER, lop_id INTEGER,
@@ -1102,15 +1104,36 @@ class Pt3PreparationWorkflowTest extends TestCase
 
         (clone $workEvidence)->whereIn('evidence_type', ['mos', 'progress_boq'])->where('id_evidence', '!=', $firstPolePhoto)->update(['status' => 'approved']);
         DB::table('lop_golive_submissions')->insert([
-            'lop_id' => $id, 'submission_status' => 'draft', 'capture_valins_path' => 'valins.jpg',
-            'abd_valid4_path' => 'abd.pdf', 'kml_path' => 'map.kml', 'mancore_path' => 'mancore.jpg',
+            'lop_id' => $id, 'submission_status' => 'draft',
+            'abd_valid4_path' => 'abd.pdf', 'kml_path' => 'map.kml',
         ]);
+        foreach (['abd.pdf', 'map.kml'] as $draftPath) {
+            Storage::disk('public')->put($draftPath, 'draft');
+        }
+        (require database_path('migrations/2026_12_29_120000_add_admin_mitra_role.php'))->up();
+        $mitra->update(['mitra_name' => 'Mitra ABC']);
+        $adminMitra = $this->account('admin_mitra');
+        $adminMitra->update(['mitra_name' => 'mitra abc']);
+        $otherAdminMitra = $this->account('admin_mitra');
+        $otherAdminMitra->update(['mitra_name' => 'Mitra XYZ']);
+        $mitraDashboard = route('admin-mitra.dashboard');
+        $inbox = route('admin-mitra.golive.index');
+        $detail = route('admin-mitra.golive.show', $id);
+        $uploadDocuments = route('admin-mitra.golive.upload', $id);
         $submitGolive = route('admin.evidences.golive.submit', $lop->project_id);
-        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('error');
+        $this->actingAs($adminMitra)->get(route('dashboard'))->assertRedirect($mitraDashboard);
+        $this->get($mitraDashboard)->assertOk()->assertDontSee('LOP Kupang')
+            ->assertViewHas('counts', ['ready' => 0, 'draft' => 0, 'waiting' => 0, 'golive' => 0]);
+        $this->get($inbox)->assertOk()->assertDontSee('LOP Kupang');
+        $this->get($detail)->assertNotFound();
+        $this->post($uploadDocuments, ['mancore' => [UploadedFile::fake()->image('mancore.jpg')]])
+            ->assertSessionHasErrors('documents');
+        $this->actingAs($reviewer)->post($submitGolive)->assertForbidden();
+        $this->get($mitraDashboard)->assertForbidden();
         $this->assertSame('finishing', $lop->fresh()->status_progress);
         $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'draft']);
         (clone $workEvidence)->where('evidence_type', 'otdr')->update(['status' => 'approved']);
-        $this->post($submitGolive)->assertSessionHas('error');
+        $this->post($submitGolive)->assertForbidden();
         (clone $workEvidence)->where('id_evidence', $firstPolePhoto)->update(['status' => 'approved']);
         foreach (['instalasi' => 2, 'pengukuran' => 3, 'finishing' => 4] as $page => $number) {
             $url = route('waspang.projects.'.$page, $lop->project_id);
@@ -1122,15 +1145,53 @@ class Pt3PreparationWorkflowTest extends TestCase
         $this->get($mitraPreparation)->assertOk()->assertSee('aria-valuenow="75"', false);
         $this->get(route('waspang.inbox'))->assertOk()->assertSee('aria-valuenow="75"', false);
         $this->get(route('waspang.ready-ut'))->assertOk()->assertDontSee('LOP Kupang');
-        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('error');
+        $this->actingAs($reviewer)->post($submitGolive)->assertForbidden();
         $this->actingAs($mitra)->post($labelingDecision, ['decision' => 'not_required'])->assertSessionHas('success');
         $this->get($finishing)->assertOk()->assertSee('Tidak Ada Item Pelabelan')->assertSee('Riwayat Eviden Finishing')
             ->assertDontSee('Upload Eviden Pelabelan')->assertDontSee('id="uploadModal"', false);
         $this->actingAs($reviewer)->get($labelingReview)->assertOk()->assertSee('Tidak Ada Item Pelabelan')
             ->assertSee('Riwayat Eviden Finishing')->assertDontSee('Menunggu pilihan item pelabelan');
-        $this->actingAs($reviewer)->post($submitGolive)->assertSessionHas('success');
+        $this->actingAs($reviewer)->post($submitGolive)->assertForbidden();
+        $this->get(route('admin.evidences.review.golive', $lop->project_id))->assertOk()
+            ->assertSee('Admin Mitra perusahaan pelaksana');
+        $this->actingAs($otherAdminMitra)->get($inbox)->assertOk()->assertDontSee('LOP Kupang');
+        $this->get($mitraDashboard)->assertOk()->assertDontSee('LOP Kupang')
+            ->assertViewHas('counts', ['ready' => 0, 'draft' => 0, 'waiting' => 0, 'golive' => 0]);
+        $this->get($detail)->assertNotFound();
+        $this->post($uploadDocuments, ['mancore' => [UploadedFile::fake()->image('wrong.jpg')]])->assertNotFound();
+        $this->actingAs($adminMitra)->get($mitraDashboard)->assertOk()->assertSee($inbox)
+            ->assertSee('LOP Kupang')->assertViewHas('counts', ['ready' => 0, 'draft' => 1, 'waiting' => 0, 'golive' => 0]);
+        $this->get($inbox)->assertOk()->assertSee('Dashboard Admin Mitra')
+            ->assertSee('Menu Admin Mitra')->assertSee('LOP Kupang')->assertSee('2/4')
+            ->assertDontSee(route('sdi.golive.index'));
+        $this->get(route('admin-mitra.golive.index', ['search' => 'Kupang', 'per_page' => 20]))
+            ->assertOk()->assertSee('LOP Kupang');
+        $this->get(route('admin-mitra.golive.index', ['search' => 'LOP Tidak Cocok']))
+            ->assertOk()->assertDontSee('LOP Kupang')->assertSee('LOP tidak ditemukan dalam antrean.');
+        $this->get($detail)->assertOk()->assertSee('Capture Valins')->assertSee('PDF ABD &amp; Valid4', false)
+            ->assertSee('Simpan dokumen')->assertDontSee('Verifikasi & Golive-kan LOP');
+        $this->post($uploadDocuments, ['capture_valins' => [UploadedFile::fake()->image('valins.jpg')]])
+            ->assertRedirect($detail)->assertSessionHas('success');
+        $this->get($inbox)->assertOk()->assertSee('3/4');
+        $this->assertSame('finishing', $lop->fresh()->status_progress);
+        $this->assertDatabaseMissing('telegram_webhook_events', ['lop_id' => $id, 'event_type' => 'sdi_verification_requested']);
+        $this->post($uploadDocuments, ['mancore' => [UploadedFile::fake()->image('mancore.jpg')]])
+            ->assertRedirect($detail)->assertSessionHas('success');
         $this->assertSame('fi_ogp_golive', $lop->fresh()->status_progress);
-        $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'submitted']);
+        $this->assertDatabaseHas('lop_golive_submissions', ['lop_id' => $id, 'submission_status' => 'submitted', 'submitted_by' => $adminMitra->getKey()]);
+        $path = DB::table('lop_golive_submissions')->where('lop_id', $id)->value('mancore_path');
+        Storage::disk('local')->assertExists($path);
+        $this->get($inbox)->assertOk()->assertDontSee('LOP Kupang');
+        $this->get($mitraDashboard)->assertOk()->assertSee('LOP Kupang')
+            ->assertViewHas('counts', ['ready' => 0, 'draft' => 0, 'waiting' => 1, 'golive' => 0]);
+        $this->post($uploadDocuments, ['mancore' => [UploadedFile::fake()->image('again.jpg')]])
+            ->assertSessionHasErrors('documents');
+        $this->assertSame(1, DB::table('telegram_webhook_events')->where('lop_id', $id)
+            ->where('event_type', 'sdi_verification_requested')->count());
+        $this->actingAs($otherAdminMitra)->get(route('admin-mitra.golive.download', [$id, 'mancore', 0]))->assertNotFound();
+        DB::table('roles')->insert(['code' => 'sdi', 'name' => 'SDI']);
+        $this->actingAs($this->account('sdi'))->get(route('sdi.golive.file', [$id, 'mancore', 0]))->assertOk()->assertDownload();
+        $this->get(route('sdi.golive.index'))->assertOk()->assertSee('LOP Kupang');
         $this->actingAs($mitra)->post($labelingDecision, ['decision' => 'selected', 'boq_item_ids' => [$itemId]])->assertForbidden();
         $this->actingAs($mitra)->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()
             ->assertSee('LOP Kupang')->assertSee('aria-valuenow="100"', false)->assertDontSee('Permintaan Uji Terima');
@@ -1140,6 +1201,8 @@ class Pt3PreparationWorkflowTest extends TestCase
         $lop->update(['status_progress' => 'golive', 'is_golive' => true]);
         $this->get(route('waspang.inbox', ['filter' => 'complete']))->assertOk()->assertSee('Permintaan Uji Terima');
         $this->get(route('waspang.ready-ut'))->assertOk()->assertSee('Permintaan Uji Terima');
+        $this->actingAs($adminMitra)->get($mitraDashboard)->assertOk()->assertSee('LOP Kupang')
+            ->assertViewHas('counts', ['ready' => 0, 'draft' => 0, 'waiting' => 0, 'golive' => 1]);
     }
 
     public function test_waspang_tif_can_change_or_release_mitra_without_resetting_pt3_work(): void

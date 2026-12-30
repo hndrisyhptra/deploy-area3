@@ -28,6 +28,7 @@
     $isSubmitted = $submission?->isSubmitted() ?? false;
     $isLocked = $submission?->isLocked() ?? false;
     $isWaspangTif = auth()->user()?->role === 'waspang_tif';
+    $canEdit = ! $isWaspangTif && ! $isLocked;
     $fiOgpStatus = $isSubmitted
         ? 'Terkunci · Menunggu Verifikasi SDI'
         : ($docsComplete ? 'Draft Lengkap · Siap Submit' : 'Draft Belum Lengkap');
@@ -61,7 +62,7 @@
     {{-- STEP 5: FI-OGP GOLIVE -- upload/perbarui dokumen --}}
     <x-approval-stage-card
         :heading="'Step '.($isWaspangTif ? 5 : 6).' — FI-OGP GoLive'"
-        description="Gunakan Save Draft untuk menyimpan dokumen sementara. Setelah keempat kategori lengkap, klik Submit untuk mengunci dokumen dan mengirimnya ke SDI."
+        :description="$isWaspangTif ? 'Admin Mitra perusahaan pelaksana mengunggah dokumen. Berkas lengkap dikirim otomatis ke SDI.' : 'Simpan draft lalu kirim dokumen lengkap ke SDI.'"
         :status="$fiOgpStatus"
         :complete="$isSubmitted || $docsComplete"
     >
@@ -95,10 +96,10 @@
                         <ul class="mb-3 space-y-1.5">
                             @foreach($doc['files'] as $fileIndex => $path)
                                 <li class="flex items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs dark:border-gray-700 dark:bg-gray-800">
-                                    <a href="{{ Storage::url($path) }}" target="_blank" class="font-bold text-blue-600 hover:underline truncate">
+                                    <a href="{{ route('admin.evidences.golive.file', [$project->id_project, $doc['key'], $fileIndex]) }}" target="_blank" class="font-bold text-blue-600 hover:underline truncate">
                                         {{ basename($path) }} ↗
                                     </a>
-                                    @unless($isLocked)
+                                    @unless(! $canEdit)
                                         <button type="submit" form="remove-golive-{{ $doc['key'] }}-{{ $fileIndex }}" class="shrink-0 font-bold text-red-600 hover:underline">✕ Hapus</button>
                                     @endunless
                                 </li>
@@ -110,7 +111,7 @@
 
                     <input type="file" id="file-{{ $doc['key'] }}" name="{{ $doc['key'] }}[]" accept="{{ $doc['accept'] }}" multiple
                         onchange="golivePreviewFiles('{{ $doc['key'] }}', this)"
-                        {{ $isLocked ? 'disabled' : '' }}
+                        {{ ! $canEdit ? 'disabled' : '' }}
                         class="block w-full text-xs text-gray-600 disabled:cursor-not-allowed disabled:opacity-50 dark:text-gray-300 file:mr-3 file:py-2 file:px-4 file:rounded-lg file:border-0 file:text-xs file:font-bold file:bg-blue-50 file:text-blue-700 hover:file:bg-blue-100">
                     <p class="text-[10px] text-gray-400 mt-1">{{ $doc['hint'] }}</p>
 
@@ -122,11 +123,11 @@
                         <div class="mt-3 flex items-center gap-4 text-xs font-bold text-gray-600 dark:text-gray-300">
                             <span>Jenis input Mancore:</span>
                             <label class="inline-flex items-center gap-1">
-                                <input type="radio" name="mancore_input_type" value="photo" {{ ($submission?->mancore_input_type ?? 'photo') === 'photo' ? 'checked' : '' }} {{ $isLocked ? 'disabled' : '' }}>
+                                <input type="radio" name="mancore_input_type" value="photo" {{ ($submission?->mancore_input_type ?? 'photo') === 'photo' ? 'checked' : '' }} {{ ! $canEdit ? 'disabled' : '' }}>
                                 Foto
                             </label>
                             <label class="inline-flex items-center gap-1">
-                                <input type="radio" name="mancore_input_type" value="excel" {{ $submission?->mancore_input_type === 'excel' ? 'checked' : '' }} {{ $isLocked ? 'disabled' : '' }}>
+                                <input type="radio" name="mancore_input_type" value="excel" {{ $submission?->mancore_input_type === 'excel' ? 'checked' : '' }} {{ ! $canEdit ? 'disabled' : '' }}>
                                 Excel
                             </label>
                         </div>
@@ -134,7 +135,7 @@
                 </div>
             @endforeach
 
-            @unless($isLocked)
+            @unless(! $canEdit)
                 <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
                     <button type="submit" class="h-11 rounded-lg border border-blue-200 bg-blue-50 text-sm font-bold text-blue-700 transition hover:bg-blue-100 dark:border-blue-900 dark:bg-blue-950/50 dark:text-blue-300">
                         Save Draft
@@ -163,7 +164,7 @@
             </p>
         @endif
 
-        @unless($isLocked)
+        @unless(! $canEdit)
             <form id="golive-submit-form" method="POST" action="{{ route('admin.evidences.golive.submit', $project->id_project) }}" class="hidden">
                 @csrf
             </form>

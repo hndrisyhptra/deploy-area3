@@ -362,6 +362,9 @@ Route::middleware(['auth', 'role:admin,superadmin,super_tif,waspang_tif', CheckP
     Route::get('/admin/evidences/review/{project}/golive', [ProjectController::class, 'reviewGolive'])
     ->name('admin.evidences.review.golive');
 
+    Route::get('/admin/evidences/review/{project}/golive/files/{key}/{index}', [ProjectController::class, 'downloadGoliveDocument'])
+        ->whereNumber('index')->name('admin.evidences.golive.file');
+
     Route::post('/admin/evidences/review/{project}/golive/draft', [ProjectController::class, 'saveGoliveDraft'])
     ->name('admin.evidences.golive.draft');
 
@@ -1094,6 +1097,19 @@ Route::prefix('admin/pt2')->name('admin.pt2.')
 | ROLE SDI
 |--------------------------------------------------------------------------
 */
+Route::middleware(['auth', 'role:admin_mitra'])->prefix('admin-mitra')->name('admin-mitra.')->group(function () {
+    Route::get('/dashboard', [\App\Http\Controllers\AdminMitraGoliveController::class, 'dashboard'])->name('dashboard');
+    Route::prefix('fi-ogp')->name('golive.')->group(function () {
+        Route::get('/', [\App\Http\Controllers\AdminMitraGoliveController::class, 'index'])->name('index');
+        Route::get('/{lop}', [\App\Http\Controllers\AdminMitraGoliveController::class, 'show'])->whereNumber('lop')->name('show');
+        Route::post('/{lop}', [\App\Http\Controllers\AdminMitraGoliveController::class, 'upload'])->whereNumber('lop')->name('upload');
+        Route::get('/{lop}/files/{key}/{index}', [\App\Http\Controllers\AdminMitraGoliveController::class, 'download'])
+            ->whereNumber(['lop', 'index'])->name('download');
+        Route::delete('/{lop}/files/{key}/{index}', [\App\Http\Controllers\AdminMitraGoliveController::class, 'remove'])
+            ->whereNumber(['lop', 'index'])->name('remove');
+    });
+});
+
 Route::middleware(['auth', 'role:sdi'])->prefix('sdi')->name('sdi.')->group(function () {
     Route::get('/dashboard', [\App\Http\Controllers\SdiController::class, 'index'])->name('index');
 
@@ -1116,6 +1132,8 @@ Route::middleware(['auth', 'role:sdi'])->prefix('sdi')->name('sdi.')->group(func
     // lalu SDI upload Capture UIM dan IHLD untuk menyelesaikan GoLive.
     Route::get('/golive', [\App\Http\Controllers\SdiGoliveController::class, 'index'])->name('golive.index');
     Route::get('/golive/{id}', [\App\Http\Controllers\SdiGoliveController::class, 'show'])->name('golive.show');
+    Route::get('/golive/{id}/files/{key}/{index}', [\App\Http\Controllers\SdiGoliveController::class, 'downloadDocument'])
+        ->whereNumber(['id', 'index'])->name('golive.file');
     Route::post('/golive/{id}/verify', [\App\Http\Controllers\SdiGoliveController::class, 'verify'])->name('golive.verify');
 });
 

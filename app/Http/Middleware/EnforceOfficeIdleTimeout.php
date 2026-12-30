@@ -8,10 +8,9 @@ use Illuminate\Support\Facades\Auth;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Sesi Laravel berlaku global (SESSION_LIFETIME, 24 jam) supaya Mitra/Teknisi
- * di lapangan tidak sering login ulang. Untuk akun kantor, middleware ini
- * mempertahankan batas lama: keluar otomatis setelah tidak aktif selama
- * `session.office_idle_minutes` (default 120 menit).
+ * Akun kantor keluar lebih awal setelah tidak aktif selama
+ * `session.office_idle_minutes` (default 120 menit). Semua akun juga
+ * mengikuti batas usia login dari EnforceWebSessionAge.
  */
 final class EnforceOfficeIdleTimeout
 {

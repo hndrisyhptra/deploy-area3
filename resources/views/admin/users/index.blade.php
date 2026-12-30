@@ -452,11 +452,12 @@
 
                 <div>
                     <label for="user_mitra_name" class="mb-1 block text-xs font-bold text-gray-700 dark:text-gray-300">
-                        Nama Mitra <span class="font-normal text-gray-500 dark:text-gray-400">(opsional)</span>
+                        Nama Mitra
                     </label>
                     <input type="text" name="mitra_name" id="user_mitra_name" maxlength="255" autocomplete="organization"
                            placeholder="Nama perusahaan Mitra"
                            class="h-11 w-full rounded-lg border-gray-300 text-sm read-only:bg-gray-100 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:read-only:bg-gray-950">
+                    <p class="mt-1 text-xs text-gray-500 dark:text-gray-400">Wajib untuk Admin Mitra. Gunakan nama perusahaan yang sama dengan akun Mitra pelaksana.</p>
                 </div>
 
                 <div>

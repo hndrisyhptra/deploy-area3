@@ -14,6 +14,7 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
     $middleware->web(append: [
         \App\Http\Middleware\PreventBackHistory::class,
+        \App\Http\Middleware\EnforceWebSessionAge::class,
         \App\Http\Middleware\TrackLastActivity::class,
         \App\Http\Middleware\EnforceOfficeIdleTimeout::class,
     ]);

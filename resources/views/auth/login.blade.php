@@ -128,25 +128,7 @@
 
             </div>
 
-            {{-- Remember --}}
-            <div class="flex items-center justify-between">
-
-                <label class="flex items-center">
-
-                    <input
-                        type="checkbox"
-                        name="remember"
-                        value="1"
-                        @checked(old('remember', true))
-                        class="rounded border-gray-300 text-blue-600 focus:ring-blue-500">
-
-                    <span class="ml-2 text-sm text-gray-600">
-                        Ingat saya
-                    </span>
-
-                </label>
-
-            </div>
+            <p class="text-sm text-gray-600">Sesi login berlaku maksimal 8 jam.</p>
 
             {{-- Button --}}
             <button

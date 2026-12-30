@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
+use App\Http\Middleware\EnforceWebSessionAge;
 use App\Http\Requests\Auth\LoginRequest;
 use App\Services\ApprovalCenterService;
 use App\Support\ReleaseVersion;
@@ -31,6 +32,7 @@ class AuthenticatedSessionController extends Controller
         $request->authenticate();
 
         $request->session()->regenerate();
+        $request->session()->put(EnforceWebSessionAge::SESSION_KEY, now()->timestamp);
 
         // Dipakai fitur "Log Activity" di User Management (lihat
         // UserManagementController) -- kolom last_login_at.

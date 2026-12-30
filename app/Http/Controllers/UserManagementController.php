@@ -131,7 +131,7 @@ class UserManagementController extends Controller
             'nik' => 'required|string|max:30|unique:users,nik',
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:100|unique:users,username',
-            'mitra_name' => 'nullable|string|max:255',
+            'mitra_name' => 'required_if:role,admin_mitra|nullable|string|max:255',
             'role' => $this->assignableRoleRules(),
             'password' => 'required|string|min:6',
         ]);
@@ -183,7 +183,7 @@ class UserManagementController extends Controller
             'nik' => 'required|string|max:30|unique:users,nik,' . $user->id_user . ',id_user',
             'name' => 'required|string|max:255',
             'username' => 'required|string|max:100|unique:users,username,' . $user->id_user . ',id_user',
-            'mitra_name' => 'nullable|string|max:255',
+            'mitra_name' => 'required_if:role,admin_mitra|nullable|string|max:255',
             'role' => $this->assignableRoleRules(),
             'password' => 'nullable|string|min:6',
         ]);
